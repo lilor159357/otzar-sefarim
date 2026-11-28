@@ -55,6 +55,7 @@ import type {
 import { FORMAT_SIZE_OPTIONS, STATUS_LABELS } from "../types.ts";
 
 import { LocationModal } from "./LocationModal.tsx";
+import { SetDisplayLayoutModal } from "./BookDisplayLayoutEditor.tsx";
 
 import { AutocompleteInput } from "./AutocompleteInput.tsx";
 
@@ -66,9 +67,11 @@ import {
 
   computeMissingSetSlots,
 
-  shouldSuppressSingleVolumeLabel,
+  formatBookDisplayParts,
 
-  isVolumeAlreadyInTitle,
+  findSetDisplayOverride,
+
+  type BookDisplayLayoutConfig,
 
 } from "../lib/torahUtils.ts";
 
@@ -85,6 +88,8 @@ interface SearchModuleProps {
   roomDimensions?: RoomDimensions;
 
   volumeNotationRules?: VolumeNotationRule[];
+
+  bookDisplayLayout?: BookDisplayLayoutConfig | null;
 
   loading: boolean;
 
@@ -129,6 +134,8 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
   roomDimensions,
 
   volumeNotationRules,
+
+  bookDisplayLayout,
 
   loading,
 
@@ -201,6 +208,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
   const [setTypeFilter, setSetTypeFilter] = useState<string>("all");
 
   const [specificSetFilter, setSpecificSetFilter] = useState<string>("all");
+  const [editingSetLayoutName, setEditingSetLayoutName] = useState<string | null>(null);
 
   const [missingSetOnly, setMissingSetOnly] = useState<boolean>(false);
 
@@ -1915,6 +1923,20 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
 
 
+              {isAdmin && specificSetFilter !== "all" && (
+                <button
+                  type="button"
+                  onClick={() => setEditingSetLayoutName(specificSetFilter)}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--otzar-accent)]/40 bg-[var(--otzar-bg)] text-xs font-semibold text-[var(--otzar-accent)] hover:bg-[var(--otzar-surface)] cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>
+                    תבנית תצוגה לסט
+                    {findSetDisplayOverride(bookDisplayLayout, specificSetFilter) ? " (מותאם)" : ""}
+                  </span>
+                </button>
+              )}
+
               {setsWithMissingSet.size > 0 && (
 
                 <label className="flex items-center gap-2 pt-1 cursor-pointer select-none text-amber-800 dark:text-amber-300 font-medium">
@@ -2326,13 +2348,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
                     const sameSet = b.set_name ? booksBySetMap.get(b.set_name.trim()) : undefined;
 
-                    const showVol =
-
-                      Boolean(b.volume) &&
-
-                      !shouldSuppressSingleVolumeLabel(b, sameSet) &&
-
-                      !isVolumeAlreadyInTitle(b.title, b.volume);
+                    const displayParts = formatBookDisplayParts(b, sameSet, bookDisplayLayout, { mode: "desktop" });
 
                     return (
 
@@ -2416,13 +2432,17 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
                         <td className="py-3 px-4">
 
-                          <div className="font-semibold">
+                          <div className="font-semibold flex flex-wrap items-baseline gap-x-1">
 
-                            {b.title}
+                            <span>{b.title}</span>
 
-                            {showVol ? (
+                            {displayParts.headerParts.length > 0 ? (
 
-                              <span className="text-[var(--otzar-text-muted)] font-normal"> · {b.volume}</span>
+                              <span className="text-[var(--otzar-text-muted)] font-normal">
+
+                                · {displayParts.headerParts.join(" · ")}
+
+                              </span>
 
                             ) : null}
 
@@ -2430,25 +2450,15 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
                           <div className="text-xs text-[var(--otzar-text-muted)] mt-0.5 tabular-nums">
 
-                            {b.set_name ? `סט: ${b.set_name} · ` : ""}
-
-                            {b.sub_series ? `${b.sub_series} · ` : ""}
-
-                            {b.category || "כללי"}
-
-                            {b.coverage_range ? ` · ${b.coverage_range}` : ""}
-
-                            {b.edition ? ` · מהדורה: ${b.edition}` : ""}
-
-                            {b.pub_year ? ` · שנת הוצאה: ${b.pub_year}` : ""}
-
-                            {b.format_size ? ` · ${b.format_size}` : ""}
-
-                            {b.thickness_mm != null && b.thickness_mm > 0 ? ` · ${b.thickness_mm} מ״מ` : ""}
+                            {displayParts.subtitleParts.join(" · ")}
 
                             {b.matchHint ? (
 
-                              <span className="text-[var(--otzar-accent)] font-medium"> · {b.matchHint}</span>
+                              <span className="text-[var(--otzar-accent)] font-medium">
+
+                                {displayParts.subtitleParts.length > 0 ? ` · ${b.matchHint}` : b.matchHint}
+
+                              </span>
 
                             ) : null}
 
@@ -3588,6 +3598,8 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
           volumeNotationRules={volumeNotationRules}
 
+          bookDisplayLayout={bookDisplayLayout}
+
           isAdmin={isAdmin}
 
           initialEditMode={isAdmin && openInEditMode}
@@ -3609,6 +3621,26 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
             setOpenInEditMode(false);
 
           }}
+
+        />
+
+      )}
+
+      {editingSetLayoutName && (
+
+        <SetDisplayLayoutModal
+
+          setName={editingSetLayoutName}
+
+          sampleBook={(booksBySetMap.get(editingSetLayoutName) || [])[0] || books[0]}
+
+          sameSetBooks={booksBySetMap.get(editingSetLayoutName) || []}
+
+          layoutConfig={bookDisplayLayout}
+
+          onSaved={onReload}
+
+          onClose={() => setEditingSetLayoutName(null)}
 
         />
 

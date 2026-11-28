@@ -26,7 +26,8 @@ import {
   Plus,
 } from "lucide-react";
 import type { BookRow, CabinetRow, HealthData, ModuleKey, RoomDimensions, VolumeNotationRule } from "./types.ts";
-import { parseVolumeNotationRules, torahNaturalVolumeRank } from "./lib/torahUtils.ts";
+import { parseVolumeNotationRules, sanitizeBookDisplayLayoutConfig, torahNaturalVolumeRank, type BookDisplayLayoutConfig } from "./lib/torahUtils.ts";
+import { GlobalDisplayLayoutSection } from "./components/BookDisplayLayoutEditor.tsx";
 import { SearchModule } from "./components/SearchModule.tsx";
 import { MapEditorModule } from "./components/MapEditorModule.tsx";
 import { CirculationModule } from "./components/CirculationModule.tsx";
@@ -100,6 +101,9 @@ export default function App() {
   const volumeNotationRules: VolumeNotationRule[] = React.useMemo(() => {
     return parseVolumeNotationRules(settings.volume_notation_rules);
   }, [settings.volume_notation_rules]);
+  const bookDisplayLayout: BookDisplayLayoutConfig = React.useMemo(() => {
+    return sanitizeBookDisplayLayoutConfig(settings.book_display_layout);
+  }, [settings.book_display_layout]);
 
   useEffect(() => {
     if (editingVolumeRules === null && settings.volume_notation_rules) {
@@ -573,6 +577,7 @@ export default function App() {
               entrance={settings.map_entrance}
               roomDimensions={roomDimensions}
               volumeNotationRules={volumeNotationRules}
+              bookDisplayLayout={bookDisplayLayout}
               loading={loading}
               searchQuery={searchQuery}
               onSearchChange={(q) => {
@@ -965,6 +970,12 @@ export default function App() {
                         </div>
                       </div>
 
+                      <GlobalDisplayLayoutSection
+                        layoutConfig={bookDisplayLayout}
+                        books={books}
+                        onSaved={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
+                      />
+
                       {/* Admin PIN Change */}
                       <div className="p-5 rounded-xl border border-[var(--otzar-border-muted)] space-y-3">
                         <div className="flex items-center gap-2 font-semibold text-base">
@@ -1208,6 +1219,7 @@ export default function App() {
           entrance={settings.map_entrance}
           roomDimensions={roomDimensions}
           volumeNotationRules={volumeNotationRules}
+          bookDisplayLayout={bookDisplayLayout}
           isAdmin={isAdmin}
           initialEditMode={quickEditBook.editMode}
           onSelectBarcode={(bc, edit) => void handleOpenBookByBarcode(bc, Boolean(edit))}

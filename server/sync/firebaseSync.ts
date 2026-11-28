@@ -1274,6 +1274,10 @@ export class OtzarFirebaseSyncService {
         setSettingVal(this.db, "ignored_missing_volumes", JSON.stringify(data.ignored_missing_volumes));
         changed = true;
       }
+      if (data.book_display_layout && typeof data.book_display_layout === "object" && !Array.isArray(data.book_display_layout)) {
+        setSettingVal(this.db, "book_display_layout", JSON.stringify(data.book_display_layout));
+        changed = true;
+      }
       setSyncStateVal(this.db, "meta_settings_updated_at", remoteUpdated || new Date().toISOString());
       setSyncStateVal(this.db, "meta_settings_dirty", "0");
     });
@@ -1306,6 +1310,11 @@ export class OtzarFirebaseSyncService {
     try { volumeNotationRules = JSON.parse(getSettingVal(this.db, "volume_notation_rules", "[]")); } catch {}
     let ignoredMissingVolumes: unknown = [];
     try { ignoredMissingVolumes = JSON.parse(getSettingVal(this.db, "ignored_missing_volumes", "[]")); } catch {}
+    let bookDisplayLayout: unknown = undefined;
+    try {
+      const rawLayout = getSettingVal(this.db, "book_display_layout", "");
+      if (rawLayout) bookDisplayLayout = JSON.parse(rawLayout);
+    } catch {}
     await setDoc(
       doc(this.firestore, "library_meta", "settings"),
       {
@@ -1315,6 +1324,7 @@ export class OtzarFirebaseSyncService {
         room_dimensions: roomDimensions,
         volume_notation_rules: Array.isArray(volumeNotationRules) ? volumeNotationRules : [],
         ignored_missing_volumes: Array.isArray(ignoredMissingVolumes) ? ignoredMissingVolumes : [],
+        ...(bookDisplayLayout && typeof bookDisplayLayout === "object" ? { book_display_layout: bookDisplayLayout } : {}),
         updated_at: ts,
         source_device: this.deviceId,
       },

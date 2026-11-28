@@ -23,8 +23,10 @@ import {
   Eye,
   AlertCircle,
   AlertTriangle,
+  LayoutList,
 } from "lucide-react";
 import { SetPatternBuilderModal, type PatternTargetField } from "./SetPatternBuilderModal.tsx";
+import { SetDisplayLayoutModal } from "./BookDisplayLayoutEditor.tsx";
 import type {
   BookRow,
   CabinetRow,
@@ -40,9 +42,11 @@ import { AutocompleteInput } from "./AutocompleteInput.tsx";
 import {
   groupSetBySubSeries,
   shouldSuppressSingleVolumeLabel,
-  isVolumeAlreadyInTitle,
+  formatBookDisplayParts,
+  findSetDisplayOverride,
   deriveTitleFromSetTemplate,
   detectBookCoverageTypoWarnings,
+  type BookDisplayLayoutConfig,
   type CoverageAnomalyWarning,
   type SetSubSeriesSection,
   type SetVolumeGroup,
@@ -55,6 +59,7 @@ interface LocationModalProps {
   entrance?: MapEntrance;
   roomDimensions?: RoomDimensions;
   volumeNotationRules?: VolumeNotationRule[];
+  bookDisplayLayout?: BookDisplayLayoutConfig | null;
   isAdmin?: boolean;
   initialEditMode?: boolean;
   onBookUpdated?: () => Promise<void>;
@@ -68,6 +73,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   entrance,
   roomDimensions,
   volumeNotationRules,
+  bookDisplayLayout,
   isAdmin = false,
   initialEditMode = false,
   onBookUpdated,
@@ -145,6 +151,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   });
   const [setSyncCount, setSetSyncCount] = useState<{ booksCount: number; queueCount: number } | null>(null);
   const [showPatternBuilder, setShowPatternBuilder] = useState(false);
+  const [showDisplayLayoutModal, setShowDisplayLayoutModal] = useState(false);
   const [patternBuilderField, setPatternBuilderField] = useState<PatternTargetField>("title");
   const [assigningSetLoc, setAssigningSetLoc] = useState(false);
 
@@ -857,24 +864,43 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 </>
               ) : null}
             </div>
-            <h2 className="text-xl font-bold">
-              {book.title}
-              {book.volume &&
-              !shouldSuppressSingleVolumeLabel(book, setBooks) &&
-              !isVolumeAlreadyInTitle(book.title, book.volume) ? (
-                <span className="text-[var(--otzar-text-muted)] font-normal"> — {book.volume}</span>
-              ) : null}
-            </h2>
-            <p className="text-sm text-[var(--otzar-text-muted)]">
-              {book.set_name ? `סט: ${book.set_name} · ` : ""}
-              {book.sub_series ? `תת-סדרה: ${book.sub_series} · ` : ""}
-              {book.coverage_range ? `כיסוי: ${book.coverage_range} · ` : ""}
-              {book.set_global_number != null ? `כרך כללי: #${book.set_global_number} · ` : ""}
-              {book.author ? `מאת: ${book.author}` : "מחבר לא צוין"}
-              {book.publisher ? ` · הוצאה: ${book.publisher}` : ""}
-              {book.edition ? ` · מהדורה: ${book.edition}` : ""}
-              {book.pub_year ? ` · שנת הוצאה: ${book.pub_year}` : ""}
-            </p>
+            {(() => {
+              const headerDisplay = formatBookDisplayParts(book, setBooks, bookDisplayLayout, { mode: "desktop" });
+              return (
+                <>
+                  <h2 className="text-xl font-bold flex flex-wrap items-baseline gap-x-1.5">
+                    <span>{book.title}</span>
+                    {headerDisplay.headerParts.length > 0 ? (
+                      <span className="text-[var(--otzar-text-muted)] font-normal">
+                        {headerDisplay.isCustomRule ? `· ${headerDisplay.headerParts.join(" · ")}` : `— ${headerDisplay.headerParts.join(" · ")}`}
+                      </span>
+                    ) : null}
+                  </h2>
+                  {headerDisplay.isCustomRule ? (
+                    <p className="text-sm text-[var(--otzar-text-muted)]">
+                      {[
+                        ...headerDisplay.subtitleParts,
+                        book.author ? `מאת: ${book.author}` : "מחבר לא צוין",
+                        book.publisher ? `הוצאה: ${book.publisher}` : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                  ) : (
+                    <p className="text-sm text-[var(--otzar-text-muted)]">
+                      {book.set_name ? `סט: ${book.set_name} · ` : ""}
+                      {book.sub_series ? `תת-סדרה: ${book.sub_series} · ` : ""}
+                      {book.coverage_range ? `כיסוי: ${book.coverage_range} · ` : ""}
+                      {book.set_global_number != null ? `כרך כללי: #${book.set_global_number} · ` : ""}
+                      {book.author ? `מאת: ${book.author}` : "מחבר לא צוין"}
+                      {book.publisher ? ` · הוצאה: ${book.publisher}` : ""}
+                      {book.edition ? ` · מהדורה: ${book.edition}` : ""}
+                      {book.pub_year ? ` · שנת הוצאה: ${book.pub_year}` : ""}
+                    </p>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -1726,6 +1752,17 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                             <Wand2 className="w-3 h-3" />
                             אחד שמות/מסכתות בסט
                           </button>
+                          {(setName.trim() || book.set_name) && (
+                            <button
+                              type="button"
+                              onClick={() => setShowDisplayLayoutModal(true)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold border border-[var(--otzar-accent)]/40 bg-[var(--otzar-bg)] text-[var(--otzar-accent)] hover:bg-[var(--otzar-surface)] cursor-pointer"
+                            >
+                              <LayoutList className="w-3 h-3" />
+                              תבנית תצוגה לסט
+                              {findSetDisplayOverride(bookDisplayLayout, setName.trim() || book.set_name) ? " (מותאם)" : ""}
+                            </button>
+                          )}
                           {setBooks.some((sb) => Boolean((sb.coverage_range || "").trim())) && (
                             <button
                               type="button"
@@ -2044,6 +2081,18 @@ export const LocationModal: React.FC<LocationModalProps> = ({
             if (onBookUpdated) await onBookUpdated();
           }}
           onClose={() => setShowPatternBuilder(false)}
+        />
+      )}
+      {showDisplayLayoutModal && (setName.trim() || book.set_name) && (
+        <SetDisplayLayoutModal
+          setName={(setName.trim() || book.set_name || "").trim()}
+          sampleBook={book}
+          sameSetBooks={setBooks}
+          layoutConfig={bookDisplayLayout}
+          onSaved={async () => {
+            if (onBookUpdated) await onBookUpdated();
+          }}
+          onClose={() => setShowDisplayLayoutModal(false)}
         />
       )}
     </div>
