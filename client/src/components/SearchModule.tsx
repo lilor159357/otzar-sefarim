@@ -65,6 +65,10 @@ import {
 
   compareCatalogBooks,
 
+  compareCatalogBooksByVolume,
+
+  compareCatalogBooksByVolumeDesc,
+
   computeMissingSetSlots,
 
   formatBookDisplayParts,
@@ -545,6 +549,14 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
         case "torah_order":
 
           return compareCatalogBooks(a, b, volumeNotationRules);
+
+        case "volumes_asc":
+
+          return compareCatalogBooksByVolume(a, b, volumeNotationRules);
+
+        case "volumes_desc":
+
+          return compareCatalogBooksByVolumeDesc(a, b, volumeNotationRules);
 
         case "title_asc": {
           const tCmp = (a.title || "").localeCompare(b.title || "", "he");
@@ -1555,6 +1567,10 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
               >
 
                 <option value="torah_order">סדר תורני וסטים (קנוני)</option>
+
+                <option value="volumes_asc">סדר חלקים וכרכים (א׳ ← ת׳)</option>
+
+                <option value="volumes_desc">סדר חלקים וכרכים (ת׳ ← א׳)</option>
 
                 {searchQuery.trim() && <option value="relevance">התאמה לחיפוש</option>}
 

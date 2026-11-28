@@ -544,6 +544,70 @@ export function compareSetBooks(
   return String(a.barcode || "").localeCompare(String(b.barcode || ""), "he");
 }
 
+export interface CatalogSortableBook extends SetSortableBook {
+  set_name?: string;
+}
+
+export function compareSetBooksByVolume(
+  a: SetSortableBook,
+  b: SetSortableBook,
+  customRules?: VolumeNotationRule[]
+): number {
+  const ga = a.set_global_number != null && Number.isFinite(Number(a.set_global_number)) ? Number(a.set_global_number) : null;
+  const gb = b.set_global_number != null && Number.isFinite(Number(b.set_global_number)) ? Number(b.set_global_number) : null;
+
+  // 1. Explicit global volume index inside set (1, 2, 3...) when present on both
+  if (ga != null && gb != null && ga !== gb) {
+    return ga - gb;
+  }
+
+  // 2. Natural Torah/numeric volume ranking (חלק א', חלק ב', ..., 1, 2, א-1)
+  const va = String(a.volume || "").trim();
+  const vb = String(b.volume || "").trim();
+  const ra = torahNaturalVolumeRank(va, customRules);
+  const rb = torahNaturalVolumeRank(vb, customRules);
+  if (ra !== rb) return ra - rb;
+  if (va !== vb) {
+    const volTextCmp = va.localeCompare(vb, "he");
+    if (volTextCmp !== 0) return volTextCmp;
+  }
+
+  // 3. Fallback when only one book has set_global_number
+  if (ga != null && gb == null) return -1;
+  if (ga == null && gb != null) return 1;
+
+  // 4. Fallback to canonical/sub-series, title, barcode
+  return compareSetBooks(a, b, customRules);
+}
+
+export function compareCatalogBooksByVolume(
+  a: CatalogSortableBook,
+  b: CatalogSortableBook,
+  customRules?: VolumeNotationRule[]
+): number {
+  const sa = String(a.set_name || "").trim();
+  const sb = String(b.set_name || "").trim();
+  const groupA = sa || String(a.title || "").trim();
+  const groupB = sb || String(b.title || "").trim();
+  const grpCmp = groupA.localeCompare(groupB, "he");
+  if (grpCmp !== 0) return grpCmp;
+  return compareSetBooksByVolume(a, b, customRules);
+}
+
+export function compareCatalogBooksByVolumeDesc(
+  a: CatalogSortableBook,
+  b: CatalogSortableBook,
+  customRules?: VolumeNotationRule[]
+): number {
+  const sa = String(a.set_name || "").trim();
+  const sb = String(b.set_name || "").trim();
+  const groupA = sa || String(a.title || "").trim();
+  const groupB = sb || String(b.title || "").trim();
+  const grpCmp = groupA.localeCompare(groupB, "he");
+  if (grpCmp !== 0) return grpCmp;
+  return compareSetBooksByVolume(b, a, customRules);
+}
+
 const COMMON_NON_NUMERAL_HEBREW_WORDS = new Set<string>([
   "עד",
   "של",
