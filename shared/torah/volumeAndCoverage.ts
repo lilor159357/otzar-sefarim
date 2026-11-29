@@ -374,7 +374,7 @@ const TORAH_CANONICAL_ENTRIES: Array<[string, number]> = [
 ];
 
 function escapeRegExpCanon(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\export function torahNaturalVolumeRank(");
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function normalizeCanonInput(raw: unknown): string {
@@ -1776,7 +1776,12 @@ export function isVolumeAlreadyInTitle(title: string | undefined | null, volume:
   if (!normTitle || !normVol) return false;
   if (normTitle === normVol) return true;
   const escRaw = escapeRegExpCanon(rawVol);
-  const sepEndRe = new RegExp("(?:[\\-–—·/(]|^)\\s*" + escRaw + "\\)?\\s*$");
+  let sepEndRe: RegExp;
+  try {
+    sepEndRe = new RegExp("(?:[\\-–—·/(]|^)\\s*" + escRaw + "\\)?\\s*$");
+  } catch {
+    return normTitle.endsWith(" " + normVol) || rawTitle.endsWith(rawVol);
+  }
   if (normVol.length <= 2) {
     return sepEndRe.test(rawTitle);
   }

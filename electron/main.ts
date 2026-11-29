@@ -350,6 +350,24 @@ async function createMainWindow(url: string, appRoot: string, darkMode = false) 
     destroySplashWindow();
   });
 
+  mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription) => {
+    console.error(`[OtzarDesktop] did-fail-load (${errorCode}): ${errorDescription}`);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+      destroySplashWindow();
+      const safeErr = String(errorDescription || errorCode).replace(/[<>&"]/g, "");
+      const html = `<html dir="rtl"><body style="font-family:Segoe UI,Arial,sans-serif;padding:40px;background:#fff;color:#1e293b;"><h2 style="color:#b91c1c;">שגיאה בטעינת ממשק אוצר ספרים</h2><p>${safeErr}</p><button onclick="location.href=${JSON.stringify(url)}" style="padding:10px 18px;background:#ea580c;color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:14px;">נסה לטעון שוב</button></body></html>`;
+      void mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    }
+  });
+
+  mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    console.error("[OtzarDesktop] render-process-gone:", details);
+    if (details.reason !== "clean-exit" && mainWindow && !mainWindow.isDestroyed()) {
+      void mainWindow.loadURL(url);
+    }
+  });
+
   // Allow local PDF/blob preview windows, send external https links to default browser
   mainWindow.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
     if (targetUrl.startsWith("blob:") || targetUrl.startsWith("http://127.0.0.1:")) {
