@@ -4,14 +4,19 @@ import type { DbClient } from "../db/adapter.ts";
 import {
   joinAuthorsDisplay,
   normalizeAuthorsList,
+  normalizeCategoriesList,
   normalizeCoverageRange,
+  normalizeTitlesList,
   resolveBookAuthors,
+  resolveBookCategories,
+  resolveBookTitles,
   shouldSuppressSingleVolumeLabel,
   type CoverageUnit,
 } from "../../shared/torah/volumeAndCoverage.ts";
 
 export interface ExtractedBookMetadata {
   title: string;
+  titles?: string[];
   set_name?: string;
   sub_series?: string;
   set_global_number?: number | null;
@@ -24,6 +29,7 @@ export interface ExtractedBookMetadata {
   pub_year: string;
   edition: string;
   category: string;
+  categories?: string[];
   notes: string;
   tags: string[];
   canonical_author?: string;
@@ -50,6 +56,7 @@ export interface ExtractedShelfSet {
   pub_year: string;
   edition: string;
   category: string;
+  categories?: string[];
   notes: string;
   tags: string[];
   volumes: ExtractedShelfSetVolume[];
@@ -881,7 +888,7 @@ export async function analyzeBookCoverImage(
     "אתה ספרן תורני מומחה בישיבה. תפקידך לפענח צילומי שערי ספרים תורניים (כולל אותיות מרובעות, כתב רש״י וראשי תיבות תורניים כמו שו״ע, רמב״ם, משנ״ב, ש״ס, שו״ת). אם מצורפות מספר תמונות, כולן דפים שונים של אותו ספר (למשל שער ראשי, גב שער עם שנת הוצאה ומהדורה, כריכה, שדרה או תוכן עניינים) — מזג את הפרטים מכל התמונות לרשומה אחת מלאה ומדויקת. הפרד בין שם הסט הגדול (set_name), תת-הסדרה/חלק ראשי/מסכת בתוך הסט אם יש היררכיה (sub_series, כגון 'מסכת שבת' או 'אורח חיים'), סימון הכרך המדויק כפי שמופיע על הספר גם אם בכוכביות/ספרות רומיות/אותיות (volume, למשל 'חלק א׳', '**', 'II'), המספר הכללי של הכרך בסדרה הגדולה אם צוין (set_global_number, מספר שלם או 0 אם לא ידוע), וטווח הסימנים/דפים/פרקים שהכרך מכסה אם מופיע על השער או בתוכן (coverage_range, כגון 'סימנים א׳–קנ״ב' או 'דפים ב׳–ל״ו'). בנוסף החזר במערך authors את שמות המחברים/המפרשים העיקריים כפריטים נפרדים (פריט אחד לכל מחבר, למשל [\"רבי יוסף קארו\", \"רבי משה איסרליש\"]), ללא תארי סיום מיותרים (ללא זצ״ל, שליט״א, נ״י, ע״ה, תנצב״ה) וללא קידומות מנופחות (ללא הרה״ג, מוהר״ר, כ״ק אדמו״ר). כללי דיוק מחייבים לסטים ולמקראות גדולות: (1) אם לכרך יש שם תוכן מפורש (כגון בראשית, שמות, ויקרא, במדבר, דברים, יהושע, ישעיהו, תהלים, סדר מועד, מסכת ברכות, או שם פירוש/חטיבה) — אסור לקצר אותו לאות סתמית (א׳, ב׳) בלבד; חובה לשבץ את השם המפורש בשדה volume או sub_series (למשל sub_series: 'בראשית' או volume: 'בראשית / חלק א׳'). (2) חלץ תמיד גם גודל/פורמט ספר (format_size: כיס / רגיל / גדול / מוגדל), שנת הוצאה (pub_year) וטווח סימנים/דפים/פרשות (coverage_range) כשניתן לזהותם. (3) בידול מהדורות בסטים: כאשר זהו סט/ספר קלאסי ממהדורות מרובות (כגון מקראות גדולות, משנה ברורה, שולחן ערוך, תלמוד בבלי, רמב״ם, זוהר, טור) ומופיע על השער או השדרה שם מהדורה או הוצאה/מכון מובהק (כגון 'המאור', 'וזאת התורה', 'דרשו', 'וגשל', 'עוז והדר', 'פרידמן'), שלב את שם המהדורה/ההוצאה בסוגריים בתוך set_name (למשל 'מקראות גדולות (המאור)', 'משנה ברורה (דרשו)'). (4) עקביות מבנית בש״ס ובסטים מרובי תתי-סדרות: בש״ס/משנה כתוב תמיד את שם המסכת באופן אחיד ב-sub_series (כגון 'מסכת שבת', 'מסכת עירובין', ולא לערבב 'סדר מועד' או 'סדר מועד - מסכת מגילה'). אל תחזור על שם המסכת בתוך volume כאשר הוא כבר ב-sub_series (למשל כתוב volume: 'כרך ב׳' ולא 'מסכת יומא - כרך ב׳'). השתמש בגרש עברי אחיד (כרך א׳, חלק ב׳). (5) כלל כרך יחיד ללא דפים/סימנים: אם מסכת, חומש או יחידה בתוך סט (כגון מסכת תענית/ביצה בש״ס או חומש בודד במקראות גדולות) עומדת בכרך אחד בלבד ללא חלוקת דפים/סימנים (coverage_range ריק), השאר את volume ריק ('') ואל תכתוב 'כרך א׳', 'חלק א׳', 'חלק ב׳' או 'כרך מסכת...'; ציין sub_series ואת set_global_number למיקום בסדרה (כגון 1 לבראשית). (6) נרמל coverage_range לפורמט אחיד כגון 'סימנים א׳–ל״ד' או 'דפים ב׳–ל״ו'. החזר JSON מדויק בלבד בעברית." + buildExistingSetConsistencyPrompt(options?.existingSetContext);
 
   const baseUserPrompt =
-    "פענח את דפי הספר המצולמים וחלץ: title, set_name, sub_series, set_global_number, volume, coverage_range, authors (מערך של מחברים נפרדים ללא תארי סיום), publisher, pub_year, edition, category, notes, ו-5 עד 10 tags. אם שדה לא מופיע באף תמונה השאר מחרוזת ריקה (או 0 עבור set_global_number, או [] עבור authors).";
+    "פענח את דפי הספר המצולמים וחלץ: title, titles (אם מופיעים על השער יותר מחיבור או שם ספר אחד, הפרד כל חיבור כפריט משלו במערך titles), set_name, sub_series, set_global_number, volume, coverage_range, authors (מערך של מחברים נפרדים ללא תארי סיום), publisher, pub_year, edition, category, categories (מערך של 1-3 קטגוריות רלוונטיות כשמתאים), notes, ו-5 עד 10 tags. אם שדה לא מופיע באף תמונה השאר מחרוזת ריקה (או 0 עבור set_global_number, או [] עבור מערכים).";
   const userPrompt = options?.customPrompt?.trim()
     ? `${baseUserPrompt}\nהנחיית עריכה מיוחדת מהמשתמש: ${options.customPrompt.trim()}`
     : baseUserPrompt;
@@ -916,7 +923,12 @@ export async function analyzeBookCoverImage(
           responseSchema: {
             type: Type.OBJECT,
             properties: {
-              title: { type: Type.STRING, description: "שם הספר המלא" },
+              title: { type: Type.STRING, description: "שם הספר הראשי המלא" },
+              titles: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: "מערך שמות הספר/החיבורים אם הספר מאחד יותר מחיבור אחד (הראשי ראשון)",
+              },
               set_name: { type: Type.STRING, description: "שם הסט או הסדרה הראשית אם הספר שייך לסט רב-כרכי, ריק אם ספר בודד" },
               sub_series: { type: Type.STRING, description: "תת-סדרה, מסכת או חטיבה בתוך הסט (כגון 'מסכת שבת' או 'אורח חיים'), ריק אם אין" },
               set_global_number: { type: Type.INTEGER, description: "מספר הכרך הכללי בסדרה הגדולה (מספר שלם בלבד, או 0 אם לא ידוע)" },
@@ -933,6 +945,11 @@ export async function analyzeBookCoverImage(
               edition: { type: Type.STRING, description: "מהדורה אם מופיעה בשער" },
               format_size: { type: Type.STRING, description: "פורמט/גודל הספר אם ניתן לזהות (כיס / רגיל / גדול / מוגדל)" },
               category: { type: Type.STRING, description: "קטגוריה ראשית באוצר הספרים" },
+              categories: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: "רשימת קטגוריות רלוונטיות באוצר הספרים (הראשית ראשונה)",
+              },
               notes: { type: Type.STRING, description: "פרטי מהדורה או מפרשים עיקריים" },
               tags: {
                 type: Type.ARRAY,
@@ -959,9 +976,20 @@ export async function analyzeBookCoverImage(
       : []
   );
   const joinedAuthor = joinAuthorsDisplay(normalizedAuthors) || String(parsed.author || "").trim();
+  const normalizedTitles = normalizeTitlesList([
+    ...(parsed.title ? [String(parsed.title)] : []),
+    ...(Array.isArray(parsed.titles) ? parsed.titles : []),
+  ]);
+  const primaryTitle = normalizedTitles[0] || String(parsed.title || "").trim();
+  const normalizedCategories = normalizeCategoriesList([
+    ...(parsed.category ? [String(parsed.category)] : []),
+    ...(Array.isArray(parsed.categories) ? parsed.categories : []),
+  ]);
+  const primaryCategory = normalizedCategories[0] || String(parsed.category || "").trim() || "כללי";
 
   return {
-    title: String(parsed.title || "").trim(),
+    title: primaryTitle,
+    titles: normalizedTitles.length > 0 ? normalizedTitles : (primaryTitle ? [primaryTitle] : []),
     set_name: String(parsed.set_name || "").trim(),
     sub_series: String(parsed.sub_series || "").trim(),
     set_global_number: Number.isFinite(rawGlobalNum) && rawGlobalNum > 0 ? Math.round(rawGlobalNum) : null,
@@ -973,7 +1001,8 @@ export async function analyzeBookCoverImage(
     pub_year: String(parsed.pub_year || "").trim(),
     edition: String(parsed.edition || "").trim(),
     format_size: String((parsed as any).format_size || "").trim() || undefined,
-    category: String(parsed.category || "").trim() || "כללי",
+    category: primaryCategory,
+    categories: normalizedCategories.length > 0 ? normalizedCategories : [primaryCategory],
     notes: String(parsed.notes || "").trim(),
     tags: Array.isArray(parsed.tags)
       ? parsed.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 12)
@@ -996,6 +1025,7 @@ export interface ExistingSetContext {
   pub_year?: string;
   edition?: string;
   category?: string;
+  categories?: string[];
   tags?: string[];
   cabinet_id?: number | null;
   shelf_number?: number | null;
@@ -1107,6 +1137,11 @@ export async function analyzeShelfSetImages(
               pub_year: { type: Type.STRING, description: "שנת הוצאה אם מופיעה בשער" },
               edition: { type: Type.STRING, description: "מהדורה" },
               category: { type: Type.STRING, description: "קטגוריה ראשית" },
+              categories: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: "רשימת קטגוריות רלוונטיות לסט (הראשית ראשונה)",
+              },
               notes: { type: Type.STRING, description: "הערות" },
               tags: {
                 type: Type.ARRAY,
@@ -1172,6 +1207,11 @@ export async function analyzeShelfSetImages(
       ? [existingSetContext.author]
       : []
   );
+  const setCategories = normalizeCategoriesList([
+    ...(parsed.category ? [String(parsed.category)] : []),
+    ...(Array.isArray(parsed.categories) ? parsed.categories : []),
+  ]);
+  const primarySetCategory = setCategories[0] || String(parsed.category || "").trim() || "כללי";
   return {
     set_name: String(parsed.set_name || existingSetContext?.set_name || "").trim(),
     author: joinAuthorsDisplay(setAuthors) || String(parsed.author || existingSetContext?.author || "").trim(),
@@ -1179,7 +1219,8 @@ export async function analyzeShelfSetImages(
     publisher: String(parsed.publisher || existingSetContext?.publisher || "").trim(),
     pub_year: String(parsed.pub_year || existingSetContext?.pub_year || "").trim(),
     edition: String(parsed.edition || existingSetContext?.edition || "").trim(),
-    category: String(parsed.category || "").trim() || "כללי",
+    category: primarySetCategory,
+    categories: setCategories.length > 0 ? setCategories : [primarySetCategory],
     notes: String(parsed.notes || "").trim(),
     tags: Array.isArray(parsed.tags) ? parsed.tags.map((t) => String(t).trim()).filter(Boolean) : [],
     volumes: mappedVolumes.map((v) => ({
@@ -1266,6 +1307,8 @@ export async function reanalyzeApprovedBook(
   db: DbClient,
   existingBook: {
     title?: string;
+    titles?: string[];
+    titles_json?: string;
     set_name?: string;
     sub_series?: string;
     set_global_number?: number | null;
@@ -1278,6 +1321,8 @@ export async function reanalyzeApprovedBook(
     pub_year?: string;
     edition?: string;
     category?: string;
+    categories?: string[];
+    categories_json?: string;
     notes?: string;
     tags?: string[];
   },
@@ -1291,6 +1336,7 @@ export async function reanalyzeApprovedBook(
   }
   const existingSnapshot = JSON.stringify({
     title: existingBook.title || "",
+    titles: resolveBookTitles({ title: existingBook.title, titles_json: existingBook.titles_json, titles: existingBook.titles }),
     set_name: existingBook.set_name || "",
     sub_series: existingBook.sub_series || "",
     set_global_number: existingBook.set_global_number ?? null,
@@ -1302,6 +1348,7 @@ export async function reanalyzeApprovedBook(
     pub_year: existingBook.pub_year || "",
     edition: existingBook.edition || "",
     category: existingBook.category || "",
+    categories: resolveBookCategories({ category: existingBook.category, categories_json: existingBook.categories_json, categories: existingBook.categories }),
     notes: existingBook.notes || "",
     tags: existingBook.tags || [],
   });
@@ -1339,6 +1386,7 @@ ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPromp
             type: Type.OBJECT,
             properties: {
               title: { type: Type.STRING },
+              titles: { type: Type.ARRAY, items: { type: Type.STRING } },
               set_name: { type: Type.STRING },
               sub_series: { type: Type.STRING },
               set_global_number: { type: Type.INTEGER },
@@ -1351,6 +1399,7 @@ ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPromp
               edition: { type: Type.STRING },
               format_size: { type: Type.STRING },
               category: { type: Type.STRING },
+              categories: { type: Type.ARRAY, items: { type: Type.STRING } },
               notes: { type: Type.STRING },
               tags: { type: Type.ARRAY, items: { type: Type.STRING } },
             },
@@ -1373,9 +1422,20 @@ ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPromp
       : []
   );
   const reJoinedAuthor = joinAuthorsDisplay(reAuthors) || String(parsed.author || "").trim();
+  const reTitles = normalizeTitlesList([
+    ...(parsed.title ? [String(parsed.title)] : []),
+    ...(Array.isArray(parsed.titles) ? parsed.titles : []),
+  ]);
+  const rePrimaryTitle = reTitles[0] || String(parsed.title || "").trim();
+  const reCategories = normalizeCategoriesList([
+    ...(parsed.category ? [String(parsed.category)] : []),
+    ...(Array.isArray(parsed.categories) ? parsed.categories : []),
+  ]);
+  const rePrimaryCategory = reCategories[0] || String(parsed.category || "").trim() || "כללי";
 
   return {
-    title: String(parsed.title || "").trim(),
+    title: rePrimaryTitle,
+    titles: reTitles.length > 0 ? reTitles : (rePrimaryTitle ? [rePrimaryTitle] : []),
     set_name: String(parsed.set_name || "").trim(),
     sub_series: String(parsed.sub_series || "").trim(),
     set_global_number: Number.isFinite(rawGlobalNum) && rawGlobalNum > 0 ? Math.round(rawGlobalNum) : null,
@@ -1387,7 +1447,8 @@ ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPromp
     pub_year: String(parsed.pub_year || "").trim(),
     edition: String(parsed.edition || "").trim(),
     format_size: String((parsed as any).format_size || "").trim() || undefined,
-    category: String(parsed.category || "").trim() || "כללי",
+    category: rePrimaryCategory,
+    categories: reCategories.length > 0 ? reCategories : [rePrimaryCategory],
     notes: String(parsed.notes || "").trim(),
     tags: Array.isArray(parsed.tags) ? parsed.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 12) : [],
   };
@@ -1488,6 +1549,8 @@ export async function generateSmartShelfPlanWithAi(
 
 export function buildBookEmbeddingText(book: {
   title?: string;
+  titles?: string[];
+  titles_json?: string;
   set_name?: string;
   sub_series?: string;
   coverage_range?: string;
@@ -1499,6 +1562,8 @@ export function buildBookEmbeddingText(book: {
   pub_year?: string;
   edition?: string;
   category?: string;
+  categories?: string[];
+  categories_json?: string;
   tags?: string | string[];
   notes?: string;
 }): string {
@@ -1512,16 +1577,20 @@ export function buildBookEmbeddingText(book: {
           return String(book.tags || "");
         }
       })();
+  const embTitles = resolveBookTitles({ title: book.title, titles_json: book.titles_json, titles: book.titles });
+  const embTitleDisplay = embTitles.join(" · ") || String(book.title || "").trim();
   const embAuthors = resolveBookAuthors({ author: book.author, authors_json: book.authors_json, authors: book.authors });
   const embAuthorDisplay = joinAuthorsDisplay(embAuthors) || String(book.author || "").trim();
+  const embCategories = resolveBookCategories({ category: book.category, categories_json: book.categories_json, categories: book.categories });
+  const embCategoryDisplay = embCategories.join(", ") || String(book.category || "").trim();
   return [
-    book.title ? `ספר: ${book.title}` : "",
+    embTitleDisplay ? `ספר: ${embTitleDisplay}` : "",
     book.set_name ? `סט/סדרה: ${book.set_name}` : "",
     book.sub_series ? `תת-סדרה: ${book.sub_series}` : "",
     embAuthorDisplay ? `מחבר: ${embAuthorDisplay}` : "",
     book.volume ? `כרך: ${book.volume}` : "",
     book.coverage_range ? `טווח סימנים/דפים: ${book.coverage_range}` : "",
-    book.category ? `קטגוריה: ${book.category}` : "",
+    embCategoryDisplay ? `קטגוריה: ${embCategoryDisplay}` : "",
     tagsStr ? `נושאים ותגיות: ${tagsStr}` : "",
     book.publisher ? `הוצאה: ${book.publisher}` : "",
     book.edition ? `מהדורה: ${book.edition}` : "",

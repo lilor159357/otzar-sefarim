@@ -13,11 +13,18 @@ import {
   inferDominantCoverageUnit,
   inferVolumesFromCoverage,
   joinAuthorsDisplay,
+  joinCategoriesDisplay,
   makeMissingVolumeIgnoreKey,
   normalizeAuthorsList,
+  normalizeCategoriesList,
   normalizeCoverageRange,
+  normalizeTitlesList,
   resolveBookAuthors,
+  resolveBookCategories,
+  resolveBookTitles,
   serializeAuthorsJson,
+  serializeCategoriesJson,
+  serializeTitlesJson,
   shouldSuppressSingleVolumeLabel,
   type CoverageUnit,
   type CoverageVolumeSuggestion,
@@ -419,6 +426,16 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
     res.json({ ok: true });
   });
 
+  // Read-only next barcode preview (used by Safe Book Duplication without advancing settings.next_barcode)
+  app.get("/api/settings/preview-next-barcode", requireAdmin, (_req, res) => {
+    const prefix = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'barcode_prefix'")?.value ?? "";
+    let nextNum = parseInt(db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'next_barcode'")?.value ?? "100001", 10) || 100001;
+    while (db.get("SELECT barcode FROM books WHERE barcode = ?", prefix + String(nextNum))) {
+      nextNum++;
+    }
+    res.json({ ok: true, nextBarcode: prefix + String(nextNum), numericValue: nextNum, prefix });
+  });
+
   // Cabinets API (Full CRUD + Batch Layout Save for 2D Editor)
   app.get("/api/cabinets", (_req, res) => {
     const rows = db.all(
@@ -637,9 +654,14 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
             const tagsArr = parseTags(b.tags);
             const dupBookAuthors = resolveBookAuthors({ author: String(b.author || ""), authors_json: String(b.authors_json || "[]") });
             const dupBookAuthorsJson = serializeAuthorsJson(dupBookAuthors);
+            const dupBookTitles = resolveBookTitles({ title: String(b.title || ""), titles_json: String(b.titles_json || "[]") });
+            const dupBookTitlesJson = serializeTitlesJson(dupBookTitles);
+            const dupBookCategories = resolveBookCategories({ category: String(b.category || ""), categories_json: String(b.categories_json || "[]") });
+            const dupBookCategoriesJson = serializeCategoriesJson(dupBookCategories);
             const norm = buildNormalizedBookSearch([
               code,
               String(b.title || ""),
+              ...dupBookTitles,
               String(b.set_name || ""),
               String(b.sub_series || ""),
               String(b.author || ""),
@@ -650,14 +672,16 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
               String(b.pub_year || ""),
               String(b.edition || ""),
               String(b.category || ""),
+              ...dupBookCategories,
               tagsArr.join(" "),
               String(b.notes || ""),
             ]);
             db.run(
-              `INSERT INTO books (barcode, title, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 0, ?, ?, ?, ?, 'assigned', ?, ?)`,
+              `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 0, ?, ?, ?, ?, 'assigned', ?, ?)`,
               code,
-              String(b.title || ""),
+              dupBookTitles[0] || String(b.title || ""),
+              dupBookTitlesJson,
               String(b.set_name || ""),
               String(b.sub_series || ""),
               b.set_global_number != null ? Number(b.set_global_number) : null,
@@ -668,7 +692,8 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
               String(b.publisher || ""),
               String(b.pub_year || ""),
               String(b.edition || ""),
-              String(b.category || ""),
+              dupBookCategories[0] || String(b.category || ""),
+              dupBookCategoriesJson,
               JSON.stringify(tagsArr),
               norm,
               newCabId,
@@ -749,9 +774,14 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
           const tagsArr = parseTags(b.tags);
           const copyBookAuthors = resolveBookAuthors({ author: String(b.author || ""), authors_json: String(b.authors_json || "[]") });
           const copyBookAuthorsJson = serializeAuthorsJson(copyBookAuthors);
+          const copyBookTitles = resolveBookTitles({ title: String(b.title || ""), titles_json: String(b.titles_json || "[]") });
+          const copyBookTitlesJson = serializeTitlesJson(copyBookTitles);
+          const copyBookCategories = resolveBookCategories({ category: String(b.category || ""), categories_json: String(b.categories_json || "[]") });
+          const copyBookCategoriesJson = serializeCategoriesJson(copyBookCategories);
           const norm = buildNormalizedBookSearch([
             code,
             String(b.title || ""),
+            ...copyBookTitles,
             String(b.set_name || ""),
             String(b.sub_series || ""),
             String(b.author || ""),
@@ -762,14 +792,16 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
             String(b.pub_year || ""),
             String(b.edition || ""),
             String(b.category || ""),
+            ...copyBookCategories,
             tagsArr.join(" "),
             String(b.notes || ""),
           ]);
           db.run(
-            `INSERT INTO books (barcode, title, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 0, ?, ?, ?, ?, 'assigned', ?, ?)`,
+            `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 0, ?, ?, ?, ?, 'assigned', ?, ?)`,
             code,
-            String(b.title || ""),
+            copyBookTitles[0] || String(b.title || ""),
+            copyBookTitlesJson,
             String(b.set_name || ""),
             String(b.sub_series || ""),
             b.set_global_number != null ? Number(b.set_global_number) : null,
@@ -780,7 +812,8 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
             String(b.publisher || ""),
             String(b.pub_year || ""),
             String(b.edition || ""),
-            String(b.category || ""),
+            copyBookCategories[0] || String(b.category || ""),
+            copyBookCategoriesJson,
             JSON.stringify(tagsArr),
             norm,
             targetCabId,
@@ -824,7 +857,7 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
       rows = rows.filter((r) => r.status === statusFilter);
     }
     if (categoryFilter !== "all") {
-      rows = rows.filter((r) => String(r.category || "") === categoryFilter);
+      rows = rows.filter((r) => resolveBookCategories({ category: String(r.category || ""), categories_json: String((r as any).categories_json || "[]") }).includes(categoryFilter));
     }
     if (cabinetFilter !== "all") {
       rows = rows.filter((r) => String(r.cabinet_id ?? "") === cabinetFilter);
@@ -840,6 +873,8 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
           ...rest,
           tagsList: parseTags(book.tags),
           authorsList: resolveBookAuthors({ author: String(book.author || ""), authors_json: String(book.authors_json || "[]") }),
+          titlesList: resolveBookTitles({ title: String(book.title || ""), titles_json: String((book as any).titles_json || "[]") }),
+          categoriesList: resolveBookCategories({ category: String(book.category || ""), categories_json: String((book as any).categories_json || "[]") }),
           searchScore: score,
           matchHint,
         };
@@ -887,6 +922,8 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
             ...rest,
             tagsList: parseTags(book.tags),
             authorsList: resolveBookAuthors({ author: String(book.author || ""), authors_json: String(book.authors_json || "[]") }),
+            titlesList: resolveBookTitles({ title: String(book.title || ""), titles_json: String((book as any).titles_json || "[]") }),
+            categoriesList: resolveBookCategories({ category: String(book.category || ""), categories_json: String((book as any).categories_json || "[]") }),
             searchScore: score,
             matchHint,
           };
@@ -903,6 +940,8 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
         ...rest,
         tagsList: parseTags(book.tags),
         authorsList: resolveBookAuthors({ author: String(book.author || ""), authors_json: String(book.authors_json || "[]") }),
+        titlesList: resolveBookTitles({ title: String(book.title || ""), titles_json: String((book as any).titles_json || "[]") }),
+        categoriesList: resolveBookCategories({ category: String(book.category || ""), categories_json: String((book as any).categories_json || "[]") }),
         searchScore: score,
         matchHint,
       };
@@ -941,7 +980,9 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
 
   app.post("/api/books", requireAdmin, (req, res) => {
     const {
-      title,
+      title = "",
+      titles,
+      titles_json,
       set_name = "",
       sub_series = "",
       set_global_number = null,
@@ -953,6 +994,8 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
       pub_year = "",
       edition = "",
       category = "",
+      categories,
+      categories_json,
       tags = [],
       cabinet_id = null,
       shelf_number = null,
@@ -967,9 +1010,25 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
     } = req.body || {};
     const parsedGlobalNum = set_global_number !== null && set_global_number !== "" && Number(set_global_number) > 0 ? Math.round(Number(set_global_number)) : null;
 
-    if (!title || typeof title !== "string" || !title.trim()) {
+    const postTitles = Array.isArray(titles)
+      ? normalizeTitlesList(titles)
+      : typeof titles_json === "string"
+      ? resolveBookTitles({ title: String(title || ""), titles_json })
+      : resolveBookTitles({ title: String(title || "") });
+    const primaryTitle = postTitles[0] || (typeof title === "string" ? title.trim() : "");
+    if (!primaryTitle) {
       return res.status(400).json({ error: stringsStore.t("errors.bookTitleRequired") });
     }
+    const finalPostTitles = postTitles.length > 0 ? postTitles : [primaryTitle];
+    const postTitlesJson = serializeTitlesJson(finalPostTitles);
+
+    const postCategories = Array.isArray(categories)
+      ? normalizeCategoriesList(categories)
+      : typeof categories_json === "string"
+      ? resolveBookCategories({ category: String(category || ""), categories_json })
+      : resolveBookCategories({ category: String(category || "") });
+    const primaryCategory = postCategories[0] || "";
+    const postCategoriesJson = serializeCategoriesJson(postCategories);
 
     const parsedThickness = thickness_mm !== null && thickness_mm !== "" && Number(thickness_mm) > 0 ? Number(thickness_mm) : null;
     const parsedPages = pages_count !== null && pages_count !== "" && Number(pages_count) > 0 ? Math.round(Number(pages_count)) : null;
@@ -1002,13 +1061,13 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
           nextNum++;
         }
         const syncId = newSyncId();
-        const norm = buildNormalizedBookSearch([code, title, cleanSetName, cleanSubSeries, postAuthorDisplay, ...postAuthors, finalVolume, normalizedCov, publisher, pub_year, edition, category, tagsArr.join(" "), notes]);
+        const norm = buildNormalizedBookSearch([code, primaryTitle, ...finalPostTitles, cleanSetName, cleanSubSeries, postAuthorDisplay, ...postAuthors, finalVolume, normalizedCov, publisher, pub_year, edition, primaryCategory, ...postCategories, tagsArr.join(" "), notes]);
         db.run(
-          `INSERT INTO books (barcode, title, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
-          code, title.trim(), cleanSetName, cleanSubSeries, parsedGlobalNum, postAuthorDisplay, postAuthorsJson, finalVolume, normalizedCov, String(publisher).trim(),
+          `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
+          code, primaryTitle, postTitlesJson, cleanSetName, cleanSubSeries, parsedGlobalNum, postAuthorDisplay, postAuthorsJson, finalVolume, normalizedCov, String(publisher).trim(),
           String(pub_year).trim(), String(edition).trim(),
-          String(category).trim(), JSON.stringify(tagsArr), norm, cabinet_id ? Number(cabinet_id) : null,
+          primaryCategory, postCategoriesJson, JSON.stringify(tagsArr), norm, cabinet_id ? Number(cabinet_id) : null,
           shelf_number ? Number(shelf_number) : null, String(notes).trim(), status, now,
           String(format_size || "").trim(), parsedThickness, parsedPages,
           barcode_status === "pending_barcode" ? "pending_barcode" : "assigned",
@@ -1022,7 +1081,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
 
     const cfg = getAiConfig(db);
     if (cfg.hasAnyKey && createdBarcodes.length > 0) {
-      const embText = buildBookEmbeddingText({ title, set_name, sub_series, coverage_range, author: postAuthorDisplay, authors: postAuthors, volume, publisher, pub_year, edition, category, tags: tagsArr, notes });
+      const embText = buildBookEmbeddingText({ title: primaryTitle, titles: finalPostTitles, set_name, sub_series, coverage_range, author: postAuthorDisplay, authors: postAuthors, volume, publisher, pub_year, edition, category: primaryCategory, categories: postCategories, tags: tagsArr, notes });
       void generateTextEmbedding(db, embText)
         .then((vec) => {
           const blob = float32ToBlob(vec);
@@ -1046,8 +1105,11 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
     if (!existing) {
       return res.status(404).json({ error: stringsStore.t("errors.bookNotFound") });
     }
+    const bodyObj = (req.body || {}) as Record<string, unknown>;
     const {
       title = existing.title,
+      titles,
+      titles_json,
       set_name = existing.set_name || "",
       sub_series = existing.sub_series || "",
       set_global_number = existing.set_global_number ?? null,
@@ -1059,6 +1121,8 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
       pub_year = existing.pub_year || "",
       edition = existing.edition || "",
       category = existing.category,
+      categories,
+      categories_json,
       tags,
       cabinet_id = existing.cabinet_id,
       shelf_number = existing.shelf_number,
@@ -1088,10 +1152,34 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
     const putAuthorsJson = serializeAuthorsJson(putAuthors);
     const putAuthorDisplay = joinAuthorsDisplay(putAuthors) || (author !== undefined ? String(author ?? "").trim() : String(existing.author || "").trim());
 
+    const existingTitlesList = resolveBookTitles({ title: String(existing.title || ""), titles_json: String(existing.titles_json || "[]") });
+    const putTitles = Array.isArray(titles)
+      ? normalizeTitlesList(titles)
+      : typeof titles_json === "string"
+      ? resolveBookTitles({ title: String(title ?? ""), titles_json })
+      : "title" in bodyObj
+      ? normalizeTitlesList([String(title ?? "").trim(), ...existingTitlesList.slice(1)])
+      : existingTitlesList;
+    const putPrimaryTitle = putTitles[0] || String(title || existing.title || "").trim();
+    const finalPutTitles = putTitles.length > 0 ? putTitles : putPrimaryTitle ? [putPrimaryTitle] : [];
+    const putTitlesJson = serializeTitlesJson(finalPutTitles);
+
+    const existingCategoriesList = resolveBookCategories({ category: String(existing.category || ""), categories_json: String(existing.categories_json || "[]") });
+    const putCategories = Array.isArray(categories)
+      ? normalizeCategoriesList(categories)
+      : typeof categories_json === "string"
+      ? resolveBookCategories({ category: String(category ?? ""), categories_json })
+      : "category" in bodyObj
+      ? resolveBookCategories({ category: String(category ?? "").trim() })
+      : existingCategoriesList;
+    const putPrimaryCategory = putCategories[0] || "";
+    const putCategoriesJson = serializeCategoriesJson(putCategories);
+
     const tagsArr = tags !== undefined ? parseTags(tags) : parseTags(existing.tags);
     const norm = buildNormalizedBookSearch([
       barcode,
-      String(title),
+      putPrimaryTitle,
+      ...finalPutTitles,
       cleanSetName,
       cleanSubSeries,
       putAuthorDisplay,
@@ -1101,16 +1189,18 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
       String(publisher),
       String(pub_year),
       String(edition),
-      String(category),
+      putPrimaryCategory,
+      ...putCategories,
       tagsArr.join(" "),
       String(notes),
     ]);
 
     db.run(
       `UPDATE books
-       SET title = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, pages_count = ?, barcode_status = ?, updated_at = ?
+       SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, pages_count = ?, barcode_status = ?, updated_at = ?
        WHERE barcode = ?`,
-      String(title).trim(),
+      putPrimaryTitle,
+      putTitlesJson,
       cleanSetName,
       cleanSubSeries,
       parsedGlobalNum,
@@ -1121,7 +1211,8 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
       String(publisher).trim(),
       String(pub_year).trim(),
       String(edition).trim(),
-      String(category).trim(),
+      putPrimaryCategory,
+      putCategoriesJson,
       JSON.stringify(tagsArr),
       norm,
       cabinet_id ? Number(cabinet_id) : null,
@@ -1144,7 +1235,8 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
     const cfg = getAiConfig(db);
     if (cfg.hasAnyKey) {
       const embText = buildBookEmbeddingText({
-        title: String(title),
+        title: putPrimaryTitle,
+        titles: finalPutTitles,
         set_name: cleanSetName,
         sub_series: cleanSubSeries,
         coverage_range: normalizedCov,
@@ -1154,7 +1246,8 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
         publisher: String(publisher),
         pub_year: String(pub_year),
         edition: String(edition),
-        category: String(category),
+        category: putPrimaryCategory,
+        categories: putCategories,
         tags: tagsArr,
         notes: String(notes),
       });
@@ -1226,7 +1319,12 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
     );
     const cleanRows = rows.map((r) => {
       const { embedding: _drop, ...rest } = r;
-      return { ...rest, tagsList: parseTags(r.tags) };
+      return {
+        ...rest,
+        tagsList: parseTags(r.tags),
+        titlesList: resolveBookTitles({ title: String(r.title || ""), titles_json: String(r.titles_json || "[]") }),
+        categoriesList: resolveBookCategories({ category: String(r.category || ""), categories_json: String(r.categories_json || "[]") }),
+      };
     });
     const ignoredKeys = readIgnoredMissingSet(db);
     const missingSlots = computeMissingSetSlots(
@@ -1285,7 +1383,22 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
     const publisher = pickFrequent("publisher");
     const pub_year = pickFrequent("pub_year");
     const edition = pickFrequent("edition");
-    const category = pickFrequent("category");
+    const categoryCounts = new Map<string, number>();
+    for (const r of rows) {
+      for (const c of resolveBookCategories({ category: String(r.category || ""), categories_json: String(r.categories_json || "[]") })) {
+        categoryCounts.set(c, (categoryCounts.get(c) || 0) + 1);
+      }
+    }
+    let category = "";
+    let maxCatCount = 0;
+    for (const [k, c] of categoryCounts) {
+      if (c > maxCatCount) { maxCatCount = c; category = k; }
+    }
+    const matchedCatRow = (category ? rows.find((r) => resolveBookCategories({ category: String(r.category || ""), categories_json: String(r.categories_json || "[]") }).includes(category)) : null) || rows[0];
+    const setCategories = resolveBookCategories({
+      category: String(matchedCatRow?.category || category || ""),
+      categories_json: String(matchedCatRow?.categories_json || "[]"),
+    });
     const format_size = pickFrequent("format_size");
 
     const allTags = new Set<string>();
@@ -1314,7 +1427,8 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
         publisher,
         pub_year,
         edition,
-        category,
+        category: setCategories[0] || category,
+        categories: setCategories,
         format_size,
         tags: Array.from(allTags),
         cabinet_id: latestBook.cabinet_id ? Number(latestBook.cabinet_id) : null,
@@ -1461,7 +1575,14 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
         const existing = db.get<Record<string, any>>("SELECT * FROM books WHERE barcode = ? AND deleted_at IS NULL", bc);
         if (!existing) continue;
 
-        const nextTitle = "title" in fields ? String(fields.title ?? "").trim() : String(existing.title || "");
+        const existingTitlesArr = resolveBookTitles({ title: String(existing.title || ""), titles_json: String(existing.titles_json || "[]") });
+        const nextTitlesArr = "titles" in fields && Array.isArray(fields.titles)
+          ? normalizeTitlesList(fields.titles)
+          : "title" in fields
+          ? normalizeTitlesList([String(fields.title ?? "").trim(), ...existingTitlesArr.slice(1)])
+          : existingTitlesArr;
+        const nextTitle = nextTitlesArr[0] || String(existing.title || "");
+        const nextTitlesJson = serializeTitlesJson(nextTitlesArr.length > 0 ? nextTitlesArr : (nextTitle ? [nextTitle] : []));
         const nextSetName = "set_name" in fields ? String(fields.set_name ?? "").trim() : String(existing.set_name || "");
         const nextSubSeries = "sub_series" in fields ? String(fields.sub_series ?? "").trim() : String(existing.sub_series || "");
         const nextGlobalNum =
@@ -1488,7 +1609,13 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
         const nextPublisher = "publisher" in fields ? String(fields.publisher ?? "").trim() : String(existing.publisher || "");
         const nextPubYear = "pub_year" in fields ? String(fields.pub_year ?? "").trim() : String(existing.pub_year || "");
         const nextEdition = "edition" in fields ? String(fields.edition ?? "").trim() : String(existing.edition || "");
-        const nextCategory = "category" in fields ? String(fields.category ?? "").trim() : String(existing.category || "");
+        const nextCategoriesArr = "categories" in fields && Array.isArray(fields.categories)
+          ? normalizeCategoriesList(fields.categories)
+          : "category" in fields
+          ? resolveBookCategories({ category: String(fields.category ?? "").trim() })
+          : resolveBookCategories({ category: String(existing.category || ""), categories_json: String(existing.categories_json || "[]") });
+        const nextCategoriesJson = serializeCategoriesJson(nextCategoriesArr);
+        const nextCategory = nextCategoriesArr[0] || "";
         const nextFormatSize = "format_size" in fields ? String(fields.format_size ?? "").trim() : String(existing.format_size || "");
         const nextThickness =
           "thickness_mm" in fields
@@ -1527,6 +1654,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
         const norm = buildNormalizedBookSearch([
           bc,
           nextTitle,
+          ...nextTitlesArr,
           nextSetName,
           nextSubSeries,
           nextAuthor,
@@ -1537,15 +1665,17 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
           nextPubYear,
           nextEdition,
           nextCategory,
+          ...nextCategoriesArr,
           nextTags.join(" "),
           nextNotes,
         ]);
 
         db.run(
           `UPDATE books
-           SET title = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, pages_count = ?, updated_at = ?
+           SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, pages_count = ?, updated_at = ?
            WHERE barcode = ?`,
           nextTitle || String(existing.title || ""),
+          nextTitlesJson,
           nextSetName,
           nextSubSeries,
           nextGlobalNum,
@@ -1557,6 +1687,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
           nextPubYear,
           nextEdition,
           nextCategory,
+          nextCategoriesJson,
           JSON.stringify(nextTags),
           norm,
           nextCabinetId,

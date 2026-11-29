@@ -102,6 +102,7 @@ export function initSchemaAndSeed(db: DbClient): void {
     CREATE TABLE IF NOT EXISTS books (
       barcode TEXT PRIMARY KEY,
       title TEXT NOT NULL,
+      titles_json TEXT NOT NULL DEFAULT '[]',
       set_name TEXT NOT NULL DEFAULT '',
       sub_series TEXT NOT NULL DEFAULT '',
       set_global_number INTEGER,
@@ -113,6 +114,7 @@ export function initSchemaAndSeed(db: DbClient): void {
       pub_year TEXT NOT NULL DEFAULT '',
       edition TEXT NOT NULL DEFAULT '',
       category TEXT NOT NULL DEFAULT '',
+      categories_json TEXT NOT NULL DEFAULT '[]',
       tags TEXT NOT NULL DEFAULT '[]',
       normalized_search TEXT NOT NULL DEFAULT '',
       embedding BLOB,
@@ -220,6 +222,8 @@ export function initSchemaAndSeed(db: DbClient): void {
   ensureColumn(db, "books", "set_global_number", "INTEGER");
   ensureColumn(db, "books", "coverage_range", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "books", "authors_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "books", "titles_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "books", "categories_json", "TEXT NOT NULL DEFAULT '[]'");
   db.exec("CREATE INDEX IF NOT EXISTS idx_books_sub_series ON books(sub_series)");
   ensureColumn(db, "books", "pub_year", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "books", "edition", "TEXT NOT NULL DEFAULT ''");
@@ -457,11 +461,13 @@ export function initSchemaAndSeed(db: DbClient): void {
       ];
       for (const b of sampleBooks) {
         const sampleAuthors = b.author ? [b.author] : [];
-        const norm = buildNormalizedBookSearch([b.barcode, b.title, b.author, ...sampleAuthors, b.volume, b.publisher, b.category, b.tags.join(" "), b.notes]);
+        const sampleTitles = b.title ? [b.title] : [];
+        const sampleCategories = b.category ? [b.category] : [];
+        const norm = buildNormalizedBookSearch([b.barcode, b.title, ...sampleTitles, b.author, ...sampleAuthors, b.volume, b.publisher, b.category, ...sampleCategories, b.tags.join(" "), b.notes]);
         db.run(
-          `INSERT INTO books (barcode, title, author, authors_json, volume, publisher, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, barcode_status, sync_id, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', ?, ?)`,
-          b.barcode, b.title, b.author, JSON.stringify(sampleAuthors), b.volume, b.publisher, b.category, JSON.stringify(b.tags), norm, b.cabinet_id, b.shelf_number, b.notes, b.status, b.label_printed, now, `demo-book-${b.barcode}`, now
+          `INSERT INTO books (barcode, title, titles_json, author, authors_json, volume, publisher, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, barcode_status, sync_id, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', ?, ?)`,
+          b.barcode, b.title, JSON.stringify(sampleTitles), b.author, JSON.stringify(sampleAuthors), b.volume, b.publisher, b.category, JSON.stringify(sampleCategories), JSON.stringify(b.tags), norm, b.cabinet_id, b.shelf_number, b.notes, b.status, b.label_printed, now, `demo-book-${b.barcode}`, now
         );
       }
 

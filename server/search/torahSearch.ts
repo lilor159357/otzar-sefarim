@@ -4,6 +4,8 @@ import {
   matchCoverageRange,
   parseHebrewOrArabicNumber,
   resolveBookAuthors,
+  resolveBookTitles,
+  resolveBookCategories,
 } from "../../shared/torah/volumeAndCoverage.ts";
 
 // Bidirectional Torah synonym & abbreviation groups
@@ -92,6 +94,8 @@ function damerauLevenshtein(a: string, b: string): number {
 export interface SearchableBook {
   barcode: string;
   title: string;
+  titles_json?: string;
+  titles?: unknown;
   set_name?: string;
   sub_series?: string;
   set_global_number?: number | null;
@@ -103,6 +107,8 @@ export interface SearchableBook {
   pub_year?: string;
   edition?: string;
   category: string;
+  categories_json?: string;
+  categories?: unknown;
   tags: string;
   normalized_search: string;
   notes: string;
@@ -139,13 +145,15 @@ export function searchBooksOffline<T extends SearchableBook>(books: T[], rawQuer
       continue;
     }
 
-    const normTitle = normalizeHebrewText(book.title);
+    const bookTitles = resolveBookTitles({ title: book.title, titles_json: book.titles_json, titles: book.titles });
+    const normTitle = normalizeHebrewText([book.title, ...bookTitles].join(" "));
     const normSetName = normalizeHebrewText(String(book.set_name || ""));
     const normSubSeries = normalizeHebrewText(String(book.sub_series || ""));
     const normCoverage = normalizeHebrewText(String(book.coverage_range || ""));
     const bookAuthors = resolveBookAuthors({ author: book.author, authors_json: book.authors_json });
     const normAuthor = normalizeHebrewText([book.author, ...bookAuthors].join(" "));
-    const normCategory = normalizeHebrewText(book.category);
+    const bookCategories = resolveBookCategories({ category: book.category, categories_json: book.categories_json, categories: book.categories });
+    const normCategory = normalizeHebrewText([book.category, ...bookCategories].join(" "));
     const normVolume = normalizeHebrewText(book.volume);
     const normPublisher = normalizeHebrewText(book.publisher);
     const normPubYear = normalizeHebrewText(String(book.pub_year || ""));

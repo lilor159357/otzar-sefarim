@@ -2,6 +2,7 @@ import type { Express } from "express";
 import type { DbClient } from "../db/adapter.ts";
 import { isAdminRequest, requireAdmin } from "../auth/adminAuth.ts";
 import { buildNormalizedBookSearch, enqueueSyncOutbox, newSyncId } from "../db/schema.ts";
+import { resolveBookAuthors, resolveBookCategories, resolveBookTitles } from "../../shared/torah/volumeAndCoverage.ts";
 import { FIRESTORE_RULES_TEMPLATE, type OtzarFirebaseSyncService } from "../sync/firebaseSync.ts";
 import { fallbackT, type StringsTranslateFn } from "../../shared/strings/engine.ts";
 import {
@@ -159,15 +160,18 @@ export function registerSyncRoutes(app: Express, db: DbClient, syncService: Otza
       const norm = buildNormalizedBookSearch([
         newBarcode,
         String(book.title || ""),
+        ...resolveBookTitles({ title: String(book.title || ""), titles_json: String(book.titles_json || "[]") }),
         String(book.set_name || ""),
         String(book.sub_series || ""),
         String(book.author || ""),
+        ...resolveBookAuthors({ author: String(book.author || ""), authors_json: String(book.authors_json || "[]") }),
         String(book.volume || ""),
         String(book.coverage_range || ""),
         String(book.publisher || ""),
         String(book.pub_year || ""),
         String(book.edition || ""),
         String(book.category || ""),
+        ...resolveBookCategories({ category: String(book.category || ""), categories_json: String(book.categories_json || "[]") }),
         tagsArr.join(" "),
         String(book.notes || ""),
       ]);

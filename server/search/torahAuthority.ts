@@ -14,6 +14,7 @@ import {
   serializeAuthorsJson,
   joinAuthorsDisplay,
   resolveBookAuthors,
+  resolveBookCategories,
   type VolumeNotationRule,
   type SetSortableBook,
 } from "../../shared/torah/volumeAndCoverage.ts";
@@ -58,6 +59,29 @@ function loadKnownAuthorCounts(db: DbClient, limitCount = 500): Array<{ val: str
     const authors = resolveBookAuthors({ author: row.author, authors_json: row.authors_json });
     for (const a of authors) {
       const clean = a.trim();
+      if (!clean) continue;
+      counts.set(clean, (counts.get(clean) || 0) + (Number(row.c) || 1));
+    }
+  }
+  return Array.from(counts.entries())
+    .map(([val, c]) => ({ val, c }))
+    .sort((a, b) => b.c - a.c || a.val.localeCompare(b.val, "he"))
+    .slice(0, limitCount);
+}
+
+function loadKnownCategoryCounts(db: DbClient, limitCount = 500): Array<{ val: string; c: number }> {
+  const rawRows = db.all<{ category: string; categories_json: string; c: number }>(
+    `SELECT category, categories_json, COUNT(*) AS c
+     FROM books
+     WHERE deleted_at IS NULL
+       AND ((category IS NOT NULL AND category != '') OR (categories_json IS NOT NULL AND categories_json != '' AND categories_json != '[]'))
+     GROUP BY category, categories_json`
+  );
+  const counts = new Map<string, number>();
+  for (const row of rawRows) {
+    const cats = resolveBookCategories({ category: row.category, categories_json: row.categories_json });
+    for (const cat of cats) {
+      const clean = cat.trim();
       if (!clean) continue;
       counts.set(clean, (counts.get(clean) || 0) + (Number(row.c) || 1));
     }
@@ -203,6 +227,8 @@ export function getAuthoritySuggestions(
   const rows =
     field === "author"
       ? loadKnownAuthorCounts(db, 600)
+      : field === "category"
+      ? loadKnownCategoryCounts(db, 600)
       : db.all<{ val: string; c: number }>(
           `SELECT ${colName} AS val, COUNT(*) AS c 
            FROM books 

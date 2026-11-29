@@ -27,7 +27,18 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import type { DbClient } from "../db/adapter.ts";
-import { joinAuthorsDisplay, normalizeAuthorsList, resolveBookAuthors, serializeAuthorsJson } from "../../shared/torah/volumeAndCoverage.ts";
+import {
+  joinAuthorsDisplay,
+  normalizeAuthorsList,
+  normalizeCategoriesList,
+  normalizeTitlesList,
+  resolveBookAuthors,
+  resolveBookCategories,
+  resolveBookTitles,
+  serializeAuthorsJson,
+  serializeCategoriesJson,
+  serializeTitlesJson,
+} from "../../shared/torah/volumeAndCoverage.ts";
 import type { DesktopStringsStore } from "../strings/stringsStore.ts";
 import type { StringOverrideRecord } from "../../shared/strings/engine.ts";
 import {
@@ -1542,6 +1553,7 @@ export class OtzarFirebaseSyncService {
               barcode: String(bk.barcode || ""),
               barcode_status: String(bk.barcode_status || "assigned"),
               title: String(bk.title || ""),
+              titles_json: serializeTitlesJson(resolveBookTitles({ title: String(bk.title || ""), titles_json: String(bk.titles_json || "[]") })), 
               set_name: String(bk.set_name || ""),
               sub_series: String(bk.sub_series || ""),
               set_global_number: bk.set_global_number != null ? Number(bk.set_global_number) : null,
@@ -1553,6 +1565,7 @@ export class OtzarFirebaseSyncService {
               pub_year: String(bk.pub_year || ""),
               edition: String(bk.edition || ""),
               category: String(bk.category || ""),
+              categories_json: serializeCategoriesJson(resolveBookCategories({ category: String(bk.category || ""), categories_json: String(bk.categories_json || "[]") })),
               tags: parseTagsArray(bk.tags),
               format_size: String(bk.format_size || ""),
               thickness_mm: bk.thickness_mm != null ? Number(bk.thickness_mm) : null,
@@ -1897,6 +1910,13 @@ export class OtzarFirebaseSyncService {
         }
       }
 
+      const rTitles = resolveBookTitles({
+        title,
+        titles_json: typeof data.titles_json === "string" ? data.titles_json : Array.isArray(data.titles) ? serializeTitlesJson(normalizeTitlesList(data.titles)) : undefined,
+      });
+      const rTitlesJson = serializeTitlesJson(rTitles, title);
+      const rTitlePrimary = rTitles[0] || title;
+
       const rAuthors = resolveBookAuthors({
         author: String(data.author || ""),
         authors_json: typeof data.authors_json === "string" ? data.authors_json : Array.isArray(data.authors) ? serializeAuthorsJson(normalizeAuthorsList(data.authors)) : undefined,
@@ -1904,9 +1924,17 @@ export class OtzarFirebaseSyncService {
       const rAuthorsJson = serializeAuthorsJson(rAuthors);
       const rAuthorDisplay = String(data.author || "").trim() || joinAuthorsDisplay(rAuthors);
 
+      const rCategories = resolveBookCategories({
+        category: String(data.category || ""),
+        categories_json: typeof data.categories_json === "string" ? data.categories_json : Array.isArray(data.categories) ? serializeCategoriesJson(normalizeCategoriesList(data.categories)) : undefined,
+      });
+      const rCategoriesJson = serializeCategoriesJson(rCategories);
+      const rCategoryPrimary = rCategories[0] || String(data.category || "");
+
       const norm = buildNormalizedBookSearch([
         targetBarcode,
-        title,
+        rTitlePrimary,
+        ...rTitles,
         String(data.set_name || ""),
         String(data.sub_series || ""),
         rAuthorDisplay,
@@ -1916,7 +1944,8 @@ export class OtzarFirebaseSyncService {
         String(data.publisher || ""),
         String(data.pub_year || ""),
         String(data.edition || ""),
-        String(data.category || ""),
+        rCategoryPrimary,
+        ...rCategories,
         tagsArr.join(" "),
         String(data.notes || ""),
       ]);
@@ -1934,13 +1963,14 @@ export class OtzarFirebaseSyncService {
         }
         this.db.run(
           `UPDATE books
-           SET barcode = ?, title = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?,
+           SET barcode = ?, title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?,
                tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?,
                format_size = ?, thickness_mm = ?, pages_count = ?, barcode_status = ?, updated_at = ?, deleted_at = NULL
                ${embBlob !== undefined ? ", embedding = ?" : ""}
            WHERE sync_id = ?`,
           targetBarcode,
-          title,
+          rTitlePrimary,
+          rTitlesJson,
           String(data.set_name || ""),
           String(data.sub_series || ""),
           data.set_global_number != null && Number(data.set_global_number) > 0 ? Math.round(Number(data.set_global_number)) : null,
@@ -1951,7 +1981,8 @@ export class OtzarFirebaseSyncService {
           String(data.publisher || ""),
           String(data.pub_year || ""),
           String(data.edition || ""),
-          String(data.category || ""),
+          rCategoryPrimary,
+          rCategoriesJson,
           JSON.stringify(tagsArr),
           norm,
           cabId,
@@ -1970,12 +2001,13 @@ export class OtzarFirebaseSyncService {
       } else {
         this.db.run(
           `INSERT INTO books
-           (barcode, title, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, embedding,
+           (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, embedding,
             cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count,
             barcode_status, sync_id, updated_at, deleted_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
           targetBarcode,
-          title,
+          rTitlePrimary,
+          rTitlesJson,
           String(data.set_name || ""),
           String(data.sub_series || ""),
           data.set_global_number != null && Number(data.set_global_number) > 0 ? Math.round(Number(data.set_global_number)) : null,
@@ -1986,7 +2018,8 @@ export class OtzarFirebaseSyncService {
           String(data.publisher || ""),
           String(data.pub_year || ""),
           String(data.edition || ""),
-          String(data.category || ""),
+          rCategoryPrimary,
+          rCategoriesJson,
           JSON.stringify(tagsArr),
           norm,
           embBlob ?? null,

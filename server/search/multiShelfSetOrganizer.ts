@@ -2,6 +2,7 @@ import {
   compareSetBooks,
   computeCabinetCapacityMetrics,
   computeMissingSetSlots,
+  resolveBookCategories,
   type VolumeNotationRule,
 } from "../../shared/torah/volumeAndCoverage.ts";
 
@@ -39,6 +40,7 @@ export interface OrganizerBookInput {
   set_global_number: number | null;
   coverage_range: string;
   category: string;
+  categories_json?: string;
   cabinet_id: number | null;
   shelf_number: number | null;
   format_size: string;
@@ -460,12 +462,13 @@ export function analyzeMultiShelfSets(params: {
     handledSetNames.add(displaySetName);
     handledSetNames.add(setKeyLower);
 
-    // Dominant category of the set (for detecting out-of-category foreign books)
+    // Dominant categories of the set (for detecting out-of-category foreign books)
     const catCounts = new Map<string, number>();
     for (const entry of assignedBooks) {
-      const c = String(entry.book.category || "").trim();
-      if (!c) continue;
-      catCounts.set(c, (catCounts.get(c) || 0) + 1);
+      const cats = resolveBookCategories({ category: entry.book.category, categories_json: entry.book.categories_json });
+      for (const c of cats) {
+        catCounts.set(c, (catCounts.get(c) || 0) + 1);
+      }
     }
     const dominantCategory =
       Array.from(catCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || "";
@@ -526,23 +529,26 @@ export function analyzeMultiShelfSets(params: {
       const foreignAlerts: ForeignBookAlert[] = [];
       if (dominantCategory) {
         for (const fb of foreignBooks) {
-          const fbCat = String(fb.category || "").trim();
-          if (!fbCat) continue;
-          const matchesDom =
-            fbCat === dominantCategory ||
-            fbCat.includes(dominantCategory) ||
-            dominantCategory.includes(fbCat);
+          const fbCats = resolveBookCategories({ category: fb.category, categories_json: fb.categories_json });
+          if (fbCats.length === 0) continue;
+          const matchesDom = fbCats.some(
+            (fbCat) =>
+              catCounts.has(fbCat) ||
+              fbCat === dominantCategory ||
+              fbCat.includes(dominantCategory) ||
+              dominantCategory.includes(fbCat)
+          );
           if (!matchesDom) {
             const targetCab = cabinets.find(
               (c) =>
                 c.id !== step.cabinet.id &&
                 c.main_subject &&
-                (c.main_subject.includes(fbCat) || fbCat.includes(c.main_subject))
+                fbCats.some((fbCat) => c.main_subject.includes(fbCat) || fbCat.includes(c.main_subject))
             );
             foreignAlerts.push({
               barcode: fb.barcode,
               title: fb.title,
-              category: fbCat,
+              category: fbCats.join(", "),
               thicknessCm: round1(getBookThicknessCm(fb, 2.8)),
               suggestedCabinetId: targetCab?.id,
               suggestedCabinetCode: targetCab?.code,

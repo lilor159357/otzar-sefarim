@@ -2156,12 +2156,16 @@ export function findSetDisplayOverride(
 
 export interface DisplayFormatBookInput {
   title?: string;
+  titles?: unknown;
+  titles_json?: unknown;
   set_name?: string;
   sub_series?: string;
   volume?: string;
   coverage_range?: string;
   set_global_number?: number | null;
   category?: string;
+  categories?: unknown;
+  categories_json?: unknown;
   edition?: string;
   pub_year?: string;
   format_size?: string;
@@ -2181,7 +2185,7 @@ export function formatDisplayFieldValue(book: DisplayFormatBookInput, key: Displ
       return Number.isFinite(n) && n > 0 ? `כרך ${Math.round(n)} בסט` : "";
     }
     case "category":
-      return String(book.category || "").trim();
+      return joinCategoriesDisplay(resolveBookCategories(book), book.category);
     case "edition": {
       const ed = String(book.edition || "").trim();
       return ed ? `מהדורה: ${ed}` : "";
@@ -2281,7 +2285,7 @@ export function formatBookDisplayParts(
   const subtitleParts: string[] = [];
   if (book.set_name && String(book.set_name).trim()) subtitleParts.push(`סט: ${String(book.set_name).trim()}`);
   if (book.sub_series && String(book.sub_series).trim()) subtitleParts.push(String(book.sub_series).trim());
-  subtitleParts.push(String(book.category || "").trim() || "כללי");
+  subtitleParts.push(joinCategoriesDisplay(resolveBookCategories(book), book.category) || "כללי");
   if (book.coverage_range && String(book.coverage_range).trim()) subtitleParts.push(String(book.coverage_range).trim());
   if (book.edition && String(book.edition).trim()) subtitleParts.push(`מהדורה: ${String(book.edition).trim()}`);
   if (book.pub_year && String(book.pub_year).trim()) subtitleParts.push(`שנת הוצאה: ${String(book.pub_year).trim()}`);
@@ -2408,6 +2412,164 @@ export function isMultiAuthorBook(book: {
   author?: unknown;
 }): boolean {
   return resolveBookAuthors(book).length >= 2;
+}
+
+// =========================================================================
+// Direct Multi-Title & Multi-Category Model (Desktop + Mobile)
+// =========================================================================
+
+export function normalizeTitlesList(rawTitles: unknown[]): string[] {
+  if (!Array.isArray(rawTitles)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawTitles) {
+    const val = String(item ?? "").replace(/\s+/g, " ").trim();
+    if (!val) continue;
+    const dedupKey = val.toLowerCase();
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    out.push(val);
+  }
+  return out;
+}
+
+export function parseTitlesJson(rawJson: unknown, fallbackTitle?: unknown): string[] {
+  if (Array.isArray(rawJson)) {
+    const list = normalizeTitlesList(rawJson);
+    if (list.length > 0) return list;
+  } else if (typeof rawJson === "string") {
+    const trimmed = rawJson.trim();
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          const list = normalizeTitlesList(parsed);
+          if (list.length > 0) return list;
+        }
+      } catch {}
+    }
+  }
+  const fb = String(fallbackTitle ?? "").replace(/\s+/g, " ").trim();
+  return fb ? [fb] : [];
+}
+
+export function serializeTitlesJson(rawTitles: unknown[], fallbackTitle?: unknown): string {
+  const list = Array.isArray(rawTitles) ? normalizeTitlesList(rawTitles) : [];
+  if (list.length > 0) return JSON.stringify(list);
+  const fb = String(fallbackTitle ?? "").replace(/\s+/g, " ").trim();
+  return fb ? JSON.stringify([fb]) : "[]";
+}
+
+export function joinTitlesDisplay(rawTitles: unknown[], fallbackTitle?: unknown): string {
+  const list = Array.isArray(rawTitles) ? normalizeTitlesList(rawTitles) : [];
+  if (list.length > 0) return list.join(" · ");
+  return String(fallbackTitle ?? "").replace(/\s+/g, " ").trim();
+}
+
+export function resolveBookTitles(book: {
+  titles?: unknown;
+  titles_json?: unknown;
+  title?: unknown;
+}): string[] {
+  if (Array.isArray(book.titles)) {
+    const direct = normalizeTitlesList(book.titles);
+    if (direct.length > 0) return direct;
+  }
+  const parsed = parseTitlesJson(book.titles_json, book.title);
+  const fb = String(book.title ?? "").replace(/\s+/g, " ").trim();
+  if (fb && parsed.length > 0 && parsed[0].toLowerCase() !== fb.toLowerCase()) {
+    return normalizeTitlesList([fb, ...parsed]);
+  }
+  return parsed;
+}
+
+export function isMultiTitleBook(book: {
+  titles?: unknown;
+  titles_json?: unknown;
+  title?: unknown;
+}): boolean {
+  return resolveBookTitles(book).length >= 2;
+}
+
+export function formatExtraTitlesDisplay(book: {
+  titles?: unknown;
+  titles_json?: unknown;
+  title?: unknown;
+}): string[] {
+  return resolveBookTitles(book).slice(1);
+}
+
+export function normalizeCategoriesList(rawCategories: unknown[]): string[] {
+  if (!Array.isArray(rawCategories)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawCategories) {
+    const val = String(item ?? "").replace(/\s+/g, " ").trim();
+    if (!val) continue;
+    const dedupKey = val.toLowerCase();
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    out.push(val);
+  }
+  return out;
+}
+
+export function parseCategoriesJson(rawJson: unknown, fallbackCategory?: unknown): string[] {
+  if (Array.isArray(rawJson)) {
+    const list = normalizeCategoriesList(rawJson);
+    if (list.length > 0) return list;
+  } else if (typeof rawJson === "string") {
+    const trimmed = rawJson.trim();
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          const list = normalizeCategoriesList(parsed);
+          if (list.length > 0) return list;
+        }
+      } catch {}
+    }
+  }
+  const fb = String(fallbackCategory ?? "").replace(/\s+/g, " ").trim();
+  return fb ? [fb] : [];
+}
+
+export function serializeCategoriesJson(rawCategories: unknown[], fallbackCategory?: unknown): string {
+  const list = Array.isArray(rawCategories) ? normalizeCategoriesList(rawCategories) : [];
+  if (list.length > 0) return JSON.stringify(list);
+  const fb = String(fallbackCategory ?? "").replace(/\s+/g, " ").trim();
+  return fb ? JSON.stringify([fb]) : "[]";
+}
+
+export function joinCategoriesDisplay(rawCategories: unknown[], fallbackCategory?: unknown): string {
+  const list = Array.isArray(rawCategories) ? normalizeCategoriesList(rawCategories) : [];
+  if (list.length > 0) return list.join(", ");
+  return String(fallbackCategory ?? "").replace(/\s+/g, " ").trim();
+}
+
+export function resolveBookCategories(book: {
+  categories?: unknown;
+  categories_json?: unknown;
+  category?: unknown;
+}): string[] {
+  if (Array.isArray(book.categories)) {
+    const direct = normalizeCategoriesList(book.categories);
+    if (direct.length > 0) return direct;
+  }
+  const parsed = parseCategoriesJson(book.categories_json, book.category);
+  const fb = String(book.category ?? "").replace(/\s+/g, " ").trim();
+  if (fb && parsed.length > 0 && parsed[0].toLowerCase() !== fb.toLowerCase()) {
+    return normalizeCategoriesList([fb, ...parsed]);
+  }
+  return parsed;
+}
+
+export function isMultiCategoryBook(book: {
+  categories?: unknown;
+  categories_json?: unknown;
+  category?: unknown;
+}): boolean {
+  return resolveBookCategories(book).length >= 2;
 }
 
 // =========================================================================

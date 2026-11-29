@@ -32,6 +32,8 @@ import { RecycleBinModal } from "./RecycleBinModal.tsx";
 import { getAdminToken } from "../lib/adminSession.ts";
 import { AutocompleteInput } from "./AutocompleteInput.tsx";
 import { AuthorsArrayInput } from "./AuthorsArrayInput.tsx";
+import { TitlesArrayInput } from "./TitlesArrayInput.tsx";
+import { CategoriesArrayInput } from "./CategoriesArrayInput.tsx";
 import { SetPatternBuilderModal, type PatternTargetField } from "./SetPatternBuilderModal.tsx";
 import {
   suggestNextVolume,
@@ -41,6 +43,12 @@ import {
   normalizeAuthorsList,
   joinAuthorsDisplay,
   normalizeAuthorFilterKey,
+  normalizeTitlesList,
+  joinTitlesDisplay,
+  resolveBookTitles,
+  normalizeCategoriesList,
+  joinCategoriesDisplay,
+  resolveBookCategories,
   type CoverageVolumeSuggestion,
 } from "../lib/torahUtils.ts";
 import { useStrings } from "../lib/stringsContext.tsx";
@@ -166,6 +174,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
   const [coverageRange, setCoverageRange] = useState("");
   const [shelfScanSortMode, setShelfScanSortMode] = useState<"scan" | "torah">("scan");
   const [now, setNow] = useState(Date.now());
+  const [titles, setTitles] = useState<string[]>([""]);
   const [title, setTitle] = useState("");
   const [setName, setSetName] = useState("");
   const [authors, setAuthors] = useState<string[]>([""]);
@@ -174,6 +183,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
   const [publisher, setPublisher] = useState("");
   const [pubYear, setPubYear] = useState("");
   const [edition, setEdition] = useState("");
+  const [categories, setCategories] = useState<string[]>(["הלכה"]);
   const [category, setCategory] = useState("הלכה");
   const [tagsText, setTagsText] = useState("");
   const [formatSize, setFormatSize] = useState("");
@@ -267,6 +277,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
     pub_year: string;
     edition: string;
     category: string;
+    categories?: string[];
     format_size: string;
     status?: string;
     cabinet_id: number | null;
@@ -310,6 +321,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
   const [isDraggingImg, setIsDraggingImg] = useState(false);
   const imgViewerRef = useRef<HTMLDivElement>(null);
   const imgDragRef = useRef<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(null);
+  const [revTitles, setRevTitles] = useState<string[]>([""]);
   const [revTitle, setRevTitle] = useState("");
   const [revSetName, setRevSetName] = useState("");
   const [revAuthors, setRevAuthors] = useState<string[]>([""]);
@@ -331,6 +343,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
   const [revPublisher, setRevPublisher] = useState("");
   const [revPubYear, setRevPubYear] = useState("");
   const [revEdition, setRevEdition] = useState("");
+  const [revCategories, setRevCategories] = useState<string[]>(["הלכה"]);
   const [revCategory, setRevCategory] = useState("הלכה");
   const [revTags, setRevTags] = useState("");
   const [revFormatSize, setRevFormatSize] = useState("");
@@ -347,6 +360,27 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
   const [reanalyzeHint, setReanalyzeHint] = useState("");
   const [reanalyzeStrongModel, setReanalyzeStrongModel] = useState(false);
   const [reanalyzingQueue, setReanalyzingQueue] = useState(false);
+  const [rotatingOnDisk, setRotatingOnDisk] = useState(false);
+  const handleRotateImageOnDisk = async () => {
+    if (!activeReviewItem) return;
+    setRotatingOnDisk(true);
+    try {
+      const res = await fetch(`/api/ai-queue/${activeReviewItem.id}/rotate-image`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imageIndex: activeImageIndex, degrees: 90 }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "שגיאה בסיבוב התמונה");
+      setImgRotate(0);
+      setReviewNotice("התמונה סובבה ב-90° ונשמרה בדיסק (מוכנה לפענוח חוזר)");
+      await loadQueue();
+    } catch (err: any) {
+      setAiError(err?.message || "שגיאה בסיבוב התמונה");
+    } finally {
+      setRotatingOnDisk(false);
+    }
+  };
   const REV_SYNC_STORAGE_KEY = "otzar_review_set_sync_fields_v1";
   const [revSyncFields, setRevSyncFields] = useState<Record<string, boolean>>(() => {
     try {
@@ -496,7 +530,11 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
     if (d.publisher) setPublisher(d.publisher);
     if (d.pub_year) setPubYear(d.pub_year);
     if (d.edition) setEdition(d.edition);
-    if (d.category) setCategory(d.category);
+    if (d.category || d.categories) {
+      const pulledCats = Array.isArray(d.categories) && d.categories.length > 0 ? normalizeCategoriesList(d.categories) : (d.category ? [String(d.category)] : []);
+      if (pulledCats.length > 0) { setCategories(pulledCats); setCategory(pulledCats[0]); }
+      else if (d.category) setCategory(d.category);
+    }
     if (d.format_size) setFormatSize(d.format_size);
     if (d.status) setStatus(d.status === "reference_only" ? "reference_only" : "available");
     if (includeLocationInManualPull) {
@@ -659,7 +697,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
     setImgZoom(1);
     setImgRotate(0);
     const ex = activeReviewItem.extracted;
-    setRevTitle(ex?.title || ex?.set_name || "");
+    const exTitles = Array.isArray(ex?.titles) && ex.titles.length > 0 ? normalizeTitlesList(ex.titles) : (ex?.title ? [String(ex.title)] : (ex?.set_name ? [String(ex.set_name)] : [""]));
+    setRevTitles(exTitles.length > 0 ? exTitles : [""]);
+    setRevTitle(exTitles[0] || ex?.title || ex?.set_name || "");
     setRevSetName(ex?.set_name || "");
     { const exAuth = Array.isArray(ex?.authors) && ex.authors.length > 0 ? normalizeAuthorsList(ex.authors) : (ex?.author ? [String(ex.author)] : []); setRevAuthors(exAuth.length > 0 ? exAuth : [""]); }
     setRevVolume(ex?.volume || "");
@@ -692,7 +732,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
     setRevPublisher(ex?.publisher || "");
     setRevPubYear(ex?.pub_year || (rawVols.find((v: any) => v?.pub_year) as any)?.pub_year || "");
     setRevEdition(ex?.edition || "");
-    setRevCategory(ex?.category || "הלכה");
+    const exCats = Array.isArray(ex?.categories) && ex.categories.length > 0 ? normalizeCategoriesList(ex.categories) : (ex?.category ? [String(ex.category)] : ["הלכה"]);
+    setRevCategories(exCats.length > 0 ? exCats : ["הלכה"]);
+    setRevCategory(exCats[0] || ex?.category || "הלכה");
     setRevTags(Array.isArray(ex?.tags) ? ex.tags.join(", ") : "");
     setRevFormatSize((ex as any)?.format_size || (rawVols.find((v: any) => v?.format_size) as any)?.format_size || "");
     setRevThicknessMm("");
@@ -812,7 +854,8 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
   const previewEnd = barcodePrefix + String(nextNum + Math.max(1, copiesCount) - 1);
 
   const handleSaveManual = async (keepForNextVolume: boolean) => {
-    if (!title.trim()) {
+    const effManualTitle = titles.length > 0 && titles[0].trim() ? titles[0].trim() : title.trim();
+    if (!effManualTitle) {
       setManualError(t("errors.bookTitleRequired"));
       return;
     }
@@ -825,7 +868,8 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: title.trim(),
+          title: effManualTitle,
+          titles: normalizeTitlesList(titles.length > 0 && titles[0].trim() ? titles : [effManualTitle]),
           set_name: setName.trim(),
           sub_series: subSeries.trim() || null,
           set_global_number: setGlobalNumber.trim() ? Number(setGlobalNumber) : null,
@@ -836,7 +880,8 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
           publisher: publisher.trim(),
           pub_year: pubYear.trim(),
           edition: edition.trim(),
-          category: category.trim(),
+          category: categories.length > 0 && categories[0].trim() ? categories[0].trim() : category.trim(),
+          categories: normalizeCategoriesList(categories.length > 0 && categories[0].trim() ? categories : [category.trim()]),
           tags: tagsText
             .split(",")
             .map((t) => t.trim())
@@ -1152,7 +1197,8 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
           authors: normalizeAuthorsList(revAuthors),
           author: joinAuthorsDisplay(revAuthors),
           publisher: revPublisher.trim(),
-          category: revCategory.trim(),
+          category: revCategories.length > 0 && revCategories[0].trim() ? revCategories[0].trim() : revCategory.trim(),
+          categories: normalizeCategoriesList(revCategories.length > 0 && revCategories[0].trim() ? revCategories : [revCategory.trim()]),
           default_cabinet_id: revCabinetId ? Number(revCabinetId) : null,
           default_shelf_number: revShelf,
           format_size: revFormatSize.trim(),
@@ -1177,7 +1223,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
     if (!activeReviewItem) return;
     const isBatchShelfSet = Boolean(activeReviewItem.is_shelf_set);
     const cleanedVolumes = revVolumes.filter((v) => v.volume.trim() || (v.sub_series || "").trim());
-    const effectiveTitle = revTitle.trim() || revSetName.trim();
+    const effectiveTitle = (revTitles.length > 0 && revTitles[0].trim()) ? revTitles[0].trim() : (revTitle.trim() || revSetName.trim());
     if (!isBatchShelfSet && !effectiveTitle) return;
     if (isBatchShelfSet && cleanedVolumes.length === 0) {
       setAiError("יש להגדיר לפחות כרך או תת-סדרה אחת בטבלת הסט לפני אישור");
@@ -1192,6 +1238,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: effectiveTitle,
+          titles: normalizeTitlesList(revTitles.length > 0 && revTitles[0].trim() ? revTitles : [effectiveTitle]),
           set_name: revSetName.trim(),
           sub_series: revSubSeries.trim() || null,
           set_global_number: revSetGlobalNumber.trim() ? Number(revSetGlobalNumber) : null,
@@ -1203,7 +1250,8 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
           publisher: revPublisher.trim(),
           pub_year: revPubYear.trim(),
           edition: revEdition.trim(),
-          category: revCategory.trim(),
+          category: revCategories.length > 0 && revCategories[0].trim() ? revCategories[0].trim() : revCategory.trim(),
+          categories: normalizeCategoriesList(revCategories.length > 0 && revCategories[0].trim() ? revCategories : [revCategory.trim()]),
           tags: revTags
             .split(",")
             .map((t) => t.trim())
@@ -1230,7 +1278,10 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
         if (revSyncFields.sub_series) syncPayloadFields.sub_series = revSubSeries.trim();
         if (revSyncFields.coverage_range) syncPayloadFields.coverage_range = revCoverageRange.trim();
         if (revSyncFields.author) { syncPayloadFields.authors = normalizeAuthorsList(revAuthors); syncPayloadFields.author = joinAuthorsDisplay(revAuthors); }
-        if (revSyncFields.category) syncPayloadFields.category = revCategory.trim();
+        if (revSyncFields.category) {
+          syncPayloadFields.categories = normalizeCategoriesList(revCategories);
+          syncPayloadFields.category = revCategories[0] || revCategory.trim();
+        }
         if (revSyncFields.publisher) syncPayloadFields.publisher = revPublisher.trim();
         if (revSyncFields.edition) syncPayloadFields.edition = revEdition.trim();
         if (revSyncFields.pub_year) syncPayloadFields.pub_year = revPubYear.trim();
@@ -1646,14 +1697,15 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 text-sm">
             <div className="md:col-span-4">
-              <label className="block text-xs font-medium mb-1">שם הספר *</label>
-              <input
-                ref={titleRef}
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
+              <TitlesArrayInput
+                label="שם הספר *"
+                values={titles}
+                onChange={(next) => {
+                  setTitles(next);
+                  setTitle(next[0] || "");
+                }}
                 placeholder="למשל: קצות החושן"
-                className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
+                required
               />
             </div>
 
@@ -1770,11 +1822,13 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
             </div>
 
             <div className="md:col-span-3">
-              <AutocompleteInput
+              <CategoriesArrayInput
                 label="קטגוריה"
-                field="category"
-                value={category}
-                onChange={setCategory}
+                values={categories}
+                onChange={(next) => {
+                  setCategories(next);
+                  setCategory(next[0] || "");
+                }}
                 placeholder="הלכה / ש״ס בבלי..."
               />
             </div>
@@ -2778,10 +2832,21 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                         type="button"
                         onClick={() => setImgRotate((r) => (r + 90) % 360)}
                         className="p-1.5 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] cursor-pointer"
-                        title="סובב 90°"
+                        title="סובב 90° בתצוגה"
                       >
                         <RotateCw className="w-3.5 h-3.5" />
                       </button>
+                      {activeReviewItem.has_image && (
+                        <button
+                          type="button"
+                          disabled={rotatingOnDisk}
+                          onClick={handleRotateImageOnDisk}
+                          className="px-2 py-1 rounded border border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer text-[11px] font-bold"
+                          title="סובב 90° לצמיתות ושמור בדיסק לקריאת AI ישרה"
+                        >
+                          {rotatingOnDisk ? "שומר..." : "סובב 90° ושמור"}
+                        </button>
+                      )}
                       {activeReviewItem.has_image && (
                         <button
                           type="button"
@@ -3144,27 +3209,27 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     <div>
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <label className="block text-xs font-medium">
-                          {activeReviewItem.is_shelf_set ? "שם הספר הכללי (אופציונלי אם הוזן שם סט)" : "שם הספר *"}
-                        </label>
-                        {revSetName.trim() && (
-                          <button
-                            type="button"
-                            onClick={() => { setRevPatternBuilderField("title"); setShowRevPatternBuilder(true); }}
-                            className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--otzar-accent)] hover:underline cursor-pointer"
-                          >
-                            <Wand2 className="w-3 h-3" />
-                            קבע תבנית לסט
-                          </button>
-                        )}
-                      </div>
-                      <input
-                        type="text"
+                      <TitlesArrayInput
+                        label={activeReviewItem.is_shelf_set ? "שם הספר הכללי (אופציונלי אם הוזן שם סט)" : "שם הספר *"}
+                        labelAction={
+                          revSetName.trim() ? (
+                            <button
+                              type="button"
+                              onClick={() => { setRevPatternBuilderField("title"); setShowRevPatternBuilder(true); }}
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--otzar-accent)] hover:underline cursor-pointer"
+                            >
+                              <Wand2 className="w-3 h-3" />
+                              קבע תבנית לסט
+                            </button>
+                          ) : undefined
+                        }
+                        values={revTitles}
+                        onChange={(next) => {
+                          setRevTitles(next);
+                          setRevTitle(next[0] || "");
+                        }}
+                        placeholder="למשל: קצות החושן"
                         required={!activeReviewItem.is_shelf_set}
-                        value={revTitle}
-                        onChange={(e) => setRevTitle(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] font-semibold"
                       />
                     </div>
                     <div>
@@ -3204,7 +3269,11 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                                 if (revExistingSet.publisher) setRevPublisher(revExistingSet.publisher);
                                 if (revExistingSet.pub_year) setRevPubYear(revExistingSet.pub_year);
                                 if (revExistingSet.edition) setRevEdition(revExistingSet.edition);
-                                if (revExistingSet.category) setRevCategory(revExistingSet.category);
+                                if (revExistingSet.category || revExistingSet.categories) {
+                                  const pulledCats = Array.isArray(revExistingSet.categories) && revExistingSet.categories.length > 0 ? normalizeCategoriesList(revExistingSet.categories) : (revExistingSet.category ? [String(revExistingSet.category)] : []);
+                                  if (pulledCats.length > 0) { setRevCategories(pulledCats); setRevCategory(pulledCats[0]); }
+                                  else if (revExistingSet.category) setRevCategory(revExistingSet.category);
+                                }
                                 if (revExistingSet.format_size) setRevFormatSize(revExistingSet.format_size);
                                 if (revExistingSet.status) setRevStatus(revExistingSet.status === "reference_only" ? "reference_only" : "available");
                                 if (revIncludeLocation) {
@@ -3317,12 +3386,14 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                       </div>
                     )}
                     <div>
-                      <AutocompleteInput
+                      <CategoriesArrayInput
                         label="קטגוריה"
                         labelAction={renderRevSyncCheckbox("category")}
-                        field="category"
-                        value={revCategory}
-                        onChange={setRevCategory}
+                        values={revCategories}
+                        onChange={(next) => {
+                          setRevCategories(next);
+                          setRevCategory(next[0] || "");
+                        }}
                       />
                     </div>
                     <div>

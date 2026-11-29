@@ -10,6 +10,7 @@ import { fallbackT, type StringsTranslateFn } from "../../shared/strings/engine.
 import { formatGeminiError, generateSmartShelfPlanWithAi, getAiConfig } from "../ai/geminiService.ts";
 import { readCustomVolumeNotationRules } from "../search/torahAuthority.ts";
 import { analyzeMultiShelfSets, compareCabinetCodeNatural, type MultiShelfPrefs } from "../search/multiShelfSetOrganizer.ts";
+import { resolveBookCategories } from "../../shared/torah/volumeAndCoverage.ts";
 import { computeCabinetCapacityMetrics } from "../../shared/torah/volumeAndCoverage.ts";
 
 function getJsonSetting<T>(db: DbClient, key: string, fallback: T): T {
@@ -225,6 +226,7 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
       set_global_number: number | null;
       coverage_range: string;
       category: string;
+      categories_json: string;
       cabinet_id: number | null;
       shelf_number: number | null;
       format_size: string;
@@ -232,7 +234,7 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
       pages_count: number | null;
       status: string;
     }>(
-      "SELECT barcode, title, set_name, sub_series, volume, set_global_number, coverage_range, category, cabinet_id, shelf_number, format_size, thickness_mm, pages_count, status FROM books WHERE deleted_at IS NULL"
+      "SELECT barcode, title, set_name, sub_series, volume, set_global_number, coverage_range, category, categories_json, cabinet_id, shelf_number, format_size, thickness_mm, pages_count, status FROM books WHERE deleted_at IS NULL"
     );
 
     const roomRaw = getJsonSetting<{ width_m?: number; length_m?: number }>(db, "room_dimensions", { width_m: 6, length_m: 5 });
@@ -664,10 +666,10 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
     if (unassignedList.length > 0 && report.cabinets.length > 0) {
       const groupedByTarget = new Map<number, { cab: typeof report.cabinets[number]; shelfNum: number; barcodes: string[] }>();
       for (const b of unassignedList) {
-        const cat = String(b.category || "").trim();
-        const text = `${cat} ${b.title} ${b.set_name}`.trim();
+        const cats = resolveBookCategories({ category: b.category, categories_json: b.categories_json });
+        const text = `${cats.join(" ")} ${b.title} ${b.set_name}`.trim();
         const matchedCab =
-          report.cabinets.find((c) => c.main_subject && (text.includes(c.main_subject) || (cat && c.main_subject.includes(cat)))) ||
+          report.cabinets.find((c) => c.main_subject && (text.includes(c.main_subject) || cats.some((cat) => cat && c.main_subject.includes(cat)))) ||
           undefined;
         if (!matchedCab) continue;
         const bestShelf = matchedCab.shelves

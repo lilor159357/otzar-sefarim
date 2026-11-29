@@ -66,6 +66,8 @@ export interface CabinetRow {
 export interface BookRow {
   barcode: string;
   title: string;
+  titles_json?: string;
+  titles?: string[];
   author: string;
   authors_json?: string;
   authors?: string[];
@@ -79,6 +81,8 @@ export interface BookRow {
   pub_year?: string;
   edition?: string;
   category: string;
+  categories_json?: string;
+  categories?: string[];
   tags: string;
   tagsList: string[];
   format_size?: string;
@@ -174,6 +178,7 @@ export interface AiQueueItem {
   processing_started_at?: string | null;
   extracted: {
     title?: string;
+    titles?: string[];
     author?: string;
     authors?: string[];
     volume?: string;
@@ -184,6 +189,7 @@ export interface AiQueueItem {
     pub_year?: string;
     edition?: string;
     category?: string;
+    categories?: string[];
     notes?: string;
     tags?: string[];
     set_name?: string;

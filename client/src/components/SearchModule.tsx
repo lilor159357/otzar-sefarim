@@ -36,6 +36,8 @@ import {
 
   AlertCircle,
 
+  Copy,
+
 } from "lucide-react";
 
 import type {
@@ -59,6 +61,7 @@ import { SetDisplayLayoutModal } from "./BookDisplayLayoutEditor.tsx";
 
 import { AutocompleteInput } from "./AutocompleteInput.tsx";
 import { AuthorsArrayInput } from "./AuthorsArrayInput.tsx";
+import { CategoriesArrayInput } from "./CategoriesArrayInput.tsx";
 
 import { useStrings } from "../lib/stringsContext.tsx";
 
@@ -74,6 +77,10 @@ import {
   normalizeAuthorsList,
   joinAuthorsDisplay,
   isMultiAuthorBook,
+  resolveBookTitles,
+  resolveBookCategories,
+  normalizeCategoriesList,
+  joinCategoriesDisplay,
 
   computeMissingSetSlots,
 
@@ -178,6 +185,8 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
   const [selectedBarcode, setSelectedBarcode] = useState<string | null>(null);
 
   const [openInEditMode, setOpenInEditMode] = useState(false);
+
+  const [openInCloneMode, setOpenInCloneMode] = useState(false);
 
 
 
@@ -385,7 +394,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
     books.forEach((b) => {
 
-      if (b.category) set.add(b.category);
+      resolveBookCategories(b).forEach((c) => set.add(c));
 
     });
 
@@ -793,7 +802,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
   const [bulkEdition, setBulkEdition] = useState("");
 
-  const [bulkCategory, setBulkCategory] = useState("");
+  const [bulkCategories, setBulkCategories] = useState<string[]>([""]);
 
   const [bulkFormatSize, setBulkFormatSize] = useState("");
 
@@ -1059,7 +1068,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
     setBulkEdition(firstSelected?.edition || "");
 
-    setBulkCategory(firstSelected?.category || "");
+    const initBulkCats = firstSelected ? resolveBookCategories(firstSelected) : []; setBulkCategories(initBulkCats.length > 0 ? initBulkCats : [""]);
 
     setBulkFormatSize(firstSelected?.format_size || "");
 
@@ -1123,7 +1132,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
     if (bulkEnabled.edition) fields.edition = bulkEdition.trim();
 
-    if (bulkEnabled.category) fields.category = bulkCategory.trim();
+    if (bulkEnabled.category) { fields.categories = normalizeCategoriesList(bulkCategories); fields.category = joinCategoriesDisplay(bulkCategories); }
 
     if (bulkEnabled.format_size) fields.format_size = bulkFormatSize.trim();
 
@@ -2394,6 +2403,8 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
                           setOpenInEditMode(false);
 
+                          setOpenInCloneMode(false);
+
                           setSelectedBarcode(b.barcode);
 
                         }}
@@ -2469,6 +2480,16 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
                           <div className="font-semibold flex flex-wrap items-baseline gap-x-1">
 
                             <span>{b.title}</span>
+
+                            {resolveBookTitles(b).length > 1 && (
+
+                              <span className="text-[var(--otzar-text-muted)] font-normal">
+
+                                · {resolveBookTitles(b).slice(1).join(" · ")}
+
+                              </span>
+
+                            )}
 
                             {displayParts.headerParts.length > 0 ? (
 
@@ -2609,29 +2630,61 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
                             {isAdmin && (
 
-                              <button
+                              <>
 
-                                type="button"
+                                <button
 
-                                onClick={(e) => {
+                                  type="button"
 
-                                  e.stopPropagation();
+                                  onClick={(e) => {
 
-                                  setOpenInEditMode(true);
+                                    e.stopPropagation();
 
-                                  setSelectedBarcode(b.barcode);
+                                    setOpenInEditMode(true);
 
-                                }}
+                                    setOpenInCloneMode(true);
 
-                                className="p-1.5 rounded-md border border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)] hover:text-[var(--otzar-accent)] hover:bg-[var(--otzar-surface)] cursor-pointer"
+                                    setSelectedBarcode(b.barcode);
 
-                                title="ערוך או מחק ספר"
+                                  }}
 
-                              >
+                                  className="p-1.5 rounded-md border border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)] hover:text-[var(--otzar-accent)] hover:bg-[var(--otzar-surface)] cursor-pointer"
 
-                                <Pencil className="w-3.5 h-3.5" />
+                                  title="שכפל ספר"
 
-                              </button>
+                                >
+
+                                  <Copy className="w-3.5 h-3.5" />
+
+                                </button>
+
+                                <button
+
+                                  type="button"
+
+                                  onClick={(e) => {
+
+                                    e.stopPropagation();
+
+                                    setOpenInEditMode(true);
+
+                                    setOpenInCloneMode(false);
+
+                                    setSelectedBarcode(b.barcode);
+
+                                  }}
+
+                                  className="p-1.5 rounded-md border border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)] hover:text-[var(--otzar-accent)] hover:bg-[var(--otzar-surface)] cursor-pointer"
+
+                                  title="ערוך או מחק ספר"
+
+                                >
+
+                                  <Pencil className="w-3.5 h-3.5" />
+
+                                </button>
+
+                              </>
 
                             )}
 
@@ -2986,13 +3039,17 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
                   </label>
 
-                  <AutocompleteInput
+                  <CategoriesArrayInput
 
-                    field="category"
+                    label=""
 
-                    value={bulkCategory}
+                    values={bulkCategories}
 
-                    onChange={setBulkCategory}
+                    onChange={setBulkCategories}
+
+                    disabled={!bulkEnabled.category}
+
+                    placeholder="הלכה / ש״ס בבלי..."
 
                     inputClassName="!py-1.5 !text-xs !bg-[var(--otzar-bg)] !border-[var(--otzar-border-muted)]"
 
@@ -3648,11 +3705,15 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
           initialEditMode={isAdmin && openInEditMode}
 
+          initialCloneMode={isAdmin && openInCloneMode}
+
           onBookUpdated={onReload}
 
           onSelectBarcode={(bc, editMode) => {
 
             setOpenInEditMode(Boolean(editMode));
+
+            setOpenInCloneMode(false);
 
             setSelectedBarcode(bc);
 
@@ -3663,6 +3724,8 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
             setSelectedBarcode(null);
 
             setOpenInEditMode(false);
+
+            setOpenInCloneMode(false);
 
           }}
 

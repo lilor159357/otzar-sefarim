@@ -24,6 +24,7 @@ import {
   AlertCircle,
   AlertTriangle,
   LayoutList,
+  Copy,
 } from "lucide-react";
 import { SetPatternBuilderModal, type PatternTargetField } from "./SetPatternBuilderModal.tsx";
 import { SetDisplayLayoutModal } from "./BookDisplayLayoutEditor.tsx";
@@ -40,6 +41,8 @@ import { FORMAT_SIZE_OPTIONS, STATUS_LABELS } from "../types.ts";
 import { LibraryMap2D } from "./LibraryMap2D.tsx";
 import { AutocompleteInput } from "./AutocompleteInput.tsx";
 import { AuthorsArrayInput } from "./AuthorsArrayInput.tsx";
+import { TitlesArrayInput } from "./TitlesArrayInput.tsx";
+import { CategoriesArrayInput } from "./CategoriesArrayInput.tsx";
 import {
   groupSetBySubSeries,
   shouldSuppressSingleVolumeLabel,
@@ -50,6 +53,12 @@ import {
   resolveBookAuthors,
   normalizeAuthorsList,
   joinAuthorsDisplay,
+  resolveBookTitles,
+  normalizeTitlesList,
+  joinTitlesDisplay,
+  resolveBookCategories,
+  normalizeCategoriesList,
+  joinCategoriesDisplay,
   type BookDisplayLayoutConfig,
   type CoverageAnomalyWarning,
   type SetSubSeriesSection,
@@ -66,6 +75,7 @@ interface LocationModalProps {
   bookDisplayLayout?: BookDisplayLayoutConfig | null;
   isAdmin?: boolean;
   initialEditMode?: boolean;
+  initialCloneMode?: boolean;
   onBookUpdated?: () => Promise<void>;
   onSelectBarcode?: (barcode: string, editMode?: boolean) => void;
   onClose: () => void;
@@ -80,17 +90,23 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   bookDisplayLayout,
   isAdmin = false,
   initialEditMode = false,
+  initialCloneMode = false,
   onBookUpdated,
   onSelectBarcode,
   onClose,
 }) => {
-  const [editing, setEditing] = useState(isAdmin && initialEditMode);
+  const [editing, setEditing] = useState(isAdmin && (initialEditMode || initialCloneMode));
+  const [isCloneMode, setIsCloneMode] = useState(Boolean(isAdmin && initialCloneMode));
+  const [clonePreviewBarcode, setClonePreviewBarcode] = useState<string | null>(null);
+  const [loadingClonePreview, setLoadingClonePreview] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
-  const [title, setTitle] = useState(book.title);
+  const [titles, setTitles] = useState<string[]>(() => { const list = resolveBookTitles(book); return list.length > 0 ? list : [""]; });
+  const primaryTitle = useMemo(() => normalizeTitlesList(titles)[0] || titles[0]?.trim() || "", [titles]);
+  const setPrimaryTitleVal = (val: string) => setTitles((prev) => { const next = prev.length > 0 ? [...prev] : [""]; next[0] = val; return next; });
   const [setName, setSetName] = useState(book.set_name || "");
   const [subSeries, setSubSeries] = useState(book.sub_series || "");
   const [setGlobalNumber, setSetGlobalNumber] = useState(
@@ -102,7 +118,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   const [publisher, setPublisher] = useState(book.publisher || "");
   const [pubYear, setPubYear] = useState(book.pub_year || "");
   const [edition, setEdition] = useState(book.edition || "");
-  const [category, setCategory] = useState(book.category || "");
+  const [categories, setCategories] = useState<string[]>(() => { const list = resolveBookCategories(book); return list.length > 0 ? list : [""]; });
   const [tagsText, setTagsText] = useState((book.tagsList || []).join(", "));
   const [formatSize, setFormatSize] = useState(book.format_size || "");
   const [thicknessMm, setThicknessMm] = useState(book.thickness_mm != null ? String(book.thickness_mm) : "");
@@ -135,7 +151,9 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     label: string;
     currentVal: string;
     proposedVal: string;
+    proposedTitles?: string[];
     proposedAuthors?: string[];
+    proposedCategories?: string[];
     selected: boolean;
   }> | null>(null);
   const [reanalyzeNotice, setReanalyzeNotice] = useState<string | null>(null);
@@ -191,7 +209,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         if (parsed && typeof parsed === "object") setSyncFields(parsed);
       }
     } catch {}
-    setTitle(book.title);
+    const initTitles = resolveBookTitles(book); setTitles(initTitles.length > 0 ? initTitles : [""]);
     setSetName(book.set_name || "");
     setSubSeries(book.sub_series || "");
     setSetGlobalNumber(book.set_global_number != null ? String(book.set_global_number) : "");
@@ -201,19 +219,25 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     setPublisher(book.publisher || "");
     setPubYear(book.pub_year || "");
     setEdition(book.edition || "");
-    setCategory(book.category || "");
+    const initCats = resolveBookCategories(book); setCategories(initCats.length > 0 ? initCats : [""]);
     setTagsText((book.tagsList || []).join(", "));
     setFormatSize(book.format_size || "");
     setThicknessMm(book.thickness_mm != null ? String(book.thickness_mm) : "");
     setPagesCount(book.pages_count != null ? String(book.pages_count) : "");
     setCabinetId(book.cabinet_id ? String(book.cabinet_id) : "");
     setShelfNumber(book.shelf_number ?? 1);
-    setStatus(book.status);
+    setStatus(initialCloneMode && book.status === "borrowed" ? "available" : book.status);
     setNotes(book.notes || "");
-    setEditing(isAdmin && initialEditMode);
+    setIsCloneMode(Boolean(isAdmin && initialCloneMode));
+    setEditing(isAdmin && (initialEditMode || initialCloneMode));
     setConfirmDelete(false);
     setErrMsg(null);
     setSavedNotice(null);
+    if (isAdmin && initialCloneMode) {
+      void fetchClonePreviewBarcode();
+    } else {
+      setClonePreviewBarcode(null);
+    }
     setExpandedVol((book.volume || "").trim() || null);
     setShowAiReanalyze(false);
     setProposedDiff(null);
@@ -283,7 +307,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     return detectBookCoverageTypoWarnings(
       {
         barcode: book.barcode,
-        title: title.trim() || book.title,
+        title: primaryTitle || book.title,
         set_name: setName.trim(),
         sub_series: subSeries.trim(),
         volume: volume.trim(),
@@ -293,7 +317,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
       setBooks,
       ignoredAnomalyKeys
     );
-  }, [editing, book.barcode, book.title, title, setName, subSeries, volume, coverageRange, setGlobalNumber, setBooks, ignoredAnomalyKeys]);
+  }, [editing, book.barcode, book.title, primaryTitle, setName, subSeries, volume, coverageRange, setGlobalNumber, setBooks, ignoredAnomalyKeys]);
 
   const handleIgnoreCoverageAnomaly = async (key: string) => {
     if (!key) return;
@@ -314,6 +338,50 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     } catch {}
   };
 
+  const fetchClonePreviewBarcode = async () => {
+    setLoadingClonePreview(true);
+    try {
+      const res = await fetch("/api/settings/preview-next-barcode");
+      if (res.ok) {
+        const data = await res.json();
+        setClonePreviewBarcode(data.nextBarcode || null);
+      }
+    } catch {
+      setClonePreviewBarcode(null);
+    } finally {
+      setLoadingClonePreview(false);
+    }
+  };
+
+  const enterCloneMode = () => {
+    const initTitles = resolveBookTitles(book); setTitles(initTitles.length > 0 ? initTitles : [""]);
+    setSetName(book.set_name || "");
+    setSubSeries(book.sub_series || "");
+    setSetGlobalNumber(book.set_global_number != null ? String(book.set_global_number) : "");
+    setCoverageRange(book.coverage_range || "");
+    const initAuthors = resolveBookAuthors(book); setAuthors(initAuthors.length > 0 ? initAuthors : [""]);
+    setVolume(book.volume || "");
+    setPublisher(book.publisher || "");
+    setPubYear(book.pub_year || "");
+    setEdition(book.edition || "");
+    const initCats = resolveBookCategories(book); setCategories(initCats.length > 0 ? initCats : [""]);
+    setTagsText((book.tagsList || []).join(", "));
+    setFormatSize(book.format_size || "");
+    setThicknessMm(book.thickness_mm != null ? String(book.thickness_mm) : "");
+    setPagesCount(book.pages_count != null ? String(book.pages_count) : "");
+    setCabinetId(book.cabinet_id ? String(book.cabinet_id) : "");
+    setShelfNumber(book.shelf_number ?? 1);
+    setStatus(book.status === "borrowed" ? "available" : book.status);
+    setNotes(book.notes || "");
+    setIsCloneMode(true);
+    setEditing(true);
+    setConfirmDelete(false);
+    setErrMsg(null);
+    setSavedNotice(null);
+    setShowAiReanalyze(false);
+    void fetchClonePreviewBarcode();
+  };
+
   // Auto-pull set details in LocationModal edit mode
   const handlePullSetDetailsInEdit = async (targetSetName: string, overwrite = false) => {
     const q = targetSetName.trim();
@@ -328,7 +396,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         if (d.publisher) setPublisher((p) => (overwrite || !p.trim() ? d.publisher : p));
         if (d.pub_year) setPubYear((p) => (overwrite || !p.trim() ? d.pub_year : p));
         if (d.edition) setEdition((p) => (overwrite || !p.trim() ? d.edition : p));
-        if (d.category) setCategory((p) => (overwrite || !p.trim() || p === "ספרים" ? d.category : p));
+        { const pulledCats = Array.isArray(d.categories) && d.categories.length > 0 ? normalizeCategoriesList(d.categories) : (d.category ? [String(d.category)] : []); if (pulledCats.length > 0) setCategories((p) => { const cur = normalizeCategoriesList(p); return overwrite || cur.length === 0 || (cur.length === 1 && cur[0] === "ספרים") ? pulledCats : p; }); }
         if (d.format_size) setFormatSize((p) => (overwrite || !p.trim() ? d.format_size : p));
         if (d.status && status !== "borrowed") {
           setStatus(d.status === "reference_only" ? "reference_only" : "available");
@@ -350,7 +418,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           coverageRange,
           sampleBooks: d.sampleBooks,
         });
-        if (derived) setTitle(derived);
+        if (derived) setPrimaryTitleVal(derived);
         setSavedNotice(
           `פרטי הסט "${q}" והכותרת עודכנו בהצלחה${includeLocationInSetPull ? " (כולל מיקום)" : " (מיקום לא שונה)"}`
         );
@@ -526,45 +594,61 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) {
+    const cleanTitles = normalizeTitlesList(titles);
+    if (cleanTitles.length === 0) {
       setErrMsg("יש להזין שם ספר");
       return;
     }
+    const cleanCategories = normalizeCategoriesList(categories);
     setSaving(true);
     setErrMsg(null);
     setSavedNotice(null);
     try {
-      const res = await fetch("/api/books/" + encodeURIComponent(book.barcode), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: title.trim(),
-          set_name: setName.trim(),
-          sub_series: subSeries.trim() || null,
-          set_global_number: setGlobalNumber.trim() ? Number(setGlobalNumber) : null,
-          coverage_range: coverageRange.trim() || null,
-          authors: normalizeAuthorsList(authors),
-          author: joinAuthorsDisplay(authors),
-          volume: volume.trim(),
-          publisher: publisher.trim(),
-          pub_year: pubYear.trim(),
-          edition: edition.trim(),
-          category: category.trim(),
-          tags: tagsText
-            .split(",")
-            .map((t) => t.trim())
-            .filter(Boolean),
-          format_size: formatSize.trim(),
-          thickness_mm: thicknessMm.trim() ? Number(thicknessMm) : null,
-          pages_count: pagesCount.trim() ? Number(pagesCount) : null,
-          cabinet_id: cabinetId ? Number(cabinetId) : null,
-          shelf_number: shelfNumber,
-          status,
-          notes: notes.trim(),
-        }),
-      });
+      const payload = {
+        title: cleanTitles[0],
+        titles: cleanTitles,
+        set_name: setName.trim(),
+        sub_series: subSeries.trim() || null,
+        set_global_number: setGlobalNumber.trim() ? Number(setGlobalNumber) : null,
+        coverage_range: coverageRange.trim() || null,
+        authors: normalizeAuthorsList(authors),
+        author: joinAuthorsDisplay(authors),
+        volume: volume.trim(),
+        publisher: publisher.trim(),
+        pub_year: pubYear.trim(),
+        edition: edition.trim(),
+        category: cleanCategories[0] || "",
+        categories: cleanCategories,
+        tags: tagsText
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean),
+        format_size: formatSize.trim(),
+        thickness_mm: thicknessMm.trim() ? Number(thicknessMm) : null,
+        pages_count: pagesCount.trim() ? Number(pagesCount) : null,
+        cabinet_id: cabinetId ? Number(cabinetId) : null,
+        shelf_number: shelfNumber,
+        status: isCloneMode && status === "borrowed" ? "available" : status,
+        notes: notes.trim(),
+      };
+
+      const res = isCloneMode
+        ? await fetch("/api/books", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...payload, copiesCount: 1 }),
+          })
+        : await fetch("/api/books/" + encodeURIComponent(book.barcode), {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "שגיאה בעדכון הספר");
+      if (!res.ok) throw new Error(data.error || (isCloneMode ? "שגיאה בשמירת הספר המשוכפל" : "שגיאה בעדכון הספר"));
+
+      const targetExcludeBarcode = isCloneMode
+        ? (Array.isArray(data.barcodes) ? String(data.barcodes[0] || "") : "")
+        : book.barcode;
 
       let syncSummaryNote = "";
       const checkedKeys = Object.entries(syncFields).filter(([, v]) => Boolean(v)).map(([k]) => k);
@@ -573,7 +657,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         if (syncFields.sub_series) syncPayloadFields.sub_series = subSeries.trim();
         if (syncFields.coverage_range) syncPayloadFields.coverage_range = coverageRange.trim();
         if (syncFields.author) { syncPayloadFields.authors = normalizeAuthorsList(authors); syncPayloadFields.author = joinAuthorsDisplay(authors); }
-        if (syncFields.category) syncPayloadFields.category = category.trim();
+        if (syncFields.category) { syncPayloadFields.categories = cleanCategories; syncPayloadFields.category = cleanCategories[0] || ""; }
         if (syncFields.publisher) syncPayloadFields.publisher = publisher.trim();
         if (syncFields.edition) syncPayloadFields.edition = edition.trim();
         if (syncFields.pub_year) syncPayloadFields.pub_year = pubYear.trim();
@@ -581,7 +665,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         if (syncFields.thickness_mm) syncPayloadFields.thickness_mm = thicknessMm.trim() ? Number(thicknessMm) : null;
         if (syncFields.pages_count) syncPayloadFields.pages_count = pagesCount.trim() ? Number(pagesCount) : null;
         if (syncFields.notes) syncPayloadFields.notes = notes.trim();
-        if (syncFields.status) syncPayloadFields.status = status;
+        if (syncFields.status) syncPayloadFields.status = isCloneMode && status === "borrowed" ? "available" : status;
         if (syncFields.tags) {
           syncPayloadFields.tags = tagsText.split(",").map((t) => t.trim()).filter(Boolean);
         }
@@ -594,7 +678,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             setName: setName.trim(),
-            excludeBarcode: book.barcode,
+            excludeBarcode: targetExcludeBarcode,
             fields: syncPayloadFields,
           }),
         });
@@ -606,9 +690,20 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         }
       }
 
+      const wasClone = isCloneMode;
+      const createdBarcode = Array.isArray(data.barcodes) ? String(data.barcodes[0] || "") : "";
+      setIsCloneMode(false);
+      setClonePreviewBarcode(null);
       setEditing(false);
-      setSavedNotice(`פרטי הספר עודכנו בהצלחה${syncSummaryNote}`);
       if (onBookUpdated) await onBookUpdated();
+      if (wasClone && createdBarcode && onSelectBarcode) {
+        onSelectBarcode(createdBarcode, false);
+        setSavedNotice(`הספר שוכפל בהצלחה כספר חדש #${createdBarcode} ונשלח לתור המדבקות${syncSummaryNote}`);
+      } else if (wasClone) {
+        setSavedNotice(`הספר שוכפל בהצלחה ${createdBarcode ? `(#${createdBarcode})` : ""}${syncSummaryNote}`);
+      } else {
+        setSavedNotice(`פרטי הספר עודכנו בהצלחה${syncSummaryNote}`);
+      }
     } catch (err: any) {
       setErrMsg(err?.message || "שגיאה בשמירה");
     } finally {
@@ -706,9 +801,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
       if (!res.ok) throw new Error(data.error || "שגיאה בפענוח חוזר ע״י בינה");
 
       const prop = data.proposed || {};
+      const propTitlesList = Array.isArray(prop.titles) && prop.titles.length > 0 ? normalizeTitlesList(prop.titles) : (prop.title ? [String(prop.title)] : []);
       const propAuthorsList = Array.isArray(prop.authors) && prop.authors.length > 0 ? normalizeAuthorsList(prop.authors) : (prop.author ? [String(prop.author)] : []);
-      const fieldsToCheck: Array<{ field: string; label: string; cur: any; propVal: any; propAuthors?: string[] }> = [
-        { field: "title", label: "שם הספר", cur: title, propVal: prop.title },
+      const propCategoriesList = Array.isArray(prop.categories) && prop.categories.length > 0 ? normalizeCategoriesList(prop.categories) : (prop.category ? [String(prop.category)] : []);
+      const fieldsToCheck: Array<{ field: string; label: string; cur: any; propVal: any; propTitles?: string[]; propAuthors?: string[]; propCategories?: string[] }> = [
+        { field: "title", label: "שם הספר", cur: joinTitlesDisplay(titles), propVal: joinTitlesDisplay(propTitlesList, prop.title), propTitles: propTitlesList },
         { field: "set_name", label: "שם הסט / סדרה", cur: setName, propVal: prop.set_name },
         { field: "sub_series", label: "תת-סדרה / מסכת", cur: subSeries, propVal: prop.sub_series },
         { field: "volume", label: "כרך / חלק", cur: volume, propVal: prop.volume },
@@ -723,7 +820,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         { field: "publisher", label: "הוצאה לאור", cur: publisher, propVal: prop.publisher },
         { field: "pub_year", label: "שנת הוצאה", cur: pubYear, propVal: prop.pub_year },
         { field: "edition", label: "מהדורה", cur: edition, propVal: prop.edition },
-        { field: "category", label: "קטגוריה", cur: category, propVal: prop.category },
+        { field: "category", label: "קטגוריה", cur: joinCategoriesDisplay(categories), propVal: joinCategoriesDisplay(propCategoriesList, prop.category), propCategories: propCategoriesList },
         { field: "format_size", label: "פורמט", cur: formatSize, propVal: prop.format_size },
         {
           field: "tags",
@@ -745,7 +842,9 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           label: f.label,
           currentVal: String(f.cur || "").trim(),
           proposedVal: String(f.propVal || "").trim(),
+          proposedTitles: f.propTitles,
           proposedAuthors: f.propAuthors,
+          proposedCategories: f.propCategories,
           selected: true,
         }));
 
@@ -772,7 +871,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
       if (!d.selected) continue;
       switch (d.field) {
         case "title":
-          setTitle(d.proposedVal);
+          setTitles(d.proposedTitles && d.proposedTitles.length > 0 ? d.proposedTitles : (d.proposedVal ? [d.proposedVal] : [""]));
           break;
         case "set_name":
           setSetName(d.proposedVal);
@@ -802,7 +901,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           setEdition(d.proposedVal);
           break;
         case "category":
-          setCategory(d.proposedVal);
+          setCategories(d.proposedCategories && d.proposedCategories.length > 0 ? d.proposedCategories : (d.proposedVal ? [d.proposedVal] : [""]));
           break;
         case "format_size":
           setFormatSize(d.proposedVal);
@@ -838,9 +937,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         <div className="px-6 py-4 border-b border-[var(--otzar-border-muted)] flex items-start justify-between gap-4 shrink-0">
           <div className="space-y-1 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--otzar-text-muted)]">
-              <span className="font-mono tabular-nums font-semibold text-[var(--otzar-accent)]">#{book.barcode}</span>
+              <span className="font-mono tabular-nums font-semibold text-[var(--otzar-accent)]">
+                {isCloneMode ? `שכפול מ-#${book.barcode}` : `#${book.barcode}`}
+              </span>
               <span aria-hidden="true">·</span>
-              <span>{book.category || "כללי"}</span>
+              <span>{joinCategoriesDisplay(resolveBookCategories(book), book.category) || "כללי"}</span>
               <span aria-hidden="true">·</span>
               <span
                 className={
@@ -878,6 +979,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 <>
                   <h2 className="text-xl font-bold flex flex-wrap items-baseline gap-x-1.5">
                     <span>{book.title}</span>
+                    {resolveBookTitles(book).length > 1 && (
+                      <span className="text-base font-medium text-[var(--otzar-text-muted)]">
+                        · {resolveBookTitles(book).slice(1).join(" · ")}
+                      </span>
+                    )}
                     {headerDisplay.headerParts.length > 0 ? (
                       <span className="text-[var(--otzar-text-muted)] font-normal">
                         {headerDisplay.isCustomRule ? `· ${headerDisplay.headerParts.join(" · ")}` : `— ${headerDisplay.headerParts.join(" · ")}`}
@@ -914,22 +1020,41 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             {isAdmin && (
               <>
-                <button
-                  type="button"
-                  onClick={() => setShowAiReanalyze((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
-                    showAiReanalyze
-                      ? "border-[var(--otzar-accent)] bg-[var(--otzar-surface)] text-[var(--otzar-accent)]"
-                      : "border-[var(--otzar-border-muted)] hover:bg-[var(--otzar-surface-alt)]"
-                  }`}
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[var(--otzar-accent)]" />
-                  <span>ערוך מחדש ע״י בינה</span>
-                </button>
+                {!isCloneMode && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowAiReanalyze((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                        showAiReanalyze
+                          ? "border-[var(--otzar-accent)] bg-[var(--otzar-surface)] text-[var(--otzar-accent)]"
+                          : "border-[var(--otzar-border-muted)] hover:bg-[var(--otzar-surface-alt)]"
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[var(--otzar-accent)]" />
+                      <span>ערוך מחדש ע״י בינה</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={enterCloneMode}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--otzar-border-muted)] hover:bg-[var(--otzar-surface-alt)] cursor-pointer"
+                      title="שכפל ספר זה לטיוטת ספר חדש עם הקצאת ברקוד בטוחה בשמירה"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-[var(--otzar-accent)]" />
+                      <span>שכפל ספר</span>
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => {
-                    setEditing((v) => !v);
+                    if (isCloneMode) {
+                      setIsCloneMode(false);
+                      setClonePreviewBarcode(null);
+                      setEditing(false);
+                    } else {
+                      setEditing((v) => !v);
+                    }
                     setConfirmDelete(false);
                     setErrMsg(null);
                   }}
@@ -940,7 +1065,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   }`}
                 >
                   <Pencil className="w-3.5 h-3.5" />
-                  {editing ? "חזור לתצוגה" : "ערוך ספר"}
+                  {isCloneMode ? "בטל שכפול" : editing ? "חזור לתצוגה" : "ערוך ספר"}
                 </button>
               </>
             )}
@@ -1201,11 +1326,32 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
           {editing ? (
             <form onSubmit={handleSave} className="space-y-4 text-sm">
+              {isCloneMode && (
+                <div className="p-3 rounded-xl border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/30 text-sky-950 dark:text-sky-100 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="font-bold flex items-center gap-1.5">
+                      <Copy className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                      <span>שכפול ספר #{book.barcode} — טיוטת ספר חדש</span>
+                    </div>
+                    <div className="text-[11px] text-sky-800 dark:text-sky-300">
+                      הברקוד החדש יוקצה בפועל רק בלחיצה על &quot;שמור שכפול&quot; (ביטול אינו מבזבז ברקוד · השאלות אינן מועתקות).
+                    </div>
+                  </div>
+                  <div className="px-2.5 py-1 rounded-lg border border-sky-300 dark:border-sky-700 bg-white/80 dark:bg-black/30 font-mono font-bold tabular-nums text-sky-800 dark:text-sky-200">
+                    {loadingClonePreview
+                      ? "מחשב ברקוד..."
+                      : clonePreviewBarcode
+                      ? `ברקוד צפוי: #${clonePreviewBarcode}`
+                      : "ברקוד יוקצה בשמירה"}
+                  </div>
+                </div>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <label className="block text-xs font-medium">שם הספר *</label>
-                    {setName.trim() && (
+                <TitlesArrayInput
+                  required
+                  label="שם הספר *"
+                  labelAction={
+                    !isCloneMode && setName.trim() ? (
                       <button
                         type="button"
                         onClick={() => { setPatternBuilderField("title"); setShowPatternBuilder(true); }}
@@ -1214,16 +1360,12 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                         <Wand2 className="w-3 h-3" />
                         קבע תבנית לסט
                       </button>
-                    )}
-                  </div>
-                  <input
-                    type="text"
-                    required
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] font-semibold"
-                  />
-                </div>
+                    ) : undefined
+                  }
+                  values={titles}
+                  onChange={setTitles}
+                  inputClassName="!bg-[var(--otzar-bg)] !border-[var(--otzar-border-muted)] font-semibold"
+                />
                 <div className="space-y-1.5">
                   <AutocompleteInput
                     label="שם הסט / סדרה (אופציונלי)"
@@ -1370,12 +1512,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   onChange={setAuthors}
                   inputClassName="!bg-[var(--otzar-bg)] !border-[var(--otzar-border-muted)]"
                 />
-                <AutocompleteInput
+                <CategoriesArrayInput
                   label="קטגוריה"
                   labelAction={renderSetSyncCheckbox("category")}
-                  field="category"
-                  value={category}
-                  onChange={setCategory}
+                  values={categories}
+                  onChange={setCategories}
                   inputClassName="!bg-[var(--otzar-bg)] !border-[var(--otzar-border-muted)]"
                 />
                 <AutocompleteInput
@@ -1584,7 +1725,9 @@ export const LocationModal: React.FC<LocationModalProps> = ({
               )}
 
               <div className="pt-3 border-t border-[var(--otzar-border-muted)] flex flex-wrap items-center justify-between gap-3">
-                {confirmDelete ? (
+                {isCloneMode ? (
+                  <span className="text-xs text-[var(--otzar-text-muted)]">שמירת השכפול תוסיף ספר חדש לתור הדפסת המדבקות.</span>
+                ) : confirmDelete ? (
                   <div className="flex items-center gap-2 text-xs">
                     <span className="text-red-700 font-semibold">
                       הספר יועבר לסל המחזור ל-30 יום (וניתן לשחזרו בכל עת). להמשיך?
@@ -1615,7 +1758,13 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => setEditing(false)}
+                    onClick={() => {
+                      if (isCloneMode) {
+                        setIsCloneMode(false);
+                        setClonePreviewBarcode(null);
+                      }
+                      setEditing(false);
+                    }}
                     className="px-4 py-2 rounded-lg text-sm border border-[var(--otzar-border-muted)] cursor-pointer"
                   >
                     ביטול
@@ -1626,7 +1775,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                     className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg text-sm font-bold text-white bg-[var(--otzar-accent)] hover:bg-[var(--otzar-accent-hover)] cursor-pointer"
                   >
                     <Save className="w-4 h-4" />
-                    {saving ? "שומר..." : "שמור שינויים"}
+                    {saving ? "שומר..." : isCloneMode ? "שמור שכפול כספר חדש" : "שמור שינויים"}
                   </button>
                 </div>
               </div>
@@ -2073,14 +2222,14 @@ export const LocationModal: React.FC<LocationModalProps> = ({
       {showPatternBuilder && setName.trim() && (
         <SetPatternBuilderModal
           setName={setName.trim()}
-          sampleTitle={title}
+          sampleTitle={primaryTitle}
           initialField={patternBuilderField}
           currentKind="book"
           currentId={book.barcode}
           currentVolume={volume}
           currentSubSeries={subSeries}
           onApplied={async (updated) => {
-            if (updated?.title) setTitle(updated.title);
+            if (updated?.title) setPrimaryTitleVal(updated.title);
             if (typeof updated?.sub_series === "string") setSubSeries(updated.sub_series);
             if (typeof updated?.volume === "string") setVolume(updated.volume);
             setSavedNotice("התבנית הוחלה בהצלחה על כרכי הסט");

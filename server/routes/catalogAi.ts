@@ -33,9 +33,15 @@ import {
   inferDominantCoverageUnit,
   joinAuthorsDisplay,
   normalizeAuthorsList,
+  normalizeCategoriesList,
   normalizeCoverageRange,
+  normalizeTitlesList,
   resolveBookAuthors,
+  resolveBookCategories,
+  resolveBookTitles,
   serializeAuthorsJson,
+  serializeCategoriesJson,
+  serializeTitlesJson,
   shouldSuppressSingleVolumeLabel,
   type CoverageUnit,
 } from "../../shared/torah/volumeAndCoverage.ts";
@@ -55,6 +61,42 @@ function resolvePayloadAuthors(obj: { authors?: unknown; authors_json?: unknown;
     authors,
     authorsJson: serializeAuthorsJson(authors),
     authorDisplay: joinAuthorsDisplay(authors),
+  };
+}
+
+function resolvePayloadTitles(obj: { titles?: unknown; titles_json?: unknown; title?: unknown }): {
+  titles: string[];
+  titlesJson: string;
+  primaryTitle: string;
+} {
+  const titles = Array.isArray(obj.titles)
+    ? normalizeTitlesList(obj.titles)
+    : resolveBookTitles({
+        titles_json: typeof obj.titles_json === "string" ? obj.titles_json : undefined,
+        title: obj.title != null ? String(obj.title) : "",
+      });
+  return {
+    titles,
+    titlesJson: serializeTitlesJson(titles),
+    primaryTitle: titles[0] || (obj.title != null ? String(obj.title).trim() : ""),
+  };
+}
+
+function resolvePayloadCategories(obj: { categories?: unknown; categories_json?: unknown; category?: unknown }): {
+  categories: string[];
+  categoriesJson: string;
+  primaryCategory: string;
+} {
+  const categories = Array.isArray(obj.categories)
+    ? normalizeCategoriesList(obj.categories)
+    : resolveBookCategories({
+        categories_json: typeof obj.categories_json === "string" ? obj.categories_json : undefined,
+        category: obj.category != null ? String(obj.category) : "",
+      });
+  return {
+    categories,
+    categoriesJson: serializeCategoriesJson(categories),
+    primaryCategory: categories[0] || "",
   };
 }
 
@@ -265,9 +307,10 @@ function lookupExistingSetContext(
     pub_year: string;
     edition: string;
     category: string;
+    categories_json: string;
     tags: string;
   }>(
-    "SELECT set_name, author, authors_json, publisher, pub_year, edition, category, tags, cabinet_id, shelf_number FROM books WHERE LOWER(set_name) = LOWER(?) AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT 1",
+    "SELECT set_name, author, authors_json, publisher, pub_year, edition, category, categories_json, tags, cabinet_id, shelf_number FROM books WHERE LOWER(set_name) = LOWER(?) AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT 1",
     resolvedName
   );
   if (!row) return undefined;
@@ -319,6 +362,7 @@ function lookupExistingSetContext(
     }));
 
   const ctxAuthors = resolveBookAuthors({ author: row.author, authors_json: row.authors_json });
+  const ctxCategories = resolveBookCategories({ category: row.category, categories_json: row.categories_json });
   return {
     set_name: canonicalSetName,
     author: joinAuthorsDisplay(ctxAuthors) || String(row.author || "").trim(),
@@ -326,7 +370,8 @@ function lookupExistingSetContext(
     publisher: String(row.publisher || "").trim(),
     pub_year: String(row.pub_year || "").trim(),
     edition: String(row.edition || "").trim(),
-    category: String(row.category || "").trim(),
+    category: ctxCategories[0] || String(row.category || "").trim(),
+    categories: ctxCategories,
     tags: parseTags(row.tags),
     cabinet_id: (row as any).cabinet_id ? Number((row as any).cabinet_id) : null,
     shelf_number: typeof (row as any).shelf_number === "number" ? Number((row as any).shelf_number) : null,
@@ -566,8 +611,11 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               if (!setExtracted.publisher && resolvedSetCtx.publisher) setExtracted.publisher = resolvedSetCtx.publisher;
               if (!setExtracted.pub_year && resolvedSetCtx.pub_year) setExtracted.pub_year = resolvedSetCtx.pub_year;
               if (!setExtracted.edition && resolvedSetCtx.edition) setExtracted.edition = resolvedSetCtx.edition;
-              if ((!setExtracted.category || setExtracted.category === "ספרים") && resolvedSetCtx.category) {
-                setExtracted.category = resolvedSetCtx.category;
+              const curSetCats = resolvePayloadCategories(setExtracted).categories;
+              if ((curSetCats.length === 0 || (curSetCats.length === 1 && curSetCats[0] === "ספרים")) && (resolvedSetCtx.categories?.length || resolvedSetCtx.category)) {
+                const fbCats = resolvedSetCtx.categories?.length ? resolvedSetCtx.categories : [resolvedSetCtx.category!];
+                setExtracted.categories = fbCats;
+                setExtracted.category = fbCats[0] || "";
               }
               // Smart Tag Merge: Base set tags + unique volume tags
               setExtracted.tags = Array.from(new Set([...(resolvedSetCtx.tags || []), ...(setExtracted.tags || [])])).filter(Boolean);
@@ -597,8 +645,11 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               if (!setExtracted.publisher && existingSetCtx.publisher) setExtracted.publisher = existingSetCtx.publisher;
               if (!setExtracted.pub_year && existingSetCtx.pub_year) setExtracted.pub_year = existingSetCtx.pub_year;
               if (!setExtracted.edition && existingSetCtx.edition) setExtracted.edition = existingSetCtx.edition;
-              if ((!setExtracted.category || setExtracted.category === "כללי") && existingSetCtx.category) {
-                setExtracted.category = existingSetCtx.category;
+              const curSetCats2 = resolvePayloadCategories(setExtracted).categories;
+              if ((curSetCats2.length === 0 || (curSetCats2.length === 1 && curSetCats2[0] === "כללי")) && (existingSetCtx.categories?.length || existingSetCtx.category)) {
+                const fbCats = existingSetCtx.categories?.length ? existingSetCtx.categories : [existingSetCtx.category!];
+                setExtracted.categories = fbCats;
+                setExtracted.category = fbCats[0] || "";
               }
               if ((!setExtracted.tags || setExtracted.tags.length === 0) && existingSetCtx.tags?.length) {
                 setExtracted.tags = existingSetCtx.tags;
@@ -620,7 +671,13 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               }
               if (batchOv.publisher) setExtracted.publisher = String(batchOv.publisher);
               if (batchOv.pub_year) setExtracted.pub_year = String(batchOv.pub_year);
-              if (batchOv.category) setExtracted.category = String(batchOv.category);
+              if (Array.isArray(batchOv.categories) && batchOv.categories.length > 0) {
+                setExtracted.categories = normalizeCategoriesList(batchOv.categories);
+                setExtracted.category = setExtracted.categories[0] || "";
+              } else if (batchOv.category) {
+                setExtracted.categories = [String(batchOv.category).trim()];
+                setExtracted.category = String(batchOv.category).trim();
+              }
               if (batchOv.edition) setExtracted.edition = String(batchOv.edition);
               if (Array.isArray(batchOv.tags) && batchOv.tags.length > 0) {
                 setExtracted.tags = Array.from(new Set([...(setExtracted.tags || []), ...batchOv.tags]));
@@ -698,6 +755,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
                   db,
                   {
                     title: String(sourceBookRow.title || preMeta.title || ""),
+                    titles_json: String(sourceBookRow.titles_json || "[]"),
+                    titles: Array.isArray(preMeta.titles) ? preMeta.titles : undefined,
                     set_name: String(sourceBookRow.set_name || preMeta.set_name || ""),
                     sub_series: String(sourceBookRow.sub_series || preMeta.sub_series || ""),
                     set_global_number: sourceBookRow.set_global_number != null ? Number(sourceBookRow.set_global_number) : null,
@@ -710,6 +769,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
                     pub_year: String(sourceBookRow.pub_year || preMeta.pub_year || ""),
                     edition: String(sourceBookRow.edition || preMeta.edition || ""),
                     category: String(sourceBookRow.category || preMeta.category || ""),
+                    categories_json: String(sourceBookRow.categories_json || "[]"),
+                    categories: Array.isArray(preMeta.categories) ? preMeta.categories : undefined,
                     notes: String(sourceBookRow.notes || preMeta.notes || ""),
                     tags: parseTags(sourceBookRow.tags),
                   },
@@ -755,8 +816,11 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               if (!extracted.publisher && resolvedSetCtx.publisher) extracted.publisher = resolvedSetCtx.publisher;
               if (!extracted.pub_year && resolvedSetCtx.pub_year) extracted.pub_year = resolvedSetCtx.pub_year;
               if (!extracted.edition && resolvedSetCtx.edition) extracted.edition = resolvedSetCtx.edition;
-              if ((!extracted.category || extracted.category === "ספרים") && resolvedSetCtx.category) {
-                extracted.category = resolvedSetCtx.category;
+              const curExtCats = resolvePayloadCategories(extracted).categories;
+              if ((curExtCats.length === 0 || (curExtCats.length === 1 && curExtCats[0] === "ספרים")) && (resolvedSetCtx.categories?.length || resolvedSetCtx.category)) {
+                const fbCats = resolvedSetCtx.categories?.length ? resolvedSetCtx.categories : [resolvedSetCtx.category!];
+                extracted.categories = fbCats;
+                extracted.category = fbCats[0] || "";
               }
               // Smart Tag Merge
               extracted.tags = Array.from(new Set([...(resolvedSetCtx.tags || []), ...(extracted.tags || [])])).filter(Boolean);
@@ -783,7 +847,13 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               }
               if (batchOv.publisher) extracted.publisher = String(batchOv.publisher);
               if (batchOv.pub_year) extracted.pub_year = String(batchOv.pub_year);
-              if (batchOv.category) extracted.category = String(batchOv.category);
+              if (Array.isArray(batchOv.categories) && batchOv.categories.length > 0) {
+                extracted.categories = normalizeCategoriesList(batchOv.categories);
+                extracted.category = extracted.categories[0] || "";
+              } else if (batchOv.category) {
+                extracted.categories = [String(batchOv.category).trim()];
+                extracted.category = String(batchOv.category).trim();
+              }
               if (batchOv.edition) extracted.edition = String(batchOv.edition);
               if (batchOv.format_size) (extracted as any).format_size = String(batchOv.format_size);
               if (Array.isArray(batchOv.tags) && batchOv.tags.length > 0) {
@@ -822,8 +892,11 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               if (!extracted.publisher && existingSetCtx.publisher) extracted.publisher = existingSetCtx.publisher;
               if (!extracted.pub_year && existingSetCtx.pub_year) extracted.pub_year = existingSetCtx.pub_year;
               if (!extracted.edition && existingSetCtx.edition) extracted.edition = existingSetCtx.edition;
-              if ((!extracted.category || extracted.category === "כללי") && existingSetCtx.category) {
-                extracted.category = existingSetCtx.category;
+              const curExtCats2 = resolvePayloadCategories(extracted).categories;
+              if ((curExtCats2.length === 0 || (curExtCats2.length === 1 && curExtCats2[0] === "כללי")) && (existingSetCtx.categories?.length || existingSetCtx.category)) {
+                const fbCats = existingSetCtx.categories?.length ? existingSetCtx.categories : [existingSetCtx.category!];
+                extracted.categories = fbCats;
+                extracted.category = fbCats[0] || "";
               }
             }
 
@@ -971,8 +1044,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
 
     const rows = db.all<Record<string, unknown>>(
       forceAll
-        ? "SELECT barcode, sync_id, title, set_name, sub_series, coverage_range, author, authors_json, volume, publisher, pub_year, edition, category, tags, notes FROM books WHERE deleted_at IS NULL"
-        : "SELECT barcode, sync_id, title, set_name, sub_series, coverage_range, author, authors_json, volume, publisher, pub_year, edition, category, tags, notes FROM books WHERE deleted_at IS NULL AND embedding IS NULL"
+        ? "SELECT barcode, sync_id, title, titles_json, set_name, sub_series, coverage_range, author, authors_json, volume, publisher, pub_year, edition, category, categories_json, tags, notes FROM books WHERE deleted_at IS NULL"
+        : "SELECT barcode, sync_id, title, titles_json, set_name, sub_series, coverage_range, author, authors_json, volume, publisher, pub_year, edition, category, categories_json, tags, notes FROM books WHERE deleted_at IS NULL AND embedding IS NULL"
     );
 
     let indexed = 0;
@@ -984,6 +1057,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       try {
         const text = buildBookEmbeddingText({
           title: String(b.title || ""),
+          titles_json: String(b.titles_json || "[]"),
           set_name: String(b.set_name || ""),
           sub_series: String(b.sub_series || ""),
           coverage_range: String(b.coverage_range || ""),
@@ -994,6 +1068,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           pub_year: String(b.pub_year || ""),
           edition: String(b.edition || ""),
           category: String(b.category || ""),
+          categories_json: String(b.categories_json || "[]"),
           tags: String(b.tags || "[]"),
           notes: String(b.notes || ""),
         });
@@ -1118,6 +1193,42 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
     }
     res.type(detectMimeFromExt(targetPath));
     res.sendFile(path.resolve(targetPath));
+  });
+
+  // Save quick 90-deg image orientation fix directly onto stored queue image file on disk
+  app.post("/api/ai-queue/:id/rotate-image", requireAdmin, (req, res) => {
+    const id = Number(req.params.id);
+    const idx = Math.max(0, Math.round(Number(req.body?.imageIndex ?? 0) || 0));
+    const rawB64 = String(req.body?.imageBase64 || "").trim();
+    if (!rawB64) {
+      return res.status(400).json({ error: "חסר תוכן תמונה מסובבת" });
+    }
+    const cleanB64 = rawB64.includes(",") ? rawB64.split(",")[1] : rawB64;
+    if (!cleanB64) {
+      return res.status(400).json({ error: "נתוני התמונה אינם תקינים" });
+    }
+    const row = db.get<{ id: number; image_path: string; extra_images_json: string; deleted_at: string | null }>("SELECT id, image_path, extra_images_json, deleted_at FROM ai_catalog_queue WHERE id = ?", id);
+    if (!row || row.deleted_at) {
+      return res.status(404).json({ error: t("errors.aiQueueItemNotFound") });
+    }
+    const existingPaths = getItemImagePaths(row).filter((p) => fs.existsSync(p));
+    const targetRaw = existingPaths[idx];
+    if (!targetRaw) {
+      return res.status(404).json({ error: "קובץ התמונה לא נמצא בתור" });
+    }
+    const resolvedDir = path.resolve(aiImagesDir);
+    const resolvedTarget = path.resolve(targetRaw);
+    if (!resolvedTarget.startsWith(resolvedDir + path.sep)) {
+      return res.status(403).json({ error: "נתיב קובץ לא מורשה" });
+    }
+    const buf = Buffer.from(cleanB64, "base64");
+    if (!buf || buf.length < 100 || buf.length > 20 * 1024 * 1024) {
+      return res.status(400).json({ error: "גודל תמונה אינו תקין" });
+    }
+    const tmpPath = resolvedTarget + ".rot.tmp";
+    fs.writeFileSync(tmpPath, buf);
+    fs.renameSync(tmpPath, resolvedTarget);
+    res.json({ ok: true, id, imageIndex: idx, imageCount: existingPaths.length, bytes: buf.length, updatedAt: new Date().toISOString() });
   });
 
   const saveBase64ToFile = (rawB64Input: unknown, mimeInput: unknown): string | null => {
@@ -1258,6 +1369,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       authors,
       publisher,
       category,
+      categories,
       default_cabinet_id,
       default_shelf_number,
       format_size,
@@ -1301,7 +1413,15 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           ext.author = joinAuthorsDisplay(batchAuthorsResolved);
         }
         if (publisher !== undefined) ext.publisher = String(publisher).trim();
-        if (category !== undefined) ext.category = String(category).trim();
+        const batchCategoriesResolved = Array.isArray(categories)
+          ? normalizeCategoriesList(categories)
+          : category !== undefined
+          ? resolveBookCategories({ category: String(category).trim() })
+          : undefined;
+        if (batchCategoriesResolved !== undefined) {
+          ext.categories = batchCategoriesResolved;
+          ext.category = batchCategoriesResolved[0] || "";
+        }
         if (format_size !== undefined) ext.format_size = String(format_size).trim();
         if (edition !== undefined) ext.edition = String(edition).trim();
         if (pub_year !== undefined) ext.pub_year = String(pub_year).trim();
@@ -1315,7 +1435,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           author: batchAuthorsResolved !== undefined ? joinAuthorsDisplay(batchAuthorsResolved) : undefined,
           publisher: publisher !== undefined ? String(publisher).trim() : undefined,
           pub_year: pub_year !== undefined ? String(pub_year).trim() : undefined,
-          category: category !== undefined ? String(category).trim() : undefined,
+          categories: batchCategoriesResolved,
+          category: batchCategoriesResolved !== undefined ? (batchCategoriesResolved[0] || "") : undefined,
           format_size: format_size !== undefined ? String(format_size).trim() : undefined,
           edition: edition !== undefined ? String(edition).trim() : undefined,
           tags: Array.isArray(tags) ? tags : undefined,
@@ -1442,7 +1563,9 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
     const id = Number(req.params.id);
 
     const {
-      title,
+      title = "",
+      titles,
+      titles_json,
       set_name = "",
       sub_series = "",
       set_global_number = null,
@@ -1454,6 +1577,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       pub_year = "",
       edition = "",
       category = "",
+      categories,
+      categories_json,
       tags = [],
       cabinet_id = null,
       shelf_number = 1,
@@ -1484,6 +1609,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
     const queueImagePaths = getItemImagePaths(existingRow).filter((p) => fs.existsSync(p));
     const tagsArr = parseTags(tags);
     const resolvedApproveAuthors = resolvePayloadAuthors({ authors, author });
+    const resolvedApproveTitles = resolvePayloadTitles({ titles, titles_json, title });
+    const resolvedApproveCategories = resolvePayloadCategories({ categories, categories_json, category });
     const createdBarcodes: string[] = [];
 
     const parsedThickness =
@@ -1550,9 +1677,15 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             ? "borrowed"
             : String(status || existingBookForRequeue.status || "available");
         const preservedLabelPrinted = Boolean(reprintLabel) ? 0 : Number(existingBookForRequeue.label_printed || 0);
+        const effCleanTitle = String(effTitle || "").trim() || resolvedApproveTitles.primaryTitle;
+        const effTitlesList = effCleanTitle
+          ? normalizeTitlesList([effCleanTitle, ...resolvedApproveTitles.titles.slice(1)])
+          : resolvedApproveTitles.titles;
+        const effTitlesJson = serializeTitlesJson(effTitlesList);
         const norm = buildNormalizedBookSearch([
           code,
-          String(effTitle || "").trim(),
+          effTitlesList[0] || effCleanTitle,
+          ...effTitlesList,
           cleanTopSetName,
           cleanSubSeries,
           resolvedApproveAuthors.authorDisplay,
@@ -1562,14 +1695,16 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           String(publisher || "").trim(),
           String(effPubYear || "").trim(),
           String(edition || "").trim(),
-          String(category || "").trim(),
+          resolvedApproveCategories.primaryCategory,
+          ...resolvedApproveCategories.categories,
           tagsArr.join(" "),
           String(effNotes || "").trim(),
         ]);
 
         db.run(
-          "UPDATE books SET title = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, updated_at = ? WHERE barcode = ?",
-          String(effTitle || "").trim(),
+          "UPDATE books SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, updated_at = ? WHERE barcode = ?",
+          effTitlesList[0] || effCleanTitle,
+          effTitlesJson,
           cleanTopSetName,
           cleanSubSeries,
           effGlobalNum,
@@ -1580,7 +1715,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           String(publisher || "").trim(),
           String(effPubYear || "").trim(),
           String(edition || "").trim(),
-          String(category || "").trim(),
+          resolvedApproveCategories.primaryCategory,
+          resolvedApproveCategories.categoriesJson,
           JSON.stringify(tagsArr),
           norm,
           cabinet_id ? Number(cabinet_id) : existingBookForRequeue.cabinet_id,
@@ -1630,11 +1766,16 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           const vPubYear = String(volItem?.pub_year ?? pub_year ?? "").trim();
           const vFormatSize = String(volItem?.format_size ?? format_size ?? "").trim();
           const vCopies = Math.max(1, Math.min(20, Number(volItem.copiesCount) || 1));
-          const vTitle = title
-            ? String(title).trim()
+          const vBaseTitle = resolvedApproveTitles.primaryTitle || (title ? String(title).trim() : "");
+          const vTitle = vBaseTitle
+            ? vBaseTitle
             : set_name
             ? (vSubSeries ? (vName ? set_name + " - " + vSubSeries + " (" + vName + ")" : set_name + " - " + vSubSeries) : (vName ? set_name + " " + vName : set_name))
             : (vSubSeries || vName);
+          const vTitles = resolvedApproveTitles.titles.length > 0
+            ? normalizeTitlesList([vTitle, ...resolvedApproveTitles.titles.slice(1)])
+            : (vTitle ? [vTitle] : []);
+          const vTitlesJson = serializeTitlesJson(vTitles);
           const vNotes = volItem.notes ? `${notes ? notes + " | " : ""}${volItem.notes}` : notes;
 
           for (let c = 0; c < vCopies; c++) {
@@ -1646,7 +1787,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             const syncId = newSyncId();
             const norm = buildNormalizedBookSearch([
               code,
-              vTitle,
+              vTitles[0] || vTitle,
+              ...vTitles,
               String(set_name || ""),
               vSubSeries,
               resolvedApproveAuthors.authorDisplay,
@@ -1656,16 +1798,18 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               String(publisher || ""),
               String(pub_year || ""),
               String(edition || ""),
-              String(category || ""),
+              resolvedApproveCategories.primaryCategory,
+              ...resolvedApproveCategories.categories,
               tagsArr.join(" "),
               vNotes,
             ]);
 
             db.run(
-              `INSERT INTO books (barcode, title, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at) 
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?)`,
+              `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at) 
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?)`,
               code,
-              vTitle,
+              vTitles[0] || vTitle,
+              vTitlesJson,
               String(set_name || "").trim(),
               vSubSeries,
               vGlobalNum,
@@ -1676,7 +1820,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               String(publisher || "").trim(),
               vPubYear,
               String(edition || "").trim(),
-              String(category || "").trim(),
+              resolvedApproveCategories.primaryCategory,
+              resolvedApproveCategories.categoriesJson,
               JSON.stringify(tagsArr),
               norm,
               cabinet_id ? Number(cabinet_id) : null,
@@ -1713,7 +1858,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       });
     } else {
       // Standard single queue item approval
-      if (!title || !String(title).trim()) {
+      if (!resolvedApproveTitles.primaryTitle) {
         return res.status(400).json({ error: t("errors.aiTitleRequiredBeforeApprove") });
       }
 
@@ -1736,7 +1881,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           const preservedLabelPrinted = Boolean(reprintLabel) ? 0 : Number(existingBookForRequeue.label_printed || 0);
           const norm = buildNormalizedBookSearch([
             code,
-            String(title),
+            resolvedApproveTitles.primaryTitle,
+            ...resolvedApproveTitles.titles,
             cleanTopSetName,
             cleanSubSeries,
             resolvedApproveAuthors.authorDisplay,
@@ -1746,13 +1892,15 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             String(publisher),
             String(pub_year),
             String(edition),
-            String(category),
+            resolvedApproveCategories.primaryCategory,
+            ...resolvedApproveCategories.categories,
             tagsArr.join(" "),
             String(notes),
           ]);
           db.run(
-            "UPDATE books SET title = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, updated_at = ? WHERE barcode = ?",
-            String(title).trim(),
+            "UPDATE books SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, updated_at = ? WHERE barcode = ?",
+            resolvedApproveTitles.primaryTitle,
+            resolvedApproveTitles.titlesJson,
             cleanTopSetName,
             cleanSubSeries,
             parsedTopGlobalNum,
@@ -1763,7 +1911,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             String(publisher).trim(),
             String(pub_year).trim(),
             String(edition).trim(),
-            String(category).trim(),
+            resolvedApproveCategories.primaryCategory,
+            resolvedApproveCategories.categoriesJson,
             JSON.stringify(tagsArr),
             norm,
             cabinet_id ? Number(cabinet_id) : null,
@@ -1810,7 +1959,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           const syncId = newSyncId();
           const norm = buildNormalizedBookSearch([
             code,
-            String(title),
+            resolvedApproveTitles.primaryTitle,
+            ...resolvedApproveTitles.titles,
             cleanTopSetName,
             cleanSubSeries,
             resolvedApproveAuthors.authorDisplay,
@@ -1820,14 +1970,16 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             String(publisher),
             String(pub_year),
             String(edition),
-            String(category),
+            resolvedApproveCategories.primaryCategory,
+            ...resolvedApproveCategories.categories,
             tagsArr.join(" "),
             String(notes),
           ]);
           db.run(
-            "INSERT INTO books (barcode, title, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?)",
+            "INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?)",
             code,
-            String(title).trim(),
+            resolvedApproveTitles.primaryTitle,
+            resolvedApproveTitles.titlesJson,
             cleanTopSetName,
             cleanSubSeries,
             parsedTopGlobalNum,
@@ -1838,7 +1990,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             String(publisher).trim(),
             String(pub_year).trim(),
             String(edition).trim(),
-            String(category).trim(),
+            resolvedApproveCategories.primaryCategory,
+            resolvedApproveCategories.categoriesJson,
             JSON.stringify(tagsArr),
             norm,
             cabinet_id ? Number(cabinet_id) : null,
@@ -1879,7 +2032,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
     const cfg = getAiConfig(db);
     if (cfg.hasAnyKey && createdBarcodes.length > 0) {
       const embText = buildBookEmbeddingText({
-        title,
+        title: resolvedApproveTitles.primaryTitle,
+        titles: resolvedApproveTitles.titles,
         set_name,
         sub_series,
         coverage_range,
@@ -1889,7 +2043,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         publisher,
         pub_year,
         edition,
-        category,
+        category: resolvedApproveCategories.primaryCategory,
+        categories: resolvedApproveCategories.categories,
         tags: tagsArr,
         notes,
       });
@@ -2073,6 +2228,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         db,
         {
           title: String(book.title || ""),
+          titles_json: String(book.titles_json || "[]"),
           set_name: String(book.set_name || ""),
           sub_series: String(book.sub_series || ""),
           set_global_number: book.set_global_number != null ? Number(book.set_global_number) : null,
@@ -2084,6 +2240,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           pub_year: String(book.pub_year || ""),
           edition: String(book.edition || ""),
           category: String(book.category || ""),
+          categories_json: String(book.categories_json || "[]"),
           notes: String(book.notes || ""),
           tags: parseTags(book.tags),
         },
@@ -2357,7 +2514,15 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
     if (typeof rawFields.publisher === "string") allowed.publisher = rawFields.publisher.trim();
     if (typeof rawFields.pub_year === "string") allowed.pub_year = rawFields.pub_year.trim();
     if (typeof rawFields.edition === "string") allowed.edition = rawFields.edition.trim();
-    if (typeof rawFields.category === "string") allowed.category = rawFields.category.trim();
+    if ("categories" in rawFields && Array.isArray(rawFields.categories)) {
+      const nextCats = normalizeCategoriesList(rawFields.categories);
+      allowed.categories = nextCats;
+      allowed.category = nextCats[0] || "";
+    } else if (typeof rawFields.category === "string") {
+      const c = rawFields.category.trim();
+      allowed.categories = c ? [c] : [];
+      allowed.category = c;
+    }
     if (typeof rawFields.format_size === "string") allowed.format_size = rawFields.format_size.trim();
     if (typeof rawFields.notes === "string") allowed.notes = rawFields.notes.trim();
     if ("thickness_mm" in rawFields) {
@@ -2401,7 +2566,10 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         const nextPublisher = "publisher" in allowed ? allowed.publisher : String(b.publisher || "");
         const nextPubYear = "pub_year" in allowed ? allowed.pub_year : String(b.pub_year || "");
         const nextEdition = "edition" in allowed ? allowed.edition : String(b.edition || "");
-        const nextCategory = "category" in allowed ? allowed.category : String(b.category || "");
+        const nextCategoriesArr = "categories" in allowed ? (allowed.categories as string[]) : resolveBookCategories({ category: String(b.category || ""), categories_json: String(b.categories_json || "[]") });
+        const nextCategoriesJson = serializeCategoriesJson(nextCategoriesArr);
+        const nextCategory = "category" in allowed ? allowed.category : (nextCategoriesArr[0] || String(b.category || ""));
+        const existingTitlesArr = resolveBookTitles({ title: String(b.title || ""), titles_json: String(b.titles_json || "[]") });
         const nextFormat = "format_size" in allowed ? allowed.format_size : String(b.format_size || "");
         const nextThickness = "thickness_mm" in allowed ? allowed.thickness_mm : (b.thickness_mm ?? null);
         const nextPagesCount = "pages_count" in allowed ? allowed.pages_count : (b.pages_count ?? null);
@@ -2420,6 +2588,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         const norm = buildNormalizedBookSearch([
           String(b.barcode),
           String(b.title || ""),
+          ...existingTitlesArr,
           String(b.set_name || ""),
           nextSubSeries,
           nextAuthor,
@@ -2430,11 +2599,12 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           nextPubYear,
           nextEdition,
           nextCategory,
+          ...nextCategoriesArr,
           nextTags.join(" "),
           nextNotes,
         ]);
         db.run(
-          "UPDATE books SET sub_series = ?, coverage_range = ?, author = ?, authors_json = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, format_size = ?, thickness_mm = ?, pages_count = ?, notes = ?, status = ?, cabinet_id = ?, shelf_number = ?, tags = ?, normalized_search = ?, updated_at = ? WHERE barcode = ?",
+          "UPDATE books SET sub_series = ?, coverage_range = ?, author = ?, authors_json = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, format_size = ?, thickness_mm = ?, pages_count = ?, notes = ?, status = ?, cabinet_id = ?, shelf_number = ?, tags = ?, normalized_search = ?, updated_at = ? WHERE barcode = ?",
           nextSubSeries,
           nextCoverage,
           nextAuthor,
@@ -2443,6 +2613,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           nextPubYear,
           nextEdition,
           nextCategory,
+          nextCategoriesJson,
           nextFormat,
           nextThickness,
           nextPagesCount,
@@ -2477,6 +2648,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           if ("publisher" in allowed) ex.publisher = allowed.publisher;
           if ("pub_year" in allowed) ex.pub_year = allowed.pub_year;
           if ("edition" in allowed) ex.edition = allowed.edition;
+          if ("categories" in allowed) ex.categories = allowed.categories;
           if ("category" in allowed) ex.category = allowed.category;
           if ("format_size" in allowed) ex.format_size = allowed.format_size;
           if ("thickness_mm" in allowed) ex.thickness_mm = allowed.thickness_mm;
@@ -2528,12 +2700,17 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           const b = db.get<Record<string, any>>("SELECT * FROM books WHERE barcode = ? AND deleted_at IS NULL", barcode);
           if (!b) continue;
           const nextTitle = hasTitle ? u.newTitle.trim() : String(b.title || "");
+          const curTitles = resolveBookTitles({ title: String(b.title || ""), titles_json: String(b.titles_json || "[]") });
+          const nextTitles = hasTitle ? normalizeTitlesList([nextTitle, ...curTitles.slice(1)]) : curTitles;
+          const nextTitlesJson = serializeTitlesJson(nextTitles);
+          const curCategories = resolveBookCategories({ category: String(b.category || ""), categories_json: String(b.categories_json || "[]") });
           const nextSubSeries = hasSubSeries ? u.newSubSeries.trim() : String(b.sub_series || "");
           const nextVolume = hasVolume ? u.newVolume.trim() : String(b.volume || "");
           const tagsArr = parseTags(b.tags);
           const norm = buildNormalizedBookSearch([
             barcode,
             nextTitle,
+            ...nextTitles,
             String(b.set_name || ""),
             nextSubSeries,
             ...resolveBookAuthors({ author: String(b.author || ""), authors_json: String(b.authors_json || "[]") }),
@@ -2544,12 +2721,14 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             String(b.pub_year || ""),
             String(b.edition || ""),
             String(b.category || ""),
+            ...curCategories,
             tagsArr.join(" "),
             String(b.notes || ""),
           ]);
           db.run(
-            "UPDATE books SET title = ?, sub_series = ?, volume = ?, normalized_search = ?, updated_at = ? WHERE barcode = ?",
+            "UPDATE books SET title = ?, titles_json = ?, sub_series = ?, volume = ?, normalized_search = ?, updated_at = ? WHERE barcode = ?",
             nextTitle,
+            nextTitlesJson,
             nextSubSeries,
             nextVolume,
             norm,
@@ -2570,7 +2749,11 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           if (!q || !q.extracted_json) continue;
           try {
             const ex = JSON.parse(q.extracted_json);
-            if (hasTitle) ex.title = u.newTitle.trim();
+            if (hasTitle) {
+              ex.title = u.newTitle.trim();
+              const qTitles = resolvePayloadTitles(ex).titles;
+              ex.titles = normalizeTitlesList([u.newTitle.trim(), ...qTitles.slice(1)]);
+            }
             if (hasSubSeries) ex.sub_series = u.newSubSeries.trim();
             if (hasVolume) ex.volume = u.newVolume.trim();
             db.run("UPDATE ai_catalog_queue SET extracted_json = ? WHERE id = ?", JSON.stringify(ex), qid);
