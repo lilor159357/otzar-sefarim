@@ -328,8 +328,9 @@ export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, onR
           {/* Start Position + Mini A4 Grid Preview */}
           <div className="p-4 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] space-y-3">
             <div className="flex items-center justify-between">
-              <label className="font-bold text-sm">התחל ממדבקה מספר X בדף</label>
+              <label htmlFor="labels-start-offset" className="font-bold text-sm">התחל ממדבקה מספר X בדף</label>
               <input
+                id="labels-start-offset"
                 type="number"
                 min={1}
                 max={totalSlotsPerPage}
@@ -396,36 +397,36 @@ export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, onR
 
             <div className="grid grid-cols-4 gap-2 text-xs pt-1">
               <div>
-                <label className="block text-[var(--otzar-text-muted)] mb-1">שורות</label>
-                <input type="number" min={1} max={20} value={rows} onChange={(e) => setRows(Math.max(1, Number(e.target.value) || 8))} className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] tabular-nums" />
+                <label htmlFor="labels-rows" className="block text-[var(--otzar-text-muted)] mb-1">שורות</label>
+                <input id="labels-rows" type="number" min={1} max={20} value={rows} onChange={(e) => setRows(Math.max(1, Number(e.target.value) || 8))} className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] tabular-nums" />
               </div>
               <div>
-                <label className="block text-[var(--otzar-text-muted)] mb-1">עמודות</label>
-                <input type="number" min={1} max={8} value={cols} onChange={(e) => setCols(Math.max(1, Number(e.target.value) || 3))} className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] tabular-nums" />
+                <label htmlFor="labels-cols" className="block text-[var(--otzar-text-muted)] mb-1">עמודות</label>
+                <input id="labels-cols" type="number" min={1} max={8} value={cols} onChange={(e) => setCols(Math.max(1, Number(e.target.value) || 3))} className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] tabular-nums" />
               </div>
               <div>
-                <label className="block text-[var(--otzar-text-muted)] mb-1">רווח X</label>
-                <input type="number" min={0} max={30} value={gapXMm} onChange={(e) => setGapXMm(Number(e.target.value) || 0)} className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] tabular-nums" />
+                <label htmlFor="labels-gap-x" className="block text-[var(--otzar-text-muted)] mb-1">רווח X</label>
+                <input id="labels-gap-x" type="number" min={0} max={30} value={gapXMm} onChange={(e) => setGapXMm(Number(e.target.value) || 0)} className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] tabular-nums" />
               </div>
               <div>
-                <label className="block text-[var(--otzar-text-muted)] mb-1">רווח Y</label>
-                <input type="number" min={0} max={30} value={gapYMm} onChange={(e) => setGapYMm(Number(e.target.value) || 0)} className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] tabular-nums" />
+                <label htmlFor="labels-gap-y" className="block text-[var(--otzar-text-muted)] mb-1">רווח Y</label>
+                <input id="labels-gap-y" type="number" min={0} max={30} value={gapYMm} onChange={(e) => setGapYMm(Number(e.target.value) || 0)} className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] tabular-nums" />
               </div>
               <div>
-                <label className="block text-[var(--otzar-text-muted)] mb-1">שול עליון</label>
-                <input type="number" min={0} max={50} value={marginTopMm} onChange={(e) => setMarginTopMm(Number(e.target.value) || 0)} className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] tabular-nums" />
+                <label htmlFor="labels-margin-top" className="block text-[var(--otzar-text-muted)] mb-1">שול עליון</label>
+                <input id="labels-margin-top" type="number" min={0} max={50} value={marginTopMm} onChange={(e) => setMarginTopMm(Number(e.target.value) || 0)} className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] tabular-nums" />
               </div>
               <div>
-                <label className="block text-[var(--otzar-text-muted)] mb-1">שול תחתון</label>
-                <input type="number" min={0} max={50} value={marginBottomMm} onChange={(e) => setMarginBottomMm(Number(e.target.value) || 0)} className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] tabular-nums" />
+                <label htmlFor="labels-margin-bottom" className="block text-[var(--otzar-text-muted)] mb-1">שול תחתון</label>
+                <input id="labels-margin-bottom" type="number" min={0} max={50} value={marginBottomMm} onChange={(e) => setMarginBottomMm(Number(e.target.value) || 0)} className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] tabular-nums" />
               </div>
               <div>
-                <label className="block text-[var(--otzar-text-muted)] mb-1">שול ימין</label>
-                <input type="number" min={0} max={50} value={marginRightMm} onChange={(e) => setMarginRightMm(Number(e.target.value) || 0)} className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] tabular-nums" />
+                <label htmlFor="labels-margin-right" className="block text-[var(--otzar-text-muted)] mb-1">שול ימין</label>
+                <input id="labels-margin-right" type="number" min={0} max={50} value={marginRightMm} onChange={(e) => setMarginRightMm(Number(e.target.value) || 0)} className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] tabular-nums" />
               </div>
               <div>
-                <label className="block text-[var(--otzar-text-muted)] mb-1">שול שמאל</label>
-                <input type="number" min={0} max={50} value={marginLeftMm} onChange={(e) => setMarginLeftMm(Number(e.target.value) || 0)} className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] tabular-nums" />
+                <label htmlFor="labels-margin-left" className="block text-[var(--otzar-text-muted)] mb-1">שול שמאל</label>
+                <input id="labels-margin-left" type="number" min={0} max={50} value={marginLeftMm} onChange={(e) => setMarginLeftMm(Number(e.target.value) || 0)} className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] tabular-nums" />
               </div>
             </div>
 
@@ -445,12 +446,17 @@ export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, onR
       {pdfUrl && (
         <div
           className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-          onClick={() => setPdfUrl(null)}
+          role="dialog"
+          aria-modal="true"
         >
-          <div
-            className="w-full max-w-5xl h-[90vh] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <button
+            type="button"
+            aria-label="סגור"
+            tabIndex={-1}
+            onClick={() => setPdfUrl(null)}
+            className="fixed inset-0 cursor-default bg-transparent"
+          />
+          <div className="relative z-10 w-full max-w-5xl h-[90vh] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] flex flex-col overflow-hidden">
             <div className="px-5 py-3 border-b border-[var(--otzar-border-muted)] flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 font-bold text-sm">
                 <FileText className="w-4 h-4 text-[var(--otzar-accent)]" />

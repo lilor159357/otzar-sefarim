@@ -1220,8 +1220,9 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
               className="p-4 rounded-xl border border-[var(--otzar-border)] bg-[var(--otzar-surface)] grid grid-cols-1 md:grid-cols-4 gap-3 items-end"
             >
               <div>
-                <label className="block text-xs font-medium mb-1">שם מלא *</label>
+                <label htmlFor="circ-borrower-name" className="block text-xs font-medium mb-1">שם מלא *</label>
                 <input
+                  id="circ-borrower-name"
                   type="text"
                   required
                   value={formName}
@@ -1230,8 +1231,9 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">שיעור / קבוצה</label>
+                <label htmlFor="circ-borrower-shiur" className="block text-xs font-medium mb-1">שיעור / קבוצה</label>
                 <input
+                  id="circ-borrower-shiur"
                   type="text"
                   value={formShiur}
                   onChange={(e) => setFormShiur(e.target.value)}
@@ -1239,8 +1241,9 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">טלפון</label>
+                <label htmlFor="circ-borrower-phone" className="block text-xs font-medium mb-1">טלפון</label>
                 <input
+                  id="circ-borrower-phone"
                   type="text"
                   value={formPhone}
                   onChange={(e) => setFormPhone(e.target.value)}
@@ -1248,8 +1251,9 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">הערות</label>
+                <label htmlFor="circ-borrower-notes" className="block text-xs font-medium mb-1">הערות</label>
                 <input
+                  id="circ-borrower-notes"
                   type="text"
                   value={formNotes}
                   onChange={(e) => setFormNotes(e.target.value)}

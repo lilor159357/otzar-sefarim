@@ -616,12 +616,17 @@ export const SetDisplayLayoutModal: React.FC<SetDisplayLayoutModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4"
-      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
     >
-      <div
-        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[var(--otzar-border)] bg-[var(--otzar-bg)] shadow-2xl p-5 space-y-4"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <button
+        type="button"
+        aria-label="סגור"
+        tabIndex={-1}
+        onClick={onClose}
+        className="fixed inset-0 cursor-default bg-transparent"
+      />
+      <div className="relative z-10 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[var(--otzar-border)] bg-[var(--otzar-bg)] shadow-2xl p-5 space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 className="text-lg font-bold flex items-center gap-2">

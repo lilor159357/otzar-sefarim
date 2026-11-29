@@ -283,11 +283,12 @@ export const SetupTransferPanel: React.FC<SetupTransferPanelProps> = ({ onReload
           )}
 
           <div className="space-y-1.5 max-w-md">
-            <label className="block text-xs font-medium">
+            <label htmlFor="setup-export-passcode" className="block text-xs font-medium">
               קוד אבטחה להצפנת החבילה (לשימוש בעת הייבוא במחשב הישיבה)
             </label>
             <div className="relative flex items-center">
               <input
+                id="setup-export-passcode"
                 type={showExportPass ? "text" : "password"}
                 dir="ltr"
                 value={exportPasscode}
@@ -391,9 +392,10 @@ export const SetupTransferPanel: React.FC<SetupTransferPanelProps> = ({ onReload
           />
 
           <div className="space-y-1.5 max-w-md">
-            <label className="block text-xs font-medium">קוד האבטחה שנקבע בעת הייצוא</label>
+            <label htmlFor="setup-import-passcode" className="block text-xs font-medium">קוד האבטחה שנקבע בעת הייצוא</label>
             <div className="relative flex items-center">
               <input
+                id="setup-import-passcode"
                 type={showImportPass ? "text" : "password"}
                 dir="ltr"
                 value={importPasscode}
@@ -412,20 +414,21 @@ export const SetupTransferPanel: React.FC<SetupTransferPanelProps> = ({ onReload
             </div>
           </div>
 
-          <label className="flex items-start gap-2.5 text-xs cursor-pointer select-none">
+          <div className="flex items-start gap-2.5 text-xs select-none">
             <input
+              id="setup-clear-demo-data"
               type="checkbox"
               checked={clearDemoData}
               onChange={(e) => setClearDemoData(e.target.checked)}
               className="mt-0.5 rounded border-[var(--otzar-border-muted)] accent-[var(--otzar-accent)]"
             />
-            <span>
-              <strong className="text-[var(--otzar-text)]">נקה נתוני דמו ראשוניים (מקומית בלבד) ומשוך מהענן</strong>
-              <span className="block text-[var(--otzar-text-muted)] mt-0.5">
+            <label htmlFor="setup-clear-demo-data" className="cursor-pointer font-bold text-[var(--otzar-text)]">
+              נקה נתוני דמו ראשוניים (מקומית בלבד) ומשוך מהענן
+              <span className="block font-normal text-[var(--otzar-text-muted)] mt-0.5">
                 מוחק רק את רשומות הדמו במחשב זה ללא השפעה על הענן, ורק לאחר אימות חיבור תקין ל-Firebase.
               </span>
-            </span>
-          </label>
+            </label>
+          </div>
 
           <button
             type="button"
@@ -569,8 +572,9 @@ export const SetupTransferPanel: React.FC<SetupTransferPanelProps> = ({ onReload
             </label>
 
             <div className="space-y-1">
-              <label className="block text-xs font-medium">לאישור סופי הקלד: אפס (או את קוד ה-PIN של המנהל)</label>
+              <label htmlFor="setup-clean-confirm" className="block text-xs font-medium">לאישור סופי הקלד: אפס (או את קוד ה-PIN של המנהל)</label>
               <input
+                id="setup-clean-confirm"
                 type="text"
                 value={cleanConfirmText}
                 onChange={(e) => setCleanConfirmText(e.target.value)}

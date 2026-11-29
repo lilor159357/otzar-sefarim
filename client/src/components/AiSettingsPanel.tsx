@@ -339,8 +339,9 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({ settings, setS
         {/* Add key form */}
         <form onSubmit={handleAddKeyToPool} className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
           <div className="md:col-span-4">
-            <label className="block text-xs font-medium mb-1">שם זיהוי / חשבון (אופציונלי)</label>
+            <label htmlFor="ai-new-key-label" className="block text-xs font-medium mb-1">שם זיהוי / חשבון (אופציונלי)</label>
             <input
+              id="ai-new-key-label"
               type="text"
               value={newLabel}
               onChange={(e) => setNewLabel(e.target.value)}
@@ -349,9 +350,10 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({ settings, setS
             />
           </div>
           <div className="md:col-span-6">
-            <label className="block text-xs font-medium mb-1">מפתח Gemini API מחשבון נפרד</label>
+            <label htmlFor="ai-new-api-key" className="block text-xs font-medium mb-1">מפתח Gemini API מחשבון נפרד</label>
             <div className="relative">
               <input
+                id="ai-new-api-key"
                 type={showNewKey ? "text" : "password"}
                 dir="ltr"
                 value={newApiKey}
@@ -518,7 +520,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({ settings, setS
         <div className="space-y-4 text-sm">
           {/* 1. Cover OCR Model */}
           <div className="p-3.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)]/50 space-y-2">
-            <label className="block text-xs font-bold">מודל OCR מהיר לשערים רגילים (עם Thinking MINIMAL)</label>
+            <label htmlFor="ai-cover-model-input" className="block text-xs font-bold">מודל OCR מהיר לשערים רגילים (עם Thinking MINIMAL)</label>
             <div className="flex flex-wrap gap-2">
               {PRESET_COVER_MODELS.map((m) => (
                 <button
@@ -552,6 +554,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({ settings, setS
               <input
                 type="text"
                 dir="ltr"
+                id="ai-cover-model-input"
                 value={settings.ai_cover_model || "gemini-3.5-flash-lite"}
                 onChange={(e) => setSettings((p) => ({ ...p, ai_cover_model: e.target.value }))}
                 className="flex-1 min-w-[200px] px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] font-mono text-xs"
@@ -575,7 +578,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({ settings, setS
 
           {/* 2. Shelf Set / Accurate Model */}
           <div className="p-3.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)]/50 space-y-2">
-            <label className="block text-xs font-bold">מודל צילומי מדף מרובי-שדרות ופענוח מדויק</label>
+            <label htmlFor="ai-shelf-model-input" className="block text-xs font-bold">מודל צילומי מדף מרובי-שדרות ופענוח מדויק</label>
             <div className="flex flex-wrap gap-2">
               {PRESET_SHELF_MODELS.map((m) => (
                 <button
@@ -609,6 +612,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({ settings, setS
               <input
                 type="text"
                 dir="ltr"
+                id="ai-shelf-model-input"
                 value={settings.ai_model || "gemini-3.8-flash"}
                 onChange={(e) => setSettings((p) => ({ ...p, ai_model: e.target.value }))}
                 className="flex-1 min-w-[200px] px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] font-mono text-xs"
@@ -632,7 +636,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({ settings, setS
 
           {/* 3. Fallback Model on 503 */}
           <div className="p-3.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)]/50 space-y-2">
-            <label className="block text-xs font-bold">מודל גיבוי אוטומטי בעומס 503</label>
+            <label htmlFor="ai-fallback-model-input" className="block text-xs font-bold">מודל גיבוי אוטומטי בעומס 503</label>
             <div className="flex flex-wrap gap-2">
               {PRESET_FALLBACK_MODELS.map((m) => (
                 <button
@@ -666,6 +670,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({ settings, setS
               <input
                 type="text"
                 dir="ltr"
+                id="ai-fallback-model-input"
                 value={settings.ai_fallback_model || "gemini-4-hydrogen"}
                 onChange={(e) => setSettings((p) => ({ ...p, ai_fallback_model: e.target.value }))}
                 className="flex-1 min-w-[200px] px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] font-mono text-xs"
@@ -721,7 +726,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({ settings, setS
 
           {/* 4. Embedding Model */}
           <div className="p-3.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)]/50 space-y-2">
-            <label className="block text-xs font-bold">מנוע אינדוקס חיפוש (Embeddings - 768 ממדים)</label>
+            <label htmlFor="ai-embed-model-input" className="block text-xs font-bold">מנוע אינדוקס חיפוש (Embeddings - 768 ממדים)</label>
             <div className="flex flex-wrap items-center gap-2">
               {liveEmbedModels.length > 0 && (
                 <select
@@ -739,6 +744,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({ settings, setS
               <input
                 type="text"
                 dir="ltr"
+                id="ai-embed-model-input"
                 value={settings.embedding_model || "gemini-embedding-001"}
                 onChange={(e) => setSettings((p) => ({ ...p, embedding_model: e.target.value }))}
                 className="flex-1 min-w-[200px] px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] font-mono text-xs"
@@ -763,8 +769,9 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({ settings, setS
           {/* 5. Key Roulette Timing Controls */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">השהיה בין תמונות בתור (מילישניות)</label>
+              <label htmlFor="ai-delay-ms" className="block text-xs font-medium mb-1">השהיה בין תמונות בתור (מילישניות)</label>
               <input
+                id="ai-delay-ms"
                 type="number"
                 min={500}
                 max={30000}
@@ -775,8 +782,9 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({ settings, setS
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">זמן המתנה למפתח בודד לפני מעבר (שניות)</label>
+              <label htmlFor="ai-request-timeout-sec" className="block text-xs font-medium mb-1">זמן המתנה למפתח בודד לפני מעבר (שניות)</label>
               <input
+                id="ai-request-timeout-sec"
                 type="number"
                 min={15}
                 max={300}
@@ -787,8 +795,9 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({ settings, setS
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">זמן קירור מפתח לאחר שגיאת 429/503 (שניות)</label>
+              <label htmlFor="ai-key-cooldown-sec" className="block text-xs font-medium mb-1">זמן קירור מפתח לאחר שגיאת 429/503 (שניות)</label>
               <input
+                id="ai-key-cooldown-sec"
                 type="number"
                 min={5}
                 max={300}

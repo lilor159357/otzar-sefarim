@@ -1133,8 +1133,9 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
       <div className="p-4 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] flex flex-wrap items-end justify-between gap-4 text-sm">
         <div className="flex flex-wrap items-end gap-3">
           <div>
-            <label className="block text-xs font-medium mb-1">אורך חדר (מ׳)</label>
+            <label htmlFor="map-room-length" className="block text-xs font-medium mb-1">אורך חדר (מ׳)</label>
             <input
+              id="map-room-length"
               type="number"
               min={1}
               max={60}
@@ -1158,8 +1159,9 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
             />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">רוחב חדר (מ׳)</label>
+            <label htmlFor="map-room-width" className="block text-xs font-medium mb-1">רוחב חדר (מ׳)</label>
             <input
+              id="map-room-width"
               type="number"
               min={1}
               max={60}
@@ -1229,8 +1231,9 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
         className="p-4 rounded-xl border border-[var(--otzar-border)] bg-[var(--otzar-surface)] grid grid-cols-1 md:grid-cols-7 gap-3 items-end"
       >
         <div>
-          <label className="block text-xs font-medium mb-1">קוד ארון חדש</label>
+          <label htmlFor="map-new-cab-code" className="block text-xs font-medium mb-1">קוד ארון חדש</label>
           <input
+            id="map-new-cab-code"
             type="text"
             required
             value={newCode}
@@ -1240,8 +1243,9 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
           />
         </div>
         <div className="md:col-span-2">
-          <label className="block text-xs font-medium mb-1">נושא עיקרי</label>
+          <label htmlFor="map-new-cab-subject" className="block text-xs font-medium mb-1">נושא עיקרי</label>
           <input
+            id="map-new-cab-subject"
             type="text"
             value={newSubject}
             onChange={(e) => setNewSubject(e.target.value)}
@@ -1250,8 +1254,9 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
           />
         </div>
         <div>
-          <label className="block text-xs font-medium mb-1">מדפים</label>
+          <label htmlFor="map-new-cab-shelves" className="block text-xs font-medium mb-1">מדפים</label>
           <input
+            id="map-new-cab-shelves"
             type="number"
             min={1}
             max={20}
@@ -1261,8 +1266,9 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
           />
         </div>
         <div>
-          <label className="block text-xs font-medium mb-1">רוחב (ס״מ)</label>
+          <label htmlFor="map-new-cab-width" className="block text-xs font-medium mb-1">רוחב (ס״מ)</label>
           <input
+            id="map-new-cab-width"
             type="number"
             min={5}
             max={1000}
@@ -1273,8 +1279,9 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
           />
         </div>
         <div>
-          <label className="block text-xs font-medium mb-1">עומק (ס״מ)</label>
+          <label htmlFor="map-new-cab-depth" className="block text-xs font-medium mb-1">עומק (ס״מ)</label>
           <input
+            id="map-new-cab-depth"
             type="number"
             min={5}
             max={1000}
@@ -1533,8 +1540,9 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
             ) : (
               <div className="space-y-3 text-sm">
                 <div>
-                  <label className="block text-xs font-medium mb-1">קוד ארון</label>
+                  <label htmlFor="map-sel-cab-code" className="block text-xs font-medium mb-1">קוד ארון</label>
                   <input
+                    id="map-sel-cab-code"
                     type="text"
                     value={selectedCab.code}
                     onChange={(e) => updateSelectedField({ code: e.target.value })}
@@ -1542,8 +1550,9 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium mb-1">נושא / תיאור</label>
+                  <label htmlFor="map-sel-cab-subject" className="block text-xs font-medium mb-1">נושא / תיאור</label>
                   <input
+                    id="map-sel-cab-subject"
                     type="text"
                     value={selectedCab.main_subject}
                     onChange={(e) => updateSelectedField({ main_subject: e.target.value })}
@@ -1552,8 +1561,9 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-xs font-medium mb-1">מדפים</label>
+                    <label htmlFor="map-sel-cab-shelves" className="block text-xs font-medium mb-1">מדפים</label>
                     <input
+                      id="map-sel-cab-shelves"
                       type="number"
                       min={1}
                       max={30}
@@ -1578,7 +1588,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium mb-1">סיבוב (מעלות)</label>
+                    <span className="block text-xs font-medium mb-1">סיבוב (מעלות)</span>
                     <button
                       type="button"
                       onClick={() => updateSelectedField({ rotation: (selectedCab.rotation + 90) % 360 })}
@@ -1591,8 +1601,9 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-xs font-medium mb-1">רוחב ארון (ס״מ)</label>
+                    <label htmlFor="map-sel-cab-width" className="block text-xs font-medium mb-1">רוחב ארון (ס״מ)</label>
                     <input
+                      id="map-sel-cab-width"
                       type="number"
                       min={5}
                       max={1000}
@@ -1625,8 +1636,9 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium mb-1">עומק ארון (ס״מ)</label>
+                    <label htmlFor="map-sel-cab-depth" className="block text-xs font-medium mb-1">עומק ארון (ס״מ)</label>
                     <input
+                      id="map-sel-cab-depth"
                       type="number"
                       min={5}
                       max={1000}
@@ -1679,20 +1691,20 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                       <div className="text-xs font-semibold text-[var(--otzar-text)]">עובי דפנות, מדפים וגובה</div>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
-                          <label className="block text-[11px] font-medium mb-1">עובי דופן (ס״מ)</label>
-                          <input type="number" min={0} max={30} step="0.5" placeholder={`ברירת מחדל (${defWallLabel})`} value={cabWallThickInput} onFocus={() => { editingCabFieldRef.current = "wall_thick"; }} onChange={(e) => setCabWallThickInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; const raw = cabWallThickInput.trim(); if (raw === "") { updateSelectedField({ wall_thickness_cm: null }); return; } const p = Number(raw); const safe = Number.isFinite(p) && p >= 0 ? Math.min(30, p) : null; setCabWallThickInput(safe != null ? String(safe) : ""); updateSelectedField({ wall_thickness_cm: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
+                          <label htmlFor="map-sel-wall-thick" className="block text-[11px] font-medium mb-1">עובי דופן (ס״מ)</label>
+                          <input id="map-sel-wall-thick" type="number" min={0} max={30} step="0.5" placeholder={`ברירת מחדל (${defWallLabel})`} value={cabWallThickInput} onFocus={() => { editingCabFieldRef.current = "wall_thick"; }} onChange={(e) => setCabWallThickInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; const raw = cabWallThickInput.trim(); if (raw === "") { updateSelectedField({ wall_thickness_cm: null }); return; } const p = Number(raw); const safe = Number.isFinite(p) && p >= 0 ? Math.min(30, p) : null; setCabWallThickInput(safe != null ? String(safe) : ""); updateSelectedField({ wall_thickness_cm: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-medium mb-1">עובי מדף (ס״מ)</label>
-                          <input type="number" min={0} max={30} step="0.5" placeholder={`ברירת מחדל (${defShelfLabel})`} value={cabShelfThickInput} onFocus={() => { editingCabFieldRef.current = "shelf_thick"; }} onChange={(e) => setCabShelfThickInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; const raw = cabShelfThickInput.trim(); if (raw === "") { updateSelectedField({ shelf_thickness_cm: null }); return; } const p = Number(raw); const safe = Number.isFinite(p) && p >= 0 ? Math.min(30, p) : null; setCabShelfThickInput(safe != null ? String(safe) : ""); updateSelectedField({ shelf_thickness_cm: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
+                          <label htmlFor="map-sel-shelf-thick" className="block text-[11px] font-medium mb-1">עובי מדף (ס״מ)</label>
+                          <input id="map-sel-shelf-thick" type="number" min={0} max={30} step="0.5" placeholder={`ברירת מחדל (${defShelfLabel})`} value={cabShelfThickInput} onFocus={() => { editingCabFieldRef.current = "shelf_thick"; }} onChange={(e) => setCabShelfThickInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; const raw = cabShelfThickInput.trim(); if (raw === "") { updateSelectedField({ shelf_thickness_cm: null }); return; } const p = Number(raw); const safe = Number.isFinite(p) && p >= 0 ? Math.min(30, p) : null; setCabShelfThickInput(safe != null ? String(safe) : ""); updateSelectedField({ shelf_thickness_cm: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-medium mb-1">גובה ארון (ס״מ)</label>
-                          <input type="number" min={30} max={500} step="any" placeholder={defHeightLabel} value={cabHeightInput} onFocus={() => { editingCabFieldRef.current = "height"; }} onChange={(e) => setCabHeightInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; const raw = cabHeightInput.trim(); if (raw === "") { updateSelectedField({ height_cm: null }); return; } const p = Number(raw); const safe = Number.isFinite(p) && p >= 20 ? Math.min(500, p) : null; setCabHeightInput(safe != null ? String(safe) : ""); updateSelectedField({ height_cm: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
+                          <label htmlFor="map-sel-height" className="block text-[11px] font-medium mb-1">גובה ארון (ס״מ)</label>
+                          <input id="map-sel-height" type="number" min={30} max={500} step="any" placeholder={defHeightLabel} value={cabHeightInput} onFocus={() => { editingCabFieldRef.current = "height"; }} onChange={(e) => setCabHeightInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; const raw = cabHeightInput.trim(); if (raw === "") { updateSelectedField({ height_cm: null }); return; } const p = Number(raw); const safe = Number.isFinite(p) && p >= 20 ? Math.min(500, p) : null; setCabHeightInput(safe != null ? String(safe) : ""); updateSelectedField({ height_cm: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-medium mb-1">מחיצות פנימיות</label>
-                          <input type="number" min={0} max={20} value={cabDividersInput} onFocus={() => { editingCabFieldRef.current = "dividers"; }} onChange={(e) => setCabDividersInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; const p = Math.round(Number(cabDividersInput)); const safe = Number.isFinite(p) && p >= 0 ? Math.min(20, p) : 0; setCabDividersInput(String(safe)); updateSelectedField({ internal_dividers: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
+                          <label htmlFor="map-sel-dividers" className="block text-[11px] font-medium mb-1">מחיצות פנימיות</label>
+                          <input id="map-sel-dividers" type="number" min={0} max={20} value={cabDividersInput} onFocus={() => { editingCabFieldRef.current = "dividers"; }} onChange={(e) => setCabDividersInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; const p = Math.round(Number(cabDividersInput)); const safe = Number.isFinite(p) && p >= 0 ? Math.min(20, p) : 0; setCabDividersInput(String(safe)); updateSelectedField({ internal_dividers: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
                         </div>
                       </div>
                       <div className="text-[11px] text-[var(--otzar-text-muted)] tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -1899,14 +1911,17 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
       {reportOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
-          onClick={() => setReportOpen(false)}
           role="dialog"
           aria-modal="true"
         >
-          <div
-            className="w-full max-w-5xl rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text)] overflow-hidden max-h-[90vh] flex flex-col"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <button
+            type="button"
+            aria-label="סגור"
+            tabIndex={-1}
+            onClick={() => setReportOpen(false)}
+            className="fixed inset-0 cursor-default bg-transparent"
+          />
+          <div className="relative z-10 w-full max-w-5xl rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text)] overflow-hidden max-h-[90vh] flex flex-col">
             <div className="px-6 py-4 border-b border-[var(--otzar-border-muted)] flex items-center justify-between gap-4">
               <div>
                 <h3 className="text-lg font-bold flex items-center gap-2">

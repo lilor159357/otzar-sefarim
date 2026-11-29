@@ -952,16 +952,19 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
-      onClick={() => {
-        if (!editing) onClose();
-      }}
       role="dialog"
       aria-modal="true"
     >
-      <div
-        className="w-full max-w-4xl rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text)] overflow-hidden max-h-[92vh] flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <button
+        type="button"
+        aria-label="סגור"
+        tabIndex={-1}
+        onClick={() => {
+          if (!editing) onClose();
+        }}
+        className="fixed inset-0 cursor-default bg-transparent"
+      />
+      <div className="relative z-10 w-full max-w-4xl rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text)] overflow-hidden max-h-[92vh] flex flex-col">
         {/* Modal Header */}
         <div className="px-6 py-4 border-b border-[var(--otzar-border-muted)] flex items-start justify-between gap-4 shrink-0">
           <div className="space-y-1 min-w-0 flex-1">
@@ -1223,10 +1226,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
               {/* Custom Prompt & Options */}
               <div className="space-y-2">
-                <label className="block text-xs font-semibold">
+                <label htmlFor="loc-ai-custom-hint" className="block text-xs font-semibold">
                   הוראות מותאמות אישית לבינה (למשל: &quot;שים לב שזה כרך ב ולא א&quot;, &quot;זהה את טווח הסימנים המדויק&quot;, &quot;שם המחבר הנכון הוא...&quot;):
                 </label>
                 <input
+                  id="loc-ai-custom-hint"
                   type="text"
                   value={aiPrompt}
                   onChange={(e) => setAiPrompt(e.target.value)}
@@ -1454,7 +1458,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 />
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <label className="block text-xs font-medium">כרך / חלק / פורמט סימון</label>
+                    <label htmlFor="loc-volume" className="block text-xs font-medium">כרך / חלק / פורמט סימון</label>
                     {setName.trim() && (
                       <button
                         type="button"
@@ -1470,6 +1474,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                     )}
                   </div>
                   <input
+                    id="loc-volume"
                     type="text"
                     value={volume}
                     onChange={(e) => setVolume(e.target.value)}
@@ -1478,8 +1483,9 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium mb-1">מספר כרך כללי בסדרה (אופציונלי)</label>
+                  <label htmlFor="loc-set-global-number" className="block text-xs font-medium mb-1">מספר כרך כללי בסדרה (אופציונלי)</label>
                   <input
+                    id="loc-set-global-number"
                     type="number"
                     min={1}
                     value={setGlobalNumber}
@@ -1490,10 +1496,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 </div>
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <label className="block text-xs font-medium">טווח סימנים / דפים / פרקים (אופציונלי)</label>
+                    <label htmlFor="loc-coverage-range" className="block text-xs font-medium">טווח סימנים / דפים / פרקים (אופציונלי)</label>
                     {renderSetSyncCheckbox("coverage_range")}
                   </div>
                   <input
+                    id="loc-coverage-range"
                     type="text"
                     value={coverageRange}
                     onChange={(e) => setCoverageRange(e.target.value)}
@@ -1558,10 +1565,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 />
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <label className="block text-xs font-medium">מהדורה (אופציונלי)</label>
+                    <label htmlFor="loc-edition" className="block text-xs font-medium">מהדורה (אופציונלי)</label>
                     {renderSetSyncCheckbox("edition")}
                   </div>
                   <input
+                    id="loc-edition"
                     type="text"
                     value={edition}
                     onChange={(e) => setEdition(e.target.value)}
@@ -1571,10 +1579,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 </div>
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <label className="block text-xs font-medium">שנת הוצאה (אופציונלי)</label>
+                    <label htmlFor="loc-pub-year" className="block text-xs font-medium">שנת הוצאה (אופציונלי)</label>
                     {renderSetSyncCheckbox("pub_year")}
                   </div>
                   <input
+                    id="loc-pub-year"
                     type="text"
                     value={pubYear}
                     onChange={(e) => setPubYear(e.target.value)}
@@ -1587,10 +1596,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1">
-                      <label className="block text-xs font-medium">גודל / פורמט (למידוף)</label>
+                      <label htmlFor="loc-format-size" className="block text-xs font-medium">גודל / פורמט (למידוף)</label>
                       {renderSetSyncCheckbox("format_size")}
                     </div>
                     <input
+                      id="loc-format-size"
                       list="otzar-format-sizes-modal"
                       value={formatSize}
                       onChange={(e) => setFormatSize(e.target.value)}
@@ -1605,10 +1615,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   </div>
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1">
-                      <label className="block text-xs font-medium">עובי שדרה (מ״מ)</label>
+                      <label htmlFor="loc-thickness-mm" className="block text-xs font-medium">עובי שדרה (מ״מ)</label>
                       {renderSetSyncCheckbox("thickness_mm")}
                     </div>
                     <input
+                      id="loc-thickness-mm"
                       type="number"
                       min={1}
                       max={300}
@@ -1621,10 +1632,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   </div>
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1">
-                      <label className="block text-xs font-medium">מספר עמודים (אופציונלי)</label>
+                      <label htmlFor="loc-pages-count" className="block text-xs font-medium">מספר עמודים (אופציונלי)</label>
                       {renderSetSyncCheckbox("pages_count")}
                     </div>
                     <input
+                      id="loc-pages-count"
                       type="number"
                       min={1}
                       max={10000}
@@ -1638,10 +1650,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
                 <div className="md:col-span-2">
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <label className="block text-xs font-medium">תגיות חיפוש וכינויים (מופרדות בפסיקים · מסונכרנות במיזוג בלבד)</label>
+                    <label htmlFor="loc-tags" className="block text-xs font-medium">תגיות חיפוש וכינויים (מופרדות בפסיקים · מסונכרנות במיזוג בלבד)</label>
                     {renderSetSyncCheckbox("tags")}
                   </div>
                   <input
+                    id="loc-tags"
                     type="text"
                     value={tagsText}
                     onChange={(e) => setTagsText(e.target.value)}
@@ -1650,10 +1663,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 </div>
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <label className="block text-xs font-medium">ארון במפה ומיקום מדף</label>
+                    <label htmlFor="loc-cabinet-id" className="block text-xs font-medium">ארון במפה ומיקום מדף</label>
                     {renderSetSyncCheckbox("location")}
                   </div>
                   <select
+                    id="loc-cabinet-id"
                     value={cabinetId}
                     onChange={(e) => {
                       setCabinetId(e.target.value);
@@ -1683,10 +1697,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   </div>
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1">
-                      <label className="block text-xs font-medium">סטטוס</label>
+                      <label htmlFor="loc-status" className="block text-xs font-medium">סטטוס</label>
                       {renderSetSyncCheckbox("status")}
                     </div>
                     <select
+                      id="loc-status"
                       value={status}
                       onChange={(e) => setStatus(e.target.value as BookRow["status"])}
                       className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
@@ -1700,10 +1715,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 </div>
                 <div className="md:col-span-2">
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <label className="block text-xs font-medium">הערות</label>
+                    <label htmlFor="loc-notes" className="block text-xs font-medium">הערות</label>
                     {renderSetSyncCheckbox("notes")}
                   </div>
                   <input
+                    id="loc-notes"
                     type="text"
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}

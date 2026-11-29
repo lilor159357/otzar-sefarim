@@ -1434,8 +1434,6 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
             type="text"
 
-            autoFocus
-
             value={searchQuery}
 
             onChange={(e) => onSearchChange(e.target.value)}
@@ -1665,9 +1663,11 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
           <div className="md:col-span-2">
 
-            <label className="block text-xs font-medium mb-1">שם הספר</label>
+            <label htmlFor="search-new-book-title" className="block text-xs font-medium mb-1">שם הספר</label>
 
             <input
+
+              id="search-new-book-title"
 
               type="text"
 
@@ -1697,9 +1697,11 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
           <div>
 
-            <label className="block text-xs font-medium mb-1">ארון</label>
+            <label htmlFor="search-new-book-cabinet" className="block text-xs font-medium mb-1">ארון</label>
 
             <select
+
+              id="search-new-book-cabinet"
 
               value={newCabinetId}
 
@@ -1725,9 +1727,11 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
           <div>
 
-            <label className="block text-xs font-medium mb-1">מדף</label>
+            <label htmlFor="search-new-book-shelf" className="block text-xs font-medium mb-1">מדף</label>
 
             <input
+
+              id="search-new-book-shelf"
 
               type="number"
 
@@ -1841,9 +1845,11 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
             <div className="space-y-1.5">
 
-              <label className="block font-semibold text-[var(--otzar-text-muted)]">ארון ומיקום</label>
+              <label htmlFor="search-filter-cabinet" className="block font-semibold text-[var(--otzar-text-muted)]">ארון ומיקום</label>
 
               <select
+
+                id="search-filter-cabinet"
 
                 value={cabinetFilter}
 
@@ -1913,9 +1919,11 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
             <div className="space-y-1.5 border-t border-[var(--otzar-border-muted)] pt-2.5">
 
-              <label className="block font-semibold text-[var(--otzar-text-muted)]">סטים וסדרות</label>
+              <label htmlFor="search-filter-set-type" className="block font-semibold text-[var(--otzar-text-muted)]">סטים וסדרות</label>
 
               <select
+
+                id="search-filter-set-type"
 
                 value={setTypeFilter}
 
@@ -2005,9 +2013,11 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
             <div className="space-y-1.5 border-t border-[var(--otzar-border-muted)] pt-2.5">
 
-              <label className="block font-semibold text-[var(--otzar-text-muted)]">מחבר / מפרש</label>
+              <label htmlFor="search-filter-author" className="block font-semibold text-[var(--otzar-text-muted)]">מחבר / מפרש</label>
 
               <select
+
+                id="search-filter-author"
 
                 value={authorFilter}
 
@@ -2037,9 +2047,11 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
             <div className="space-y-1.5 border-t border-[var(--otzar-border-muted)] pt-2.5">
 
-              <label className="block font-semibold text-[var(--otzar-text-muted)]">הוצאה / מכון</label>
+              <label htmlFor="search-filter-publisher" className="block font-semibold text-[var(--otzar-text-muted)]">הוצאה / מכון</label>
 
               <select
+
+                id="search-filter-publisher"
 
                 value={publisherFilter}
 
@@ -2071,9 +2083,11 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
             <div className="space-y-1.5 border-t border-[var(--otzar-border-muted)] pt-2.5">
 
-              <label className="block font-semibold text-[var(--otzar-text-muted)]">גודל / פורמט</label>
+              <label htmlFor="search-filter-format" className="block font-semibold text-[var(--otzar-text-muted)]">גודל / פורמט</label>
 
               <select
+
+                id="search-filter-format"
 
                 value={formatFilter}
 
@@ -2713,17 +2727,27 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
 
-          onClick={() => setShowBulkModal(false)}
+          role="dialog"
+
+          aria-modal="true"
 
         >
 
-          <div
+          <button
 
-            className="w-full max-w-3xl max-h-[90vh] rounded-2xl bg-[var(--otzar-bg)] border border-[var(--otzar-border)] shadow-2xl overflow-hidden flex flex-col"
+            type="button"
 
-            onClick={(e) => e.stopPropagation()}
+            aria-label="סגור"
 
-          >
+            tabIndex={-1}
+
+            onClick={() => setShowBulkModal(false)}
+
+            className="fixed inset-0 cursor-default bg-transparent"
+
+          />
+
+          <div className="relative z-10 w-full max-w-3xl max-h-[90vh] rounded-2xl bg-[var(--otzar-bg)] border border-[var(--otzar-border)] shadow-2xl overflow-hidden flex flex-col">
 
             <div className="px-6 py-4 border-b border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] flex items-center justify-between">
 

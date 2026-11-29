@@ -1388,9 +1388,10 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
       {/* Collapsible missing volumes + coverage-inferred volume suggestions banner */}
       {(missingSetsSummary.length > 0 || volumeSuggestions.length > 0) && (
         <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 overflow-hidden text-xs">
-          <div
+          <button
+            type="button"
             onClick={() => setMissingSetsExpanded((p) => !p)}
-            className="flex items-center justify-between p-3 cursor-pointer hover:bg-amber-100/50 dark:hover:bg-amber-900/30 transition-colors select-none"
+            className="w-full text-right flex items-center justify-between p-3 cursor-pointer hover:bg-amber-100/50 dark:hover:bg-amber-900/30 transition-colors select-none"
           >
             <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-bold">
               <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
@@ -1408,7 +1409,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
               <span>{missingSetsExpanded ? "כווץ רשימה" : "הצג פירוט ופעולות"}</span>
               {missingSetsExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
             </div>
-          </div>
+          </button>
           {missingSetsExpanded && (
             <div className="p-3 pt-0 border-t border-amber-200 dark:border-amber-900 divide-y divide-amber-200 dark:divide-amber-900">
               {volumeSuggestions.length > 0 && (
@@ -1772,8 +1773,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
             </div>
 
             <div className="md:col-span-2">
-              <label className="block text-xs font-medium mb-1">כרך / פורמט סימון</label>
+              <label htmlFor="cat-manual-volume" className="block text-xs font-medium mb-1">כרך / פורמט סימון</label>
               <input
+                id="cat-manual-volume"
                 ref={volumeRef}
                 type="text"
                 value={volume}
@@ -1787,8 +1789,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
             </div>
 
             <div className="md:col-span-2">
-              <label className="block text-xs font-medium mb-1">מספר כרך כללי בסט</label>
+              <label htmlFor="cat-manual-set-global-number" className="block text-xs font-medium mb-1">מספר כרך כללי בסט</label>
               <input
+                id="cat-manual-set-global-number"
                 type="number"
                 min={1}
                 value={setGlobalNumber}
@@ -1799,8 +1802,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
             </div>
 
             <div className="md:col-span-5">
-              <label className="block text-xs font-medium mb-1">טווח סימנים / דפים / פרקים</label>
+              <label htmlFor="cat-manual-coverage" className="block text-xs font-medium mb-1">טווח סימנים / דפים / פרקים</label>
               <input
+                id="cat-manual-coverage"
                 type="text"
                 value={coverageRange}
                 onChange={(e) => setCoverageRange(e.target.value)}
@@ -1846,8 +1850,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
             </div>
 
             <div className="md:col-span-3">
-              <label className="block text-xs font-medium mb-1">מהדורה (אופציונלי)</label>
+              <label htmlFor="cat-manual-edition" className="block text-xs font-medium mb-1">מהדורה (אופציונלי)</label>
               <input
+                id="cat-manual-edition"
                 type="text"
                 value={edition}
                 onChange={(e) => setEdition(e.target.value)}
@@ -1857,8 +1862,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
             </div>
 
             <div className="md:col-span-3">
-              <label className="block text-xs font-medium mb-1">שנת הוצאה (אופציונלי)</label>
+              <label htmlFor="cat-manual-pub-year" className="block text-xs font-medium mb-1">שנת הוצאה (אופציונלי)</label>
               <input
+                id="cat-manual-pub-year"
                 type="text"
                 value={pubYear}
                 onChange={(e) => setPubYear(e.target.value)}
@@ -1868,8 +1874,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
             </div>
 
             <div className="md:col-span-6">
-              <label className="block text-xs font-medium mb-1">תגיות חיפוש וכינויים (מופרדות בפסיק)</label>
+              <label htmlFor="cat-manual-tags" className="block text-xs font-medium mb-1">תגיות חיפוש וכינויים (מופרדות בפסיק)</label>
               <input
+                id="cat-manual-tags"
                 type="text"
                 value={tagsText}
                 onChange={(e) => setTagsText(e.target.value)}
@@ -1879,8 +1886,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
             </div>
 
             <div className="md:col-span-4">
-              <label className="block text-xs font-medium mb-1">גודל / פורמט (אופציונלי — למידוף)</label>
+              <label htmlFor="cat-manual-format-size" className="block text-xs font-medium mb-1">גודל / פורמט (אופציונלי — למידוף)</label>
               <input
+                id="cat-manual-format-size"
                 list="otzar-format-sizes-cat"
                 value={formatSize}
                 onChange={(e) => setFormatSize(e.target.value)}
@@ -1895,8 +1903,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
             </div>
 
             <div className="md:col-span-4">
-              <label className="block text-xs font-medium mb-1">עובי שדרה במ״מ (אופציונלי)</label>
+              <label htmlFor="cat-manual-thickness-mm" className="block text-xs font-medium mb-1">עובי שדרה במ״מ (אופציונלי)</label>
               <input
+                id="cat-manual-thickness-mm"
                 type="number"
                 min={1}
                 max={300}
@@ -1909,8 +1918,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
             </div>
 
             <div className="md:col-span-4">
-              <label className="block text-xs font-medium mb-1">מספר עמודים (אופציונלי)</label>
+              <label htmlFor="cat-manual-pages-count" className="block text-xs font-medium mb-1">מספר עמודים (אופציונלי)</label>
               <input
+                id="cat-manual-pages-count"
                 type="number"
                 min={1}
                 max={10000}
@@ -1922,8 +1932,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
             </div>
 
             <div className="md:col-span-3">
-              <label className="block text-xs font-medium mb-1">ארון במפה</label>
+              <label htmlFor="cat-manual-cabinet-id" className="block text-xs font-medium mb-1">ארון במפה</label>
               <select
+                id="cat-manual-cabinet-id"
                 value={cabinetId}
                 onChange={(e) => {
                   setCabinetId(e.target.value);
@@ -1954,8 +1965,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
             </div>
 
             <div className="md:col-span-2">
-              <label className="block text-xs font-medium mb-1">סטטוס השאלה</label>
+              <label htmlFor="cat-manual-status" className="block text-xs font-medium mb-1">סטטוס השאלה</label>
               <select
+                id="cat-manual-status"
                 value={status}
                 onChange={(e) => setStatus(e.target.value as "available" | "reference_only")}
                 className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
@@ -1966,9 +1978,10 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
             </div>
 
             <div className="md:col-span-3">
-              <label className="block text-xs font-medium mb-1">כמות עותקים זהים</label>
+              <label htmlFor="cat-manual-copies" className="block text-xs font-medium mb-1">כמות עותקים זהים</label>
               <div className="flex items-center gap-2">
                 <input
+                  id="cat-manual-copies"
                   type="number"
                   min={1}
                   max={100}
@@ -1983,8 +1996,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
             </div>
 
             <div className="md:col-span-2">
-              <label className="block text-xs font-medium mb-1">הערות</label>
+              <label htmlFor="cat-manual-notes" className="block text-xs font-medium mb-1">הערות</label>
               <input
+                id="cat-manual-notes"
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
@@ -2247,8 +2261,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                   />
                 </div>
                 <div className="md:col-span-3">
-                  <label className="block text-xs font-medium mb-1">ארון יעד</label>
+                  <label htmlFor="cat-shelf-cab-id" className="block text-xs font-medium mb-1">ארון יעד</label>
                   <select
+                    id="cat-shelf-cab-id"
                     value={shelfCabId}
                     onChange={(e) => {
                       setShelfCabId(e.target.value);
@@ -2264,8 +2279,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                   </select>
                 </div>
                 <div className="md:col-span-2">
-                  <label className="block text-xs font-medium mb-1">מדף</label>
+                  <label htmlFor="cat-shelf-num" className="block text-xs font-medium mb-1">מדף</label>
                   <input
+                    id="cat-shelf-num"
                     type="number"
                     min={1}
                     max={cabinets.find((c) => String(c.id) === shelfCabId)?.shelves_count || 20}
@@ -2881,7 +2897,17 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                   )}
                   <div
                     ref={imgViewerRef}
+                    role="application"
+                    aria-label="תצוגת תמונת שער"
+                    tabIndex={0}
                     dir="ltr"
+                    onKeyDown={(e) => {
+                      if (!imgViewerRef.current) return;
+                      if (e.key === "ArrowLeft") imgViewerRef.current.scrollLeft -= 40;
+                      else if (e.key === "ArrowRight") imgViewerRef.current.scrollLeft += 40;
+                      else if (e.key === "ArrowUp") imgViewerRef.current.scrollTop -= 40;
+                      else if (e.key === "ArrowDown") imgViewerRef.current.scrollTop += 40;
+                    }}
                     onMouseDown={(e) => {
                       if (!imgViewerRef.current || imgZoom <= 1) return;
                       setIsDraggingImg(true);
@@ -2965,12 +2991,17 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                   {imgFullscreen && activeReviewItem.has_image && (
                     <div
                       className="fixed inset-0 z-50 bg-black/85 flex flex-col p-4"
-                      onClick={() => setImgFullscreen(false)}
+                      role="dialog"
+                      aria-modal="true"
                     >
-                      <div
-                        className="flex items-center justify-between gap-3 pb-3 text-white text-xs"
-                        onClick={(e) => e.stopPropagation()}
-                      >
+                      <button
+                        type="button"
+                        aria-label="סגור"
+                        tabIndex={-1}
+                        onClick={() => setImgFullscreen(false)}
+                        className="fixed inset-0 cursor-default bg-transparent"
+                      />
+                      <div className="relative z-10 flex items-center justify-between gap-3 pb-3 text-white text-xs">
                         <span className="font-bold">
                           צילום שער הספר (#{activeReviewItem.id})
                           {(activeReviewItem.image_count ?? 1) > 1 ? ` · דף ${activeImageIndex + 1} מתוך ${activeReviewItem.image_count}` : ""}
@@ -3019,8 +3050,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                       </div>
                       <div
                         dir="ltr"
-                        className="flex-1 overflow-auto rounded-xl bg-black/40"
-                        onClick={(e) => e.stopPropagation()}
+                        className="relative z-10 flex-1 overflow-auto rounded-xl bg-black/40"
                       >
                         <div className="w-fit h-fit min-w-full min-h-full flex items-center justify-center p-6">
                           <img
@@ -3338,8 +3368,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium mb-1">מספר כרך כללי בסט (אופציונלי)</label>
+                      <label htmlFor="cat-rev-set-global-number" className="block text-xs font-medium mb-1">מספר כרך כללי בסט (אופציונלי)</label>
                       <input
+                        id="cat-rev-set-global-number"
                         type="number"
                         min={1}
                         value={revSetGlobalNumber}
@@ -3350,10 +3381,11 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                     </div>
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-1">
-                        <label className="block text-xs font-medium">טווח סימנים / דפים / פרקים</label>
+                        <label htmlFor="cat-rev-coverage" className="block text-xs font-medium">טווח סימנים / דפים / פרקים</label>
                         {renderRevSyncCheckbox("coverage_range")}
                       </div>
                       <input
+                        id="cat-rev-coverage"
                         type="text"
                         value={revCoverageRange}
                         onChange={(e) => setRevCoverageRange(e.target.value)}
@@ -3364,7 +3396,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                     {!activeReviewItem.is_shelf_set && (
                       <div>
                         <div className="flex items-center justify-between gap-2 mb-1">
-                          <label className="block text-xs font-medium">כרך / סימון כרך (*, III, חלק א׳)</label>
+                          <label htmlFor="cat-rev-volume" className="block text-xs font-medium">כרך / סימון כרך (*, III, חלק א׳)</label>
                           {revSetName.trim() && (
                             <button
                               type="button"
@@ -3380,6 +3412,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                           )}
                         </div>
                         <input
+                          id="cat-rev-volume"
                           type="text"
                           value={revVolume}
                           onChange={(e) => setRevVolume(e.target.value)}
@@ -3409,10 +3442,11 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                     </div>
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-1">
-                        <label className="block text-xs font-medium">מהדורה (אופציונלי)</label>
+                        <label htmlFor="cat-rev-edition" className="block text-xs font-medium">מהדורה (אופציונלי)</label>
                         {renderRevSyncCheckbox("edition")}
                       </div>
                       <input
+                        id="cat-rev-edition"
                         type="text"
                         value={revEdition}
                         onChange={(e) => setRevEdition(e.target.value)}
@@ -3422,10 +3456,11 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                     </div>
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-1">
-                        <label className="block text-xs font-medium">שנת הוצאה (אופציונלי)</label>
+                        <label htmlFor="cat-rev-pub-year" className="block text-xs font-medium">שנת הוצאה (אופציונלי)</label>
                         {renderRevSyncCheckbox("pub_year")}
                       </div>
                       <input
+                        id="cat-rev-pub-year"
                         type="text"
                         value={revPubYear}
                         onChange={(e) => setRevPubYear(e.target.value)}
@@ -3436,10 +3471,11 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                     <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       <div>
                         <div className="flex items-center justify-between gap-2 mb-1">
-                          <label className="block text-xs font-medium">גודל / פורמט</label>
+                          <label htmlFor="cat-rev-format-size" className="block text-xs font-medium">גודל / פורמט</label>
                           {renderRevSyncCheckbox("format_size")}
                         </div>
                         <input
+                          id="cat-rev-format-size"
                           list="otzar-format-sizes-rev"
                           value={revFormatSize}
                           onChange={(e) => setRevFormatSize(e.target.value)}
@@ -3454,10 +3490,11 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                       </div>
                       <div>
                         <div className="flex items-center justify-between gap-2 mb-1">
-                          <label className="block text-xs font-medium">עובי (מ״מ)</label>
+                          <label htmlFor="cat-rev-thickness-mm" className="block text-xs font-medium">עובי (מ״מ)</label>
                           {renderRevSyncCheckbox("thickness_mm")}
                         </div>
                         <input
+                          id="cat-rev-thickness-mm"
                           type="number"
                           min={1}
                           max={300}
@@ -3470,10 +3507,11 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                       </div>
                       <div>
                         <div className="flex items-center justify-between gap-2 mb-1">
-                          <label className="block text-xs font-medium">עמודים</label>
+                          <label htmlFor="cat-rev-pages-count" className="block text-xs font-medium">עמודים</label>
                           {renderRevSyncCheckbox("pages_count")}
                         </div>
                         <input
+                          id="cat-rev-pages-count"
                           type="number"
                           min={1}
                           max={10000}
@@ -3638,10 +3676,11 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                     )}
                     <div className="md:col-span-2">
                       <div className="flex items-center justify-between gap-2 mb-1">
-                        <label className="block text-xs font-medium">תגיות חיפוש ונושאים (ניתנות לעריכה · מסונכרנות במיזוג בלבד)</label>
+                        <label htmlFor="cat-rev-tags" className="block text-xs font-medium">תגיות חיפוש ונושאים (ניתנות לעריכה · מסונכרנות במיזוג בלבד)</label>
                         {renderRevSyncCheckbox("tags")}
                       </div>
                       <input
+                        id="cat-rev-tags"
                         type="text"
                         value={revTags}
                         onChange={(e) => setRevTags(e.target.value)}
@@ -3650,10 +3689,11 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                     </div>
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-1">
-                        <label className="block text-xs font-medium">ארון במפה</label>
+                        <label htmlFor="cat-rev-cabinet-id" className="block text-xs font-medium">ארון במפה</label>
                         {renderRevSyncCheckbox("location")}
                       </div>
                       <select
+                        id="cat-rev-cabinet-id"
                         value={revCabinetId}
                         onChange={(e) => {
                           setRevCabinetId(e.target.value);
@@ -3683,8 +3723,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium mb-1">עותקים זהים</label>
+                        <label htmlFor="cat-rev-copies" className="block text-xs font-medium mb-1">עותקים זהים</label>
                         <input
+                          id="cat-rev-copies"
                           type="number"
                           min={1}
                           max={50}
@@ -3696,10 +3737,11 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                     </div>
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-1">
-                        <label className="block text-xs font-medium">סטטוס</label>
+                        <label htmlFor="cat-rev-status" className="block text-xs font-medium">סטטוס</label>
                         {renderRevSyncCheckbox("status")}
                       </div>
                       <select
+                        id="cat-rev-status"
                         value={revStatus}
                         onChange={(e) => setRevStatus(e.target.value as "available" | "reference_only")}
                         className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
@@ -3710,10 +3752,11 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                     </div>
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-1">
-                        <label className="block text-xs font-medium">הערות</label>
+                        <label htmlFor="cat-rev-notes" className="block text-xs font-medium">הערות</label>
                         {renderRevSyncCheckbox("notes")}
                       </div>
                       <input
+                        id="cat-rev-notes"
                         type="text"
                         value={revNotes}
                         onChange={(e) => setRevNotes(e.target.value)}

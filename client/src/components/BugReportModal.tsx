@@ -120,8 +120,9 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
 
         <form onSubmit={handleSubmit} className="space-y-3.5">
           <div>
-            <label className="block text-xs font-bold mb-1">כותרת התקלה *</label>
+            <label htmlFor="desktop-bug-title" className="block text-xs font-bold mb-1">כותרת התקלה *</label>
             <input
+              id="desktop-bug-title"
               type="text"
               required
               value={title}
@@ -132,8 +133,9 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-bold mb-1">קטגוריה</label>
+            <label htmlFor="desktop-bug-category" className="block text-xs font-bold mb-1">קטגוריה</label>
             <select
+              id="desktop-bug-category"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               className="w-full px-3 py-2 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-sm focus:outline-none focus:border-[var(--otzar-accent)]"
@@ -147,8 +149,9 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-bold mb-1">פירוט התקלה והשלבים לשחזור</label>
+            <label htmlFor="desktop-bug-description" className="block text-xs font-bold mb-1">פירוט התקלה והשלבים לשחזור</label>
             <textarea
+              id="desktop-bug-description"
               rows={4}
               value={description}
               onChange={(e) => setDescription(e.target.value)}

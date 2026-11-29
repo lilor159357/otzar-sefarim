@@ -738,8 +738,9 @@ export default function App() {
                         <h2 className="font-semibold text-base">הגדרות כלליות, השאלה וברקודים</h2>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
                           <div>
-                            <label className="block text-xs font-medium mb-1">שם הספרייה / הישיבה</label>
+                            <label htmlFor="app-library-name" className="block text-xs font-medium mb-1">שם הספרייה / הישיבה</label>
                             <input
+                              id="app-library-name"
                               type="text"
                               value={settings.library_name || ""}
                               onChange={(e) => setSettings((p) => ({ ...p, library_name: e.target.value }))}
@@ -747,8 +748,9 @@ export default function App() {
                             />
                           </div>
                           <div>
-                            <label className="block text-xs font-medium mb-1">ימי השאלה כברירת מחדל</label>
+                            <label htmlFor="app-default-loan-days" className="block text-xs font-medium mb-1">ימי השאלה כברירת מחדל</label>
                             <input
+                              id="app-default-loan-days"
                               type="number"
                               min={1}
                               max={365}
@@ -758,8 +760,9 @@ export default function App() {
                             />
                           </div>
                           <div>
-                            <label className="block text-xs font-medium mb-1">קידומת ברקוד (אופציונלי)</label>
+                            <label htmlFor="app-barcode-prefix" className="block text-xs font-medium mb-1">קידומת ברקוד (אופציונלי)</label>
                             <input
+                              id="app-barcode-prefix"
                               type="text"
                               dir="ltr"
                               placeholder="למשל: OTZ-"
@@ -769,8 +772,9 @@ export default function App() {
                             />
                           </div>
                           <div>
-                            <label className="block text-xs font-medium mb-1">מונה ברקוד אוטומטי הבא</label>
+                            <label htmlFor="app-next-barcode" className="block text-xs font-medium mb-1">מונה ברקוד אוטומטי הבא</label>
                             <input
+                              id="app-next-barcode"
                               type="number"
                               min={1}
                               dir="ltr"
@@ -784,8 +788,9 @@ export default function App() {
                           <div className="text-xs font-semibold text-[var(--otzar-text)]">מידות ברירת מחדל של ארונות ומדפים (עובי דופן/מדף וגובה)</div>
                           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
                             <div>
-                              <label className="block text-xs font-medium mb-1">עובי דופן ארון (ס״מ)</label>
+                              <label htmlFor="app-default-wall-thickness" className="block text-xs font-medium mb-1">עובי דופן ארון (ס״מ)</label>
                               <input
+                                id="app-default-wall-thickness"
                                 type="number"
                                 min={0}
                                 max={30}
@@ -798,8 +803,9 @@ export default function App() {
                               />
                             </div>
                             <div>
-                              <label className="block text-xs font-medium mb-1">עובי מדף (ס״מ)</label>
+                              <label htmlFor="app-default-shelf-thickness" className="block text-xs font-medium mb-1">עובי מדף (ס״מ)</label>
                               <input
+                                id="app-default-shelf-thickness"
                                 type="number"
                                 min={0}
                                 max={30}
@@ -812,8 +818,9 @@ export default function App() {
                               />
                             </div>
                             <div>
-                              <label className="block text-xs font-medium mb-1">גובה ארון כולל (ס״מ · אופציונלי)</label>
+                              <label htmlFor="app-default-cabinet-height" className="block text-xs font-medium mb-1">גובה ארון כולל (ס״מ · אופציונלי)</label>
                               <input
+                                id="app-default-cabinet-height"
                                 type="number"
                                 min={30}
                                 max={500}

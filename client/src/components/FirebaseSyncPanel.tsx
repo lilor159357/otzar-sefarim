@@ -554,10 +554,11 @@ export const FirebaseSyncPanel: React.FC<FirebaseSyncPanelProps> = ({ onReload }
         )}
 
         <div>
-          <label className="block text-xs font-medium mb-1">
+          <label htmlFor="fb-snippet-input" className="block text-xs font-medium mb-1">
             הדבקה מהירה של <span className="font-mono" dir="ltr">firebaseConfig</span> (אופציונלי — ממלא את השדות אוטומטית)
           </label>
           <textarea
+            id="fb-snippet-input"
             rows={2}
             dir="ltr"
             value={snippetInput}
@@ -569,8 +570,9 @@ export const FirebaseSyncPanel: React.FC<FirebaseSyncPanelProps> = ({ onReload }
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium mb-1">Project ID *</label>
+            <label htmlFor="fb-project-id" className="block text-xs font-medium mb-1">Project ID *</label>
             <input
+              id="fb-project-id"
               type="text"
               dir="ltr"
               required
@@ -581,8 +583,9 @@ export const FirebaseSyncPanel: React.FC<FirebaseSyncPanelProps> = ({ onReload }
             />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">API Key *</label>
+            <label htmlFor="fb-api-key" className="block text-xs font-medium mb-1">API Key *</label>
             <input
+              id="fb-api-key"
               type="text"
               dir="ltr"
               required
@@ -593,8 +596,9 @@ export const FirebaseSyncPanel: React.FC<FirebaseSyncPanelProps> = ({ onReload }
             />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">App ID *</label>
+            <label htmlFor="fb-app-id" className="block text-xs font-medium mb-1">App ID *</label>
             <input
+              id="fb-app-id"
               type="text"
               dir="ltr"
               required
@@ -605,8 +609,9 @@ export const FirebaseSyncPanel: React.FC<FirebaseSyncPanelProps> = ({ onReload }
             />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">Auth Domain</label>
+            <label htmlFor="fb-auth-domain" className="block text-xs font-medium mb-1">Auth Domain</label>
             <input
+              id="fb-auth-domain"
               type="text"
               dir="ltr"
               value={authDomain}
@@ -616,8 +621,9 @@ export const FirebaseSyncPanel: React.FC<FirebaseSyncPanelProps> = ({ onReload }
             />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">אימייל משתמש מנהל (Firebase Auth) *</label>
+            <label htmlFor="fb-admin-email" className="block text-xs font-medium mb-1">אימייל משתמש מנהל (Firebase Auth) *</label>
             <input
+              id="fb-admin-email"
               type="email"
               dir="ltr"
               required

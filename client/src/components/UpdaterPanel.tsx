@@ -382,9 +382,10 @@ export const UpdaterPanel: React.FC<UpdaterPanelProps> = ({ onUpdateStatusChange
         </div>
       ) : (
         <div className="space-y-2 text-sm">
-          <label className="block text-xs font-medium">כתובת מאגר GitHub לעדכונים (Repository URL)</label>
+          <label htmlFor="updater-repo-url" className="block text-xs font-medium">כתובת מאגר GitHub לעדכונים (Repository URL)</label>
           <div className="flex flex-wrap gap-2">
             <input
+              id="updater-repo-url"
               type="text"
               dir="ltr"
               value={remoteInput}

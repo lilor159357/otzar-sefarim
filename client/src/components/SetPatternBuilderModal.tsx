@@ -436,12 +436,17 @@ export const SetPatternBuilderModal: React.FC<SetPatternBuilderModalProps> = ({
     <div
       className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
       dir="rtl"
-      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
     >
-      <div
-        className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border border-[var(--otzar-border)] bg-[var(--otzar-bg)] shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <button
+        type="button"
+        aria-label="סגור"
+        tabIndex={-1}
+        onClick={onClose}
+        className="fixed inset-0 cursor-default bg-transparent"
+      />
+      <div className="relative z-10 w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border border-[var(--otzar-border)] bg-[var(--otzar-bg)] shadow-2xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Wand2 className="w-5 h-5 text-[var(--otzar-accent)] shrink-0" />

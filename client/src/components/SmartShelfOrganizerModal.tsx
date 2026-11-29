@@ -1373,12 +1373,17 @@ export const SmartShelfOrganizerModal: React.FC<SmartShelfOrganizerModalProps> =
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-3 sm:p-4"
-      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
     >
-      <div
-        className="w-full max-w-6xl h-[92vh] flex flex-col rounded-2xl border border-[var(--otzar-border)] bg-[var(--otzar-surface)] shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <button
+        type="button"
+        aria-label="סגור"
+        tabIndex={-1}
+        onClick={onClose}
+        className="fixed inset-0 cursor-default bg-transparent"
+      />
+      <div className="relative z-10 w-full max-w-6xl h-[92vh] flex flex-col rounded-2xl border border-[var(--otzar-border)] bg-[var(--otzar-surface)] shadow-2xl overflow-hidden">
         {/* Fixed Header */}
         <div className="shrink-0 flex items-center justify-between px-5 py-3.5 border-b border-[var(--otzar-border-muted)]">
           <div>
