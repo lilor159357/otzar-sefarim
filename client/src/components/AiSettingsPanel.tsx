@@ -102,8 +102,8 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({ settings, setS
   };
 
   useEffect(() => {
-    loadPoolKeys();
-    loadEmbStats();
+    void loadPoolKeys().catch(() => {});
+    void loadEmbStats().catch(() => {});
   }, []);
 
   const persistPool = async (nextList: Array<{ id?: string; label: string; apiKey?: string; enabled: boolean }>) => {

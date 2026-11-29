@@ -274,7 +274,12 @@ export function parseFirebaseConfigInput(raw: unknown): FirebaseWebConfig | null
       if (braceStart >= 0 && braceEnd > braceStart) {
         const snippet = trimmed
           .slice(braceStart, braceEnd + 1)
-          .replace(/\/\/.*$/gm, "")
+          .split("\n")
+          .map((line) => {
+            const idx = line.indexOf("//");
+            return idx >= 0 ? line.slice(0, idx) : line;
+          })
+          .join("\n")
           .replace(/\/\*[\s\S]*?\*\//g, "")
           .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
           .replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, '"$1"')
@@ -395,7 +400,7 @@ function parseTagsArray(raw: unknown): string[] {
 
 export function reconcileNextBarcodeFromBooks(db: DbClient, minimumNext = 100001): number {
   const prefix = getSettingVal(db, "barcode_prefix", "");
-  const currentVal = parseInt(getSettingVal(db, "next_barcode", "100001"), 10) || 100001;
+  const currentVal = Number.parseInt(getSettingVal(db, "next_barcode", "100001"), 10) || 100001;
   const rows = db.all<{ barcode: string }>("SELECT barcode FROM books WHERE deleted_at IS NULL");
   let maxNum = 0;
   for (const r of rows) {
@@ -404,7 +409,7 @@ export function reconcileNextBarcodeFromBooks(db: DbClient, minimumNext = 100001
       raw = raw.slice(prefix.length);
     }
     if (/^\d+$/.test(raw)) {
-      const n = parseInt(raw, 10);
+      const n = Number.parseInt(raw, 10);
       if (Number.isFinite(n) && n > maxNum && n < 900000000) {
         maxNum = n;
       }
@@ -472,7 +477,7 @@ export class OtzarFirebaseSyncService {
     this.ensureSparkDateCurrent();
     const bump = (key: string, amount: number) => {
       if (!amount) return;
-      const cur = parseInt(getSyncStateVal(this.db, key, "0"), 10) || 0;
+      const cur = Number.parseInt(getSyncStateVal(this.db, key, "0"), 10) || 0;
       setSyncStateVal(this.db, key, String(cur + amount));
     };
     bump("spark_reads", delta.reads || 0);
@@ -485,10 +490,10 @@ export class OtzarFirebaseSyncService {
     this.ensureSparkDateCurrent();
     return {
       date: getSyncStateVal(this.db, "spark_date", this.todayUtc()),
-      reads: parseInt(getSyncStateVal(this.db, "spark_reads", "0"), 10) || 0,
-      writes: parseInt(getSyncStateVal(this.db, "spark_writes", "0"), 10) || 0,
-      deletes: parseInt(getSyncStateVal(this.db, "spark_deletes", "0"), 10) || 0,
-      relayProcessed: parseInt(getSyncStateVal(this.db, "relay_processed_total", "0"), 10) || 0,
+      reads: Number.parseInt(getSyncStateVal(this.db, "spark_reads", "0"), 10) || 0,
+      writes: Number.parseInt(getSyncStateVal(this.db, "spark_writes", "0"), 10) || 0,
+      deletes: Number.parseInt(getSyncStateVal(this.db, "spark_deletes", "0"), 10) || 0,
+      relayProcessed: Number.parseInt(getSyncStateVal(this.db, "relay_processed_total", "0"), 10) || 0,
       limits: SPARK_LIMITS,
     };
   }
@@ -1006,7 +1011,7 @@ export class OtzarFirebaseSyncService {
     screenshotBase64?: string;
     userEmail?: string;
   }): Promise<{ ok: boolean; reportId: string }> {
-    const reportId = `rep_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const reportId = `rep_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
     const nowIso = new Date().toISOString();
 
     if (this.firestore && this.connected) {
@@ -1052,7 +1057,7 @@ export class OtzarFirebaseSyncService {
         const clean = raw.includes(",") ? raw.split(",")[1] : raw;
         const mime = String(mimeInput || "image/jpeg").toLowerCase();
         const ext = mime.includes("webp") ? ".webp" : mime.includes("png") ? ".png" : ".jpg";
-        const fileName = `relay_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`;
+        const fileName = `relay_${Date.now()}_${crypto.randomBytes(4).toString("hex")}${ext}`;
         const dest = path.join(aiImagesDir, fileName);
         fs.writeFileSync(dest, Buffer.from(clean, "base64"));
         return dest;
@@ -1327,7 +1332,7 @@ export class OtzarFirebaseSyncService {
     }
     if (!this.firestore) return;
     const libraryName = getSettingVal(this.db, "library_name", "אוצר ספרים");
-    const defaultLoanDays = parseInt(getSettingVal(this.db, "default_loan_days", "14"), 10) || 14;
+    const defaultLoanDays = Number.parseInt(getSettingVal(this.db, "default_loan_days", "14"), 10) || 14;
     let mapEntrance: unknown = { wall: "bottom", offset: 50 };
     try { mapEntrance = JSON.parse(getSettingVal(this.db, "map_entrance", "{}")); } catch {}
     let roomDimensions: unknown = { width_m: 8, length_m: 6 };

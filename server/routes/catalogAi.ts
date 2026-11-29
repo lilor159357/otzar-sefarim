@@ -1602,7 +1602,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
 
     const prefix = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'barcode_prefix'")?.value ?? "";
     let nextNum =
-      parseInt(db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'next_barcode'")?.value ?? "100001", 10) ||
+      Number.parseInt(db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'next_barcode'")?.value ?? "100001", 10) ||
       100001;
     const now = new Date().toISOString();
     const expiresAt = new Date(Date.now() + RETENTION_DAYS_MS).toISOString();
@@ -2440,10 +2440,10 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
   });
 
   // --- Cross-Set Field Sync (Safety-Enforced) & Highlight-to-Parameter Pattern Builder ---
-  app.get("/api/books/set-sync-count", requireAdmin, (req, res) => {
-    const setName = String(req.query.setName || "").trim();
-    const excludeBarcode = String(req.query.excludeBarcode || "").trim();
-    const excludeQueueIdRaw = Number(req.query.excludeQueueId || 0);
+  const handleSetSyncCount = (req: import("express").Request, res: import("express").Response) => {
+    const setName = String(req.body?.setName ?? req.query.setName ?? "").trim();
+    const excludeBarcode = String(req.body?.excludeBarcode ?? req.query.excludeBarcode ?? "").trim();
+    const excludeQueueIdRaw = Number(req.body?.excludeQueueId ?? req.query.excludeQueueId ?? 0);
     const excludeQueueId = Number.isFinite(excludeQueueIdRaw) && excludeQueueIdRaw > 0 ? excludeQueueIdRaw : 0;
     if (!setName) {
       return res.json({ booksCount: 0, queueCount: 0, items: [] });
@@ -2483,7 +2483,9 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       queueCount: matchingQueue.length,
       items,
     });
-  });
+  };
+  app.get("/api/books/set-sync-count", requireAdmin, handleSetSyncCount);
+  app.post("/api/books/set-sync-count", requireAdmin, handleSetSyncCount);
 
   app.post("/api/books/sync-set-fields", requireAdmin, (req, res) => {
     const setName = String(req.body?.setName || "").trim();

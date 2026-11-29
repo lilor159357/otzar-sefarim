@@ -190,28 +190,27 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
 
 
+  const ALLOWED_SORT_BY = [
+    "torah_order", "volumes_asc", "volumes_desc", "relevance",
+    "location_asc", "location_desc", "title_asc", "title_desc",
+    "author_asc", "author_desc", "status_asc", "status_desc",
+    "map_asc", "map_desc", "publisher_asc", "year_desc",
+    "year_asc", "barcode_asc", "barcode_desc", "recent_desc",
+  ] as const;
+  const sanitizeSortBy = (val: unknown): string =>
+    ALLOWED_SORT_BY.find((k) => k === val) ?? "torah_order";
+
   const [sortBy, setSortBy] = useState<string>(() => {
-
     try {
-
-      return localStorage.getItem(SORT_STORAGE_KEY) || "torah_order";
-
+      return sanitizeSortBy(localStorage.getItem(SORT_STORAGE_KEY));
     } catch {
-
       return "torah_order";
-
     }
-
   });
-
   useEffect(() => {
-
     try {
-
-      localStorage.setItem(SORT_STORAGE_KEY, sortBy);
-
+      localStorage.setItem(SORT_STORAGE_KEY, sanitizeSortBy(sortBy));
     } catch {}
-
   }, [sortBy]);
 
 
@@ -961,13 +960,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
       if (!res.ok) throw new Error(data.error || "שגיאה בשיבוץ למדף");
 
       setSaveNotice(
-
-        `${data.updatedCount || selectedBarcodes.length} ספרים שובצו לארון ${cab?.code || ""} · מדף ${quickShelfNum}.${
-
-          cab?.id ? "" : ""
-
-        }`
-
+        `${data.updatedCount || selectedBarcodes.length} ספרים שובצו לארון ${cab?.code || ""} · מדף ${quickShelfNum}.`
       );
 
       await onReload();

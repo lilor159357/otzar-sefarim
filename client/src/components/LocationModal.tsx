@@ -162,12 +162,26 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
   // Per-field set sync checkboxes & pattern builder (persisted across edits)
   const SYNC_STORAGE_KEY = "otzar_edit_set_sync_fields_v1";
+  const ALLOWED_SYNC_KEYS = [
+    "sub_series", "coverage_range", "author", "category", "publisher",
+    "edition", "pub_year", "format_size", "thickness_mm", "pages_count",
+    "tags", "location", "status", "notes",
+  ] as const;
+  const sanitizeSyncFields = (input: unknown): Record<string, boolean> => {
+    const out: Record<string, boolean> = {};
+    if (!input || typeof input !== "object") return out;
+    const src = input as Record<string, unknown>;
+    for (const key of ALLOWED_SYNC_KEYS) {
+      if (src[key] === true) out[key] = true;
+      else if (src[key] === false) out[key] = false;
+    }
+    return out;
+  };
   const [syncFields, setSyncFields] = useState<Record<string, boolean>>(() => {
     try {
-      const raw = localStorage.getItem("otzar_edit_set_sync_fields_v1");
+      const raw = localStorage.getItem(SYNC_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object") return parsed;
+        return sanitizeSyncFields(JSON.parse(raw));
       }
     } catch {}
     return {};
@@ -180,7 +194,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
   useEffect(() => {
     try {
-      localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(syncFields));
+      localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(sanitizeSyncFields(syncFields)));
     } catch {}
   }, [syncFields]);
 
@@ -203,10 +217,9 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
   useEffect(() => {
     try {
-      const raw = localStorage.getItem("otzar_edit_set_sync_fields_v1");
+      const raw = localStorage.getItem(SYNC_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object") setSyncFields(parsed);
+        setSyncFields(sanitizeSyncFields(JSON.parse(raw)));
       }
     } catch {}
     const initTitles = resolveBookTitles(book); setTitles(initTitles.length > 0 ? initTitles : [""]);
@@ -246,7 +259,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     setExtraFiles([]);
     setAiPrompt("");
     setShowPatternBuilder(false);
-    loadSavedImages(book.barcode);
+    void loadSavedImages(book.barcode);
   }, [book.barcode, initialEditMode]);
 
   useEffect(() => {
@@ -261,7 +274,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     const delay = editing && sName !== (book.set_name || "").trim() ? 260 : 0;
     const timer = setTimeout(() => {
       setLoadingSet(true);
-      fetch("/api/books/set/" + encodeURIComponent(sName))
+      fetch("/api/books/set-query", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ setName: sName }),
+      })
         .then((r) => (r.ok ? r.json() : { books: [], missingSlots: [], ignoredKeys: [] }))
         .then((d) => {
           if (!cancelled) {
@@ -387,7 +404,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     const q = targetSetName.trim();
     if (!q) return;
     try {
-      const res = await fetch("/api/books/set-details?setName=" + encodeURIComponent(q));
+      const res = await fetch("/api/books/set-details", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ setName: q }),
+      });
       if (!res.ok) return;
       const data = await res.json();
       if (data.found && data.details) {
@@ -433,7 +454,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     }
     let cancelled = false;
     const timer = setTimeout(() => {
-      fetch(`/api/books/set-sync-count?setName=${encodeURIComponent(setName.trim())}&excludeBarcode=${encodeURIComponent(book.barcode)}`)
+      fetch("/api/books/set-sync-count", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ setName: setName.trim(), excludeBarcode: book.barcode }),
+      })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (!cancelled && d) setSetSyncCount({ booksCount: Number(d.booksCount || 0), queueCount: Number(d.queueCount || 0) });
@@ -458,7 +483,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
             setSyncFields((p) => {
               const next = { ...p, [fieldKey]: checked };
               try {
-                localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(next));
+                localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(sanitizeSyncFields(next)));
               } catch {}
               return next;
             });
@@ -484,7 +509,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     const sName = (book.set_name || "").trim();
     if (!sName) return;
     try {
-      const r = await fetch("/api/books/set/" + encodeURIComponent(sName));
+      const r = await fetch("/api/books/set-query", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ setName: sName }),
+      });
       if (r.ok) {
         const d = await r.json();
         setSetBooks(Array.isArray(d?.books) ? d.books : []);
@@ -856,7 +885,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
       }
 
       if (extraFiles.length > 0 && saveExtraImages) {
-        loadSavedImages(book.barcode);
+        await loadSavedImages(book.barcode);
       }
     } catch (err: any) {
       setReanalyzeError(err?.message || "שגיאה בפענוח חוזר");

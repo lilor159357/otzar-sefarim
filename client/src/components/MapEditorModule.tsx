@@ -932,7 +932,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
           : `הארון שוכפל בהצלחה (${data.cabinet?.code}).`
       );
       await onReload();
-      loadShelvingReport();
+      await loadShelvingReport();
     } catch (err: any) {
       setError(err?.message || "שגיאה בשכפול ארון");
     } finally {
@@ -954,7 +954,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
       if (!res.ok) throw new Error(data.error || "שגיאה בהוספת מדף");
       setNotice(`נוסף מדף לארון ${selectedCab.code} (סה״כ ${data.shelves_count} מדפים).`);
       await onReload();
-      loadShelvingReport();
+      await loadShelvingReport();
     } catch (err: any) {
       setError(err?.message || "שגיאה בהוספת מדף");
     } finally {
@@ -986,7 +986,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
           : `הועברו ${data.movedCount || 0} ספרים למדף היעד.`
       );
       await onReload();
-      loadShelvingReport();
+      await loadShelvingReport();
     } catch (err: any) {
       setError(err?.message || "שגיאה בפעולת מדף");
     } finally {
@@ -1100,7 +1100,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
             type="button"
             onClick={() => {
               setReportOpen(true);
-              loadShelvingReport();
+              void loadShelvingReport();
             }}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold border border-[var(--otzar-border)] bg-[var(--otzar-surface)] hover:bg-[var(--otzar-surface-alt)] cursor-pointer whitespace-nowrap"
           >

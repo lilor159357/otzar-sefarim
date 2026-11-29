@@ -39,8 +39,15 @@ function readWindowsCertsViaPowerShell(cachePath: string): string[] {
       "Write-Output $out.ToString()",
     ].join("; ");
 
+    const psExe = path.join(
+      process.env.SystemRoot || "C:\\Windows",
+      "System32",
+      "WindowsPowerShell",
+      "v1.0",
+      "powershell.exe"
+    );
     const raw = execFileSync(
-      "powershell.exe",
+      psExe,
       ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", psScript],
       { encoding: "utf8", timeout: 8000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }
     );

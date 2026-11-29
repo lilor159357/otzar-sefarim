@@ -429,7 +429,7 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
   // Read-only next barcode preview (used by Safe Book Duplication without advancing settings.next_barcode)
   app.get("/api/settings/preview-next-barcode", requireAdmin, (_req, res) => {
     const prefix = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'barcode_prefix'")?.value ?? "";
-    let nextNum = parseInt(db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'next_barcode'")?.value ?? "100001", 10) || 100001;
+    let nextNum = Number.parseInt(db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'next_barcode'")?.value ?? "100001", 10) || 100001;
     while (db.get("SELECT barcode FROM books WHERE barcode = ?", prefix + String(nextNum))) {
       nextNum++;
     }
@@ -645,7 +645,7 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
         );
         if (srcBooks.length > 0) {
           const prefix = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'barcode_prefix'")?.value ?? "";
-          let nextNum = parseInt(db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'next_barcode'")?.value ?? "100001", 10) || 100001;
+          let nextNum = Number.parseInt(db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'next_barcode'")?.value ?? "100001", 10) || 100001;
           for (const b of srcBooks) {
             while (db.get("SELECT barcode FROM books WHERE barcode = ?", prefix + String(nextNum))) nextNum++;
             const code = prefix + String(nextNum);
@@ -763,7 +763,7 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
 
     if (action === "copy_books") {
       const prefix = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'barcode_prefix'")?.value ?? "";
-      let nextNum = parseInt(db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'next_barcode'")?.value ?? "100001", 10) || 100001;
+      let nextNum = Number.parseInt(db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'next_barcode'")?.value ?? "100001", 10) || 100001;
       const createdBarcodes: string[] = [];
       db.transaction(() => {
         for (const b of matchingBooks) {
@@ -1035,7 +1035,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
 
     const count = Math.max(1, Math.min(200, Number(copiesCount) || 1));
     const prefix = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'barcode_prefix'")?.value ?? "";
-    let nextNum = parseInt(db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'next_barcode'")?.value ?? "100001", 10) || 100001;
+    let nextNum = Number.parseInt(db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'next_barcode'")?.value ?? "100001", 10) || 100001;
     const cleanSetName = String(set_name || "").trim();
     const cleanSubSeries = String(sub_series || "").trim();
     const preferredCovUnit = cleanSetName ? resolvePreferredCoverageUnitForSet(db, cleanSetName) : "any";
@@ -1289,8 +1289,8 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
   });
 
   // Multi-volume series / set query with natural Torah volume sort
-  app.get("/api/books/set/:setName", (req, res) => {
-    const setName = String(req.params.setName || "").trim();
+  const handleGetBookSet = (rawSetName: unknown, res: express.Response) => {
+    const setName = String(rawSetName || "").trim();
     if (!setName) return res.json({ books: [] });
     const rows = db.all<Record<string, unknown>>(
       `SELECT b.*, c.code AS cabinet_code, c.main_subject AS cabinet_subject
@@ -1342,11 +1342,13 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
     );
     const dominantCoverageUnit = inferDominantCoverageUnit(cleanRows.map((r: any) => String(r.coverage_range || "")));
     res.json({ books: cleanRows, missingSlots, dominantCoverageUnit, ignoredKeys: Array.from(ignoredKeys) });
-  });
+  };
+  app.get("/api/books/set/:setName", (req, res) => handleGetBookSet(req.params.setName, res));
+  app.post("/api/books/set-query", (req, res) => handleGetBookSet(req.body?.setName, res));
 
   // Canonical details of a set for auto-pull in edit/manual forms
-  app.get("/api/books/set-details", (req, res) => {
-    const setName = String(req.query.setName || "").trim();
+  const handleGetSetDetails = (rawSetName: unknown, res: express.Response) => {
+    const setName = String(rawSetName || "").trim();
     if (!setName) return res.json({ found: false, details: null });
     const rows = db.all<Record<string, any>>(
       "SELECT * FROM books WHERE LOWER(set_name) = LOWER(?) AND deleted_at IS NULL",
@@ -1437,7 +1439,9 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
         sampleBooks,
       },
     });
-  });
+  };
+  app.get("/api/books/set-details", (req, res) => handleGetSetDetails(req.query.setName, res));
+  app.post("/api/books/set-details", (req, res) => handleGetSetDetails(req.body?.setName, res));
 
   // Summary of sets with active (non-ignored) missing volume slots + coverage-inferred volume suggestions
   app.get("/api/books/missing-sets-summary", (req, res) => {
@@ -1927,9 +1931,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
     try {
       updaterHooks.cancelStartupCheck?.();
     } catch {}
-    try {
-      void syncService?.stop();
-    } catch {}
+    void syncService?.stop().catch(() => {});
     try {
       (httpServer as unknown as { closeAllConnections?: () => void }).closeAllConnections?.();
       httpServer.close();
@@ -1951,9 +1953,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
     try {
       updaterHooks.cancelStartupCheck?.();
     } catch {}
-    try {
-      void syncService?.stop();
-    } catch {}
+    void syncService?.stop().catch(() => {});
     // 1. Synchronous WAL Checkpoint before backup
     db.checkpoint();
     // 2. Synchronous pre-update backup

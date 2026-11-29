@@ -94,8 +94,24 @@ export function parseVolumeNotationRules(raw: unknown): VolumeNotationRule[] {
 
 const ROMAN_MAP: Record<string, number> = { I: 1, V: 5, X: 10, L: 50, C: 100 };
 
+function collapseDashesWithSpaces(input: string): string {
+  if (!/[-–—]/.test(input)) return input;
+  const parts = input.split(/[-–—]+/);
+  return parts
+    .map((part, idx) => {
+      let p = part;
+      if (idx > 0) p = p.trimStart();
+      if (idx < parts.length - 1) p = p.trimEnd();
+      return p;
+    })
+    .join("-");
+}
+
 export function parseRomanNumeral(raw: string): number {
-  const s = raw.trim().toUpperCase().replace(/[.)\]]+$/, "");
+  let s = raw.trim().toUpperCase();
+  while (s.length > 0 && (s.endsWith(".") || s.endsWith(")") || s.endsWith("]"))) {
+    s = s.slice(0, -1);
+  }
   if (!/^[IVXLC]{1,7}$/.test(s)) return 0;
   let total = 0;
   for (let i = 0; i < s.length; i++) {
@@ -437,7 +453,7 @@ export function torahNaturalVolumeRank(val: unknown, customRules?: VolumeNotatio
   const hebNumMatch = stripped.match(/^([א-ת]{1,2})['"״׳]?[\s\-–—/]+(\d+)$/);
   if (hebNumMatch) {
     const g = hebrewGematriya(hebNumMatch[1]);
-    const n = parseInt(hebNumMatch[2], 10);
+    const n = Number.parseInt(hebNumMatch[2], 10);
     if (g > 0 && Number.isFinite(n)) {
       return g + Math.min(999, n) / 1000;
     }
@@ -456,14 +472,19 @@ export function torahNaturalVolumeRank(val: unknown, customRules?: VolumeNotatio
     // Check if there is also a trailing volume number or Hebrew letter (e.g., "בראשית / חלק א׳" vs "בראשית / חלק ב׳")
     const tailMatch = stripped.match(/(?:חלק|כרך|ספר)\s*([א-ת]{1,2}|\d+)['"״׳]?\s*$/);
     if (tailMatch) {
-      const subNum = /^\d+$/.test(tailMatch[1]) ? parseInt(tailMatch[1], 10) : hebrewGematriya(tailMatch[1]);
+      const subNum = /^\d+$/.test(tailMatch[1]) ? Number.parseInt(tailMatch[1], 10) : hebrewGematriya(tailMatch[1]);
       if (subNum > 0) {
         return 100000 + canonRank + Math.min(999, subNum) / 1000;
       }
     }
-    const digitTail = stripped.match(/(\d+)\s*$/);
-    if (digitTail) {
-      const subNum = parseInt(digitTail[1], 10);
+    const strippedTrimEnd = stripped.trimEnd();
+    let digitStart = strippedTrimEnd.length;
+    while (digitStart > 0 && strippedTrimEnd[digitStart - 1] >= "0" && strippedTrimEnd[digitStart - 1] <= "9") {
+      digitStart--;
+    }
+    const digitTailStr = strippedTrimEnd.slice(digitStart);
+    if (digitTailStr) {
+      const subNum = Number.parseInt(digitTailStr, 10);
       if (subNum > 0) {
         return 100000 + canonRank + Math.min(999, subNum) / 1000;
       }
@@ -474,7 +495,7 @@ export function torahNaturalVolumeRank(val: unknown, customRules?: VolumeNotatio
   // 6. Arabic digits
   const numMatch = stripped.match(/\d+/);
   if (numMatch) {
-    return parseInt(numMatch[0], 10);
+    return Number.parseInt(numMatch[0], 10);
   }
 
   // 7. Hebrew Gematriya token
@@ -644,7 +665,7 @@ export function parseHebrewOrArabicNumber(
     .trim();
   if (!cleaned) return 0;
   if (/^\d+$/.test(cleaned)) {
-    const n = parseInt(cleaned, 10);
+    const n = Number.parseInt(cleaned, 10);
     return n > 0 && n <= 20000 ? n : 0;
   }
   const hasGereshOrGershayim = /["'״׳]/.test(cleaned);
@@ -691,7 +712,8 @@ export function parseCoverageRangesDetailed(coverageStr: string | undefined | nu
     if (unit !== "any") lastUnit = unit;
     const stripped = part
       .replace(/(סימנים|סימן|סי['׳"״]|דפים|דף|פרקים|פרק|עמודים|עמוד|עמ['׳]|כרכים|כרך)/g, " ")
-      .replace(/\s+עד\s+/g, "-")
+      .replace(/\s+/g, " ")
+      .replace(/ עד /g, "-")
       .trim();
 
     const rangeRegex = /([א-ת"'״׳]{1,6}|\d{1,5})\s*[\-–—]+\s*([א-ת"'״׳]{1,6}|\d{1,5})/g;
@@ -916,19 +938,21 @@ export function normalizeCoverageRange(
   const segs = parseCoverageRangesDetailed(str);
   if (segs.length === 0) {
     // Standardize dashes & Hebrew punctuation to ASCII
-    return str
-      .replace(/([א-ת])['`׳]/g, "$1'")
-      .replace(/([א-ת])["״]/g, '$1"')
-      .replace(/\s*[-–—]+\s*/g, "-")
+    return collapseDashesWithSpaces(
+      str
+        .replace(/([א-ת])['`׳]/g, "$1'")
+        .replace(/([א-ת])["״]/g, '$1"')
+    )
       .replace(/\s{2,}/g, " ")
       .trim();
   }
   const formattedSegments = segs.map((seg) => {
     if (seg.unit === "any" && seg.hasExplicitOtherPrefix) {
-      return seg.raw
-        .replace(/([א-ת])['`׳]/g, "$1'")
-        .replace(/([א-ת])["״]/g, '$1"')
-        .replace(/\s*[-–—]+\s*/g, "-")
+      return collapseDashesWithSpaces(
+        seg.raw
+          .replace(/([א-ת])['`׳]/g, "$1'")
+          .replace(/([א-ת])["״]/g, '$1"')
+      )
         .replace(/\s{2,}/g, " ")
         .trim();
     }
@@ -958,7 +982,7 @@ export function extractVolumeNumberIndex(
     // Avoid matching full tractate / Chumash names as volume numbers
     const hasPrefix = /^(כרך|חלק|ספר|כ['"״׳]|ח['"״׳])\s+/i.test(s);
     if (/^\d{1,3}$/.test(cleaned)) {
-      const n = parseInt(cleaned, 10);
+      const n = Number.parseInt(cleaned, 10);
       if (n > 0 && n <= 200) return n;
     }
     const roman = parseRomanNumeral(cleaned);
@@ -975,7 +999,7 @@ export function extractVolumeNumberIndex(
     if (tail) {
       const tok = tail[1].replace(/["'״׳]/g, "");
       if (/^\d+$/.test(tok)) {
-        const n = parseInt(tok, 10);
+        const n = Number.parseInt(tok, 10);
         if (n > 0 && n <= 200) return n;
       }
       const g = hebrewGematriya(tok);
@@ -1763,7 +1787,7 @@ function hasExplicitVolumeNumberSuffix(vol: string): boolean {
   if (extractVolumeNumberIndex(vol, null) != null) return true;
   const stripped = vol.replace(/^(חלק|כרך|ספר|מסכת|ח['"״׳]|כ['"״׳])\s*/i, "").trim();
   if (/(?:חלק|כרך|ספר)\s*([א-ת]{1,2}|\d+)['"״׳]?\s*$/.test(stripped)) return true;
-  if (/\d+\s*$/.test(stripped)) return true;
+  if (/\d$/.test(stripped.trimEnd())) return true;
   return false;
 }
 
@@ -1871,7 +1895,7 @@ export function shouldSuppressSingleVolumeLabel(
   }
 
   // When sub_series is empty, check if volume is just a tractate / Chumash name without distinct numerals
-  if (/^(?:כרך|חלק|ספר)?\s*(?:מסכת|חומש|סדר)?\s*[א-ת]+/i.test(vol) && !hasExplicitNum) {
+  if (/^[א-ת]/.test(vol.trimStart()) && !hasExplicitNum) {
     const volWithoutPrefix = vol.replace(/^(?:כרך|חלק|ספר|מסכת|חומש)\s+/g, "").trim();
     if (torahSubSeriesRank(volWithoutPrefix) < 999999 || torahSubSeriesRank(vol) < 999999) {
       return true;
@@ -2186,7 +2210,7 @@ export function formatDisplayFieldValue(book: DisplayFormatBookInput, key: Displ
     case "coverage_range":
       return String(book.coverage_range || "").trim();
     case "set_global_number": {
-      const n = book.set_global_number != null ? Number(book.set_global_number) : NaN;
+      const n = book.set_global_number != null ? Number(book.set_global_number) : Number.NaN;
       return Number.isFinite(n) && n > 0 ? `כרך ${Math.round(n)} בסט` : "";
     }
     case "category":
@@ -2202,7 +2226,7 @@ export function formatDisplayFieldValue(book: DisplayFormatBookInput, key: Displ
     case "format_size":
       return String(book.format_size || "").trim();
     case "thickness_mm": {
-      const th = book.thickness_mm != null ? Number(book.thickness_mm) : NaN;
+      const th = book.thickness_mm != null ? Number(book.thickness_mm) : Number.NaN;
       return Number.isFinite(th) && th > 0 ? `${th} מ"מ` : "";
     }
     case "set_name": {
@@ -2614,9 +2638,9 @@ export function computeCabinetCapacityMetrics(
   const defShelf = Number(defaults?.default_shelf_thickness_cm);
   const defHeight = Number(defaults?.default_cabinet_height_cm);
 
-  const cabWall = cab.wall_thickness_cm != null ? Number(cab.wall_thickness_cm) : NaN;
-  const cabShelf = cab.shelf_thickness_cm != null ? Number(cab.shelf_thickness_cm) : NaN;
-  const cabHeight = cab.height_cm != null ? Number(cab.height_cm) : NaN;
+  const cabWall = cab.wall_thickness_cm != null ? Number(cab.wall_thickness_cm) : Number.NaN;
+  const cabShelf = cab.shelf_thickness_cm != null ? Number(cab.shelf_thickness_cm) : Number.NaN;
+  const cabHeight = cab.height_cm != null ? Number(cab.height_cm) : Number.NaN;
 
   const effectiveWallCm =
     Number.isFinite(cabWall) && cabWall >= 0
@@ -2642,7 +2666,7 @@ export function computeCabinetCapacityMetrics(
   const dividersCount = Math.max(0, Math.floor(Number(cab.internal_dividers) || 0));
   const shelvesCount = Math.max(1, Math.floor(Number(cab.shelves_count) || 5));
 
-  const cabWidth = cab.width_cm != null ? Number(cab.width_cm) : NaN;
+  const cabWidth = cab.width_cm != null ? Number(cab.width_cm) : Number.NaN;
   const usableWidthCm =
     Number.isFinite(cabWidth) && cabWidth > 0
       ? Math.max(10, round1(cabWidth - (2 + dividersCount) * effectiveWallCm))

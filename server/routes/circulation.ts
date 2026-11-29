@@ -427,7 +427,7 @@ export function registerCirculationRoutes(app: Express, db: DbClient, t: Strings
     }
 
     const defaultDaysSetting = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'default_loan_days'")?.value ?? "14";
-    const loanDays = Math.max(1, Math.min(365, Number(req.body?.loan_days) || parseInt(defaultDaysSetting, 10) || 14));
+    const loanDays = Math.max(1, Math.min(365, Number(req.body?.loan_days) || Number.parseInt(defaultDaysSetting, 10) || 14));
 
     const referenceBooks: Array<{ barcode: string; title: string }> = [];
     const checkedBooks: Array<{ barcode: string; title: string; status: string; sync_id?: string }> = [];

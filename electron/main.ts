@@ -102,7 +102,8 @@ function createDesktopUpdaterBridge(): DesktopUpdaterBridge {
     if (raw.includes("401") || raw.includes("403")) {
       return "המאגר פרטי (401/403) — הזן טוקן קריאה (ghp_...) בהגדרות העדכון או הפוך את המאגר לציבורי.";
     }
-    const compact = raw.split(/\s*Headers:\s*\{/)[0].trim();
+    const headersIdx = raw.indexOf("Headers:");
+    const compact = (headersIdx >= 0 && /^\s*\{/.test(raw.slice(headersIdx + 8)) ? raw.slice(0, headersIdx) : raw).trim();
     return (compact || "שגיאה בבדיקת עדכונים מול GitHub").slice(0, 260);
   }
 

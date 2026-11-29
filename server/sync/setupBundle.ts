@@ -428,7 +428,7 @@ export async function importEncryptedSetupBundle(params: {
   }
 
   // 6. Safe next_barcode calculation: max(importedNextBarcode, maxNumericBarcode + 1)
-  const importedNext = parseInt(String(importedSettings.next_barcode || "100001"), 10) || 100001;
+  const importedNext = Number.parseInt(String(importedSettings.next_barcode || "100001"), 10) || 100001;
   const safeNextBarcode = reconcileNextBarcodeFromBooks(db, importedNext);
 
   const booksCount = db.get<{ c: number }>("SELECT COUNT(*) AS c FROM books WHERE deleted_at IS NULL")?.c ?? 0;

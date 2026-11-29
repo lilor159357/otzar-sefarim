@@ -19,7 +19,52 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+
+function unquoteStringLiteral(lit) {
+  if (!lit || lit.length < 2) return lit || '';
+  const quote = lit[0];
+  let out = '';
+  for (let i = 1; i < lit.length - 1; i++) {
+    const ch = lit[i];
+    if (ch === '\\' && i + 1 < lit.length - 1) {
+      const esc = lit[++i];
+      if (esc === 'n') out += '\n';
+      else if (esc === 'r') out += '\r';
+      else if (esc === 't') out += '\t';
+      else if (esc === 'u' && lit[i + 1] === '{') {
+        const endBrace = lit.indexOf('}', i + 2);
+        out += String.fromCodePoint(Number.parseInt(lit.slice(i + 2, endBrace), 16));
+        i = endBrace;
+      } else if (esc === 'u') {
+        out += String.fromCharCode(Number.parseInt(lit.slice(i + 1, i + 5), 16));
+        i += 4;
+      } else {
+        out += esc;
+      }
+    } else if (ch === quote) {
+      break;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function resolveGitExecutable() {
+  const candidates =
+    process.platform === 'win32'
+      ? [
+          'C:\\Program Files\\Git\\cmd\\git.exe',
+          'C:\\Program Files\\Git\\bin\\git.exe',
+          'C:\\Program Files (x86)\\Git\\cmd\\git.exe',
+        ]
+      : ['/usr/bin/git', '/usr/local/bin/git', '/bin/git'];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  throw new Error('Git executable not found in standard system directories.');
+}
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -244,12 +289,7 @@ async function main() {
       continue;
     }
 
-    let defaultVal = '';
-    try {
-      defaultVal = eval(match[1]); // extracts clean string from literal
-    } catch {
-      defaultVal = match[1].slice(1, -1);
-    }
+    const defaultVal = unquoteStringLiteral(match[1]);
 
     if (!validateOverride(key, value, defaultVal)) {
       console.warn(`[promote-ui-strings] Skipping invalid override for ${key} (placeholder or syntax error).`);
@@ -275,7 +315,8 @@ async function main() {
   // Verify TypeScript compilation
   console.log('[promote-ui-strings] Running TypeScript verification on patched dictionary...');
   try {
-    execSync('npx tsc --noEmit', { cwd: REPO_ROOT, stdio: 'inherit' });
+    const tscBin = path.join(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
+    execFileSync(process.execPath, [tscBin, '--noEmit'], { cwd: REPO_ROOT, stdio: 'inherit' });
     console.log('[promote-ui-strings] TypeScript verification passed successfully!');
   } catch (tsErr) {
     console.error('[promote-ui-strings] TypeScript check failed after patching! Rolling back dictionary.');
@@ -283,10 +324,12 @@ async function main() {
     process.exit(0); // Exit 0 so build doesn't break
   }
 
+  const gitBin = resolveGitExecutable();
+
   // Check git diff
   let hasGitChanges = false;
   try {
-    const status = execSync('git status --porcelain shared/strings/dictionary.ts', {
+    const status = execFileSync(gitBin, ['status', '--porcelain', 'shared/strings/dictionary.ts'], {
       cwd: REPO_ROOT,
       encoding: 'utf8',
     }).trim();
@@ -298,14 +341,16 @@ async function main() {
   if (hasGitChanges) {
     console.log(`[promote-ui-strings] Committing ${appliedDocIds.length} promoted overrides to git...`);
     try {
-      execSync('git config user.name "github-actions[bot]"', { cwd: REPO_ROOT });
-      execSync('git config user.email "github-actions[bot]@users.noreply.github.com"', { cwd: REPO_ROOT });
-      execSync('git add shared/strings/dictionary.ts', { cwd: REPO_ROOT });
+      execFileSync(gitBin, ['config', 'user.name', 'github-actions[bot]'], { cwd: REPO_ROOT });
+      execFileSync(gitBin, ['config', 'user.email', 'github-actions[bot]@users.noreply.github.com'], { cwd: REPO_ROOT });
+      execFileSync(gitBin, ['add', 'shared/strings/dictionary.ts'], { cwd: REPO_ROOT });
       const keysSummary = appliedDocIds.map((a) => a.key).slice(0, 5).join(', ');
       const msg = `chore(strings): promote ${appliedDocIds.length} live overrides to source (${keysSummary}) [skip ci]`;
-      execSync(`git commit -m "${msg}"`, { cwd: REPO_ROOT });
-      execSync('git pull --rebase origin main || true', { cwd: REPO_ROOT });
-      execSync('git push origin HEAD:main', { cwd: REPO_ROOT });
+      execFileSync(gitBin, ['commit', '-m', msg], { cwd: REPO_ROOT });
+      try {
+        execFileSync(gitBin, ['pull', '--rebase', 'origin', 'main'], { cwd: REPO_ROOT });
+      } catch {}
+      execFileSync(gitBin, ['push', 'origin', 'HEAD:main'], { cwd: REPO_ROOT });
       console.log('[promote-ui-strings] Pushed promoted dictionary commit to main.');
     } catch (pushErr) {
       console.warn('[promote-ui-strings] Git commit/push warning:', pushErr.message);

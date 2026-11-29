@@ -143,7 +143,7 @@ export function registerSyncRoutes(app: Express, db: DbClient, syncService: Otza
     }
 
     const prefix = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'barcode_prefix'")?.value ?? "";
-    let nextNum = parseInt(db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'next_barcode'")?.value ?? "100001", 10) || 100001;
+    let nextNum = Number.parseInt(db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'next_barcode'")?.value ?? "100001", 10) || 100001;
     let newBarcode = "";
     const nowIso = new Date().toISOString();
     const syncId = String(book.sync_id || "") || newSyncId();

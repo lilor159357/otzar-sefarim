@@ -220,12 +220,52 @@ export function cleanReleaseNotes(raw: unknown, fallbackVersion?: string | null)
       .join("\n");
   }
 
+  const stripHtmlTags = (input: string): string => {
+    let out = "";
+    let i = 0;
+    while (i < input.length) {
+      if (input[i] === "<") {
+        const close = input.indexOf(">", i + 1);
+        if (close > i + 1) {
+          out += " ";
+          i = close + 1;
+          continue;
+        }
+      }
+      out += input[i];
+      i++;
+    }
+    return out;
+  };
+
+  const stripMarkdownLinks = (input: string): string => {
+    let out = "";
+    let i = 0;
+    while (i < input.length) {
+      if (input[i] === "[") {
+        const closeBracket = input.indexOf("]", i + 1);
+        if (closeBracket > i + 1 && input[closeBracket + 1] === "(") {
+          const closeParen = input.indexOf(")", closeBracket + 2);
+          if (closeParen > closeBracket + 2) {
+            out += input.slice(i + 1, closeBracket);
+            i = closeParen + 1;
+            continue;
+          }
+        }
+      }
+      out += input[i];
+      i++;
+    }
+    return out;
+  };
+
   if (text) {
-    text = text
-      .replace(/<\s*br\s*\/?>/gi, "\n")
-      .replace(/<\/\s*(p|div|li|h[1-6]|tr|blockquote)\s*>/gi, "\n")
-      .replace(/<\s*li[^>]*>/gi, "\n• ")
-      .replace(/<[^>]+>/g, " ");
+    text = stripHtmlTags(
+      text
+        .replace(/<\s*br\s*\/?>/gi, "\n")
+        .replace(/<\/\s*(p|div|li|h[1-6]|tr|blockquote)\s*>/gi, "\n")
+        .replace(/<\s*li[^>]*>/gi, "\n• ")
+    );
     text = decodeHtmlEntities(text);
   }
 
@@ -274,13 +314,15 @@ export function cleanReleaseNotes(raw: unknown, fallbackVersion?: string | null)
   const seen = new Set<string>();
 
   for (let line of rawLines) {
-    line = line
-      .replace(/^#{1,6}\s+/, "")
-      .replace(/^[-*•]+\s+/, "")
-      .replace(/\*\*(.+?)\*\*/g, "$1")
-      .replace(/`([^`]+)`/g, "$1")
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-      .replace(/\s+by\s+@[A-Za-z0-9-]+\s+in\s+https?:\/\/\S+/gi, "")
+    line = stripMarkdownLinks(
+      line
+        .replace(/^#{1,6}\s+/, "")
+        .replace(/^[-*•]+\s+/, "")
+        .replace(/\*\*(.+?)\*\*/g, "$1")
+        .replace(/`([^`]+)`/g, "$1")
+    )
+      .replace(/\s+/g, " ")
+      .replace(/ by @[A-Za-z0-9-]+ in https?:\/\/\S+/gi, "")
       .replace(/https?:\/\/github\.com\/\S+/gi, "")
       .replace(/\s+/g, " ")
       .trim();
@@ -292,7 +334,10 @@ export function cleanReleaseNotes(raw: unknown, fallbackVersion?: string | null)
     if (/^full changelog\s*:?$/i.test(line)) continue;
     if (/^v?\d+\.\d+\.\d+\.\.\.v?\d+\.\d+\.\d+$/i.test(line)) continue;
     if (/^full changelog\s*:/i.test(line)) {
-      const cleanedTail = line.replace(/^full changelog\s*:\s*/i, "").replace(/[:.\s]+$/, "").trim();
+      let cleanedTail = line.replace(/^full changelog\s*:\s*/i, "").trim();
+      while (cleanedTail.length > 0 && (cleanedTail.endsWith(":") || cleanedTail.endsWith(".") || /\s/.test(cleanedTail[cleanedTail.length - 1]))) {
+        cleanedTail = cleanedTail.slice(0, -1);
+      }
       if (!cleanedTail || /^v?\d+\.\d+\.\d+/.test(cleanedTail)) continue;
       line = cleanedTail;
     }

@@ -180,8 +180,9 @@ $win.ShowDialog() | Out-Null
   fs.writeFileSync(vbsPath, vbsBody, "utf8");
 
   try {
+    const wscriptExe = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "wscript.exe");
     const child = spawn(
-      "wscript.exe",
+      wscriptExe,
       [vbsPath, scriptPath],
       { detached: true, stdio: "ignore", windowsHide: true }
     );

@@ -530,7 +530,7 @@ export async function executeWithKeyRoulette<T>(
         st.cooldownUntil = Date.now() + Math.min(cfg.keyCooldownMs, 25_000);
         st.lastError = "עומס רגעי בשרת המודל (503)";
         if (overloadAttempts < maxOverloadRetries && tried.size < entries.length) {
-          await waitMs(650 + Math.round(Math.random() * 550));
+          await waitMs(650 + crypto.randomInt(0, 551));
           continue;
         }
         throw err;

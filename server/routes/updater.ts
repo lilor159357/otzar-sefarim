@@ -348,8 +348,9 @@ function triggerDetachedServerRestart(rootDir: string, hooks: UpdaterRestartHook
       hooks.closeServer?.();
     } catch {}
     try {
+      const cmdExe = process.env.ComSpec || path.join(process.env.SystemRoot || "C:\\Windows", "System32", "cmd.exe");
       const child = spawn(
-        "cmd.exe",
+        cmdExe,
         ["/c", "timeout /t 2 /nobreak >nul && start /min \"OtzarSefarimServer\" cmd /c \"npx tsx server/index.ts\""],
         {
           cwd: rootDir,

@@ -199,13 +199,13 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
   };
 
   useEffect(() => {
-    loadBorrowers();
-    loadLoans("active", "");
+    void loadBorrowers().catch(() => {});
+    void loadLoans("active", "").catch(() => {});
   }, []);
 
   useEffect(() => {
     if (subTab === "active") {
-      loadLoans(loanFilterStatus, loanQuery);
+      void loadLoans(loanFilterStatus, loanQuery).catch(() => {});
     } else if (subTab === "return") {
       setTimeout(() => returnInputRef.current?.focus(), 60);
     } else if (subTab === "checkout" && selectedBorrowerId) {
@@ -970,7 +970,7 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
                   onClick={() => {
                     const st = f.id as "active" | "overdue" | "history";
                     setLoanFilterStatus(st);
-                    loadLoans(st, loanQuery);
+                    void loadLoans(st, loanQuery).catch(() => {});
                   }}
                   className={`px-3.5 py-1.5 rounded-lg text-sm font-medium border cursor-pointer ${
                     loanFilterStatus === f.id
@@ -990,7 +990,7 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
                 value={loanQuery}
                 onChange={(e) => {
                   setLoanQuery(e.target.value);
-                  loadLoans(loanFilterStatus, e.target.value);
+                  void loadLoans(loanFilterStatus, e.target.value).catch(() => {});
                 }}
                 placeholder="חפש ספר, שואל או ברקוד..."
                 className="w-full pr-9 pl-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-sm"

@@ -72,7 +72,7 @@ export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, onR
   };
 
   useEffect(() => {
-    loadQueue();
+    void loadQueue().catch(() => {});
   }, []);
 
   useEffect(() => {

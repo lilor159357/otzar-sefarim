@@ -37,7 +37,12 @@ function tryExtractConfigSnippet(raw: string): Record<string, string> | null {
   if (braceStart >= 0 && braceEnd > braceStart) {
     const snippet = trimmed
       .slice(braceStart, braceEnd + 1)
-      .replace(/\/\/.*$/gm, "")
+      .split("\n")
+      .map((line) => {
+        const idx = line.indexOf("//");
+        return idx >= 0 ? line.slice(0, idx) : line;
+      })
+      .join("\n")
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
       .replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, '"$1"')
@@ -116,7 +121,7 @@ export const FirebaseSyncPanel: React.FC<FirebaseSyncPanelProps> = ({ onReload }
   };
 
   useEffect(() => {
-    loadStatus(true);
+    void loadStatus(true);
     const t = setInterval(() => {
       void loadStatus(false);
     }, 6000);

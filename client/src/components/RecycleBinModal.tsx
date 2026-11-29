@@ -41,7 +41,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
   };
 
   useEffect(() => {
-    loadBin();
+    void loadBin();
   }, []);
 
   const handleRestoreBook = async (barcode: string) => {

@@ -226,7 +226,7 @@ export const SmartShelfOrganizerModal: React.FC<SmartShelfOrganizerModalProps> =
   };
 
   useEffect(() => {
-    runAnalysis(false);
+    void runAnalysis(false);
   }, []);
 
   const multiShelfSets = plan?.multiShelfSets || [];
@@ -1468,7 +1468,7 @@ export const SmartShelfOrganizerModal: React.FC<SmartShelfOrganizerModalProps> =
                 onChange={(e) => {
                   const next = e.target.checked;
                   setUseAi(next);
-                  runAnalysis(next);
+                  void runAnalysis(next);
                 }}
                 className="rounded accent-[var(--otzar-accent)]"
               />

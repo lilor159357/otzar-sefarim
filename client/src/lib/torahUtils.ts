@@ -160,10 +160,13 @@ export function compareCatalogBooks(
 export function suggestNextVolume(currentVolume: string): string {
   const s = currentVolume.trim();
   if (!s) return "";
-  const numMatch = s.match(/^(.*?)(\d+)([^\d]*)$/);
-  if (numMatch) {
-    const nextNum = parseInt(numMatch[2], 10) + 1;
-    return `${numMatch[1]}${nextNum}${numMatch[3]}`;
+  let numEnd = s.length;
+  while (numEnd > 0 && (s[numEnd - 1] < "0" || s[numEnd - 1] > "9")) numEnd--;
+  if (numEnd > 0) {
+    let numStart = numEnd;
+    while (numStart > 0 && s[numStart - 1] >= "0" && s[numStart - 1] <= "9") numStart--;
+    const nextNum = Number.parseInt(s.slice(numStart, numEnd), 10) + 1;
+    return `${s.slice(0, numStart)}${nextNum}${s.slice(numEnd)}`;
   }
   const prefixMatch = s.match(/^(חלק\s+|כרך\s+|ספר\s+|ח['"״׳]\s*|כ['"״׳]\s*)?([א-ת]+)(['"״׳]?)$/);
   if (prefixMatch) {

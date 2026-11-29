@@ -47,8 +47,8 @@ function normalizeHebrewGeresh(str: string): string {
 }
 
 function extractLastWordFromPrefix(prefix: string): string {
-  const m = prefix.trim().match(/([^\s–\-:]+)$/);
-  return m ? m[1] : "";
+  const parts = prefix.trim().split(/[\s–\-:]+/);
+  return parts[parts.length - 1] || "";
 }
 
 function extractSmartParamX(
@@ -66,7 +66,9 @@ function extractSmartParamX(
       const mid = raw.slice(prefix.length, raw.length - suffix.length).trim();
       if (mid) return normalizeGeresh && field === "volume" ? normalizeHebrewGeresh(mid) : mid;
     }
-    const cleanPrefix = prefix.replace(/[\s–\-:]+$/, "").trim();
+    let prefixEnd = prefix.length;
+    while (prefixEnd > 0 && /[\s–\-:]/.test(prefix[prefixEnd - 1])) prefixEnd--;
+    const cleanPrefix = prefix.slice(0, prefixEnd).trim();
     if (cleanPrefix && raw.startsWith(cleanPrefix)) {
       let rest = raw.slice(cleanPrefix.length).replace(/^[\s–\-:]+/, "").trim();
       if (suffix) {
@@ -86,7 +88,7 @@ function extractSmartParamX(
     let candidate = raw;
     // Strip "סדר מועד - ..." or "סדר נשים – ..." wrappers if not part of prefix
     if (candidate && (candidate.includes(" - ") || candidate.includes(" – "))) {
-      const parts = candidate.split(/\s+[–-]\s+/).map((p) => p.trim()).filter(Boolean);
+      const parts = candidate.replace(/\s+/g, " ").split(/ [–-] /).map((p) => p.trim()).filter(Boolean);
       if (parts.length >= 2) {
         candidate = parts[parts.length - 1];
       }
@@ -116,7 +118,7 @@ function extractSmartParamX(
     let candidate = raw;
     // If volume contains "מסכת יומא - כרך ב'", take right-hand side when prefix specifies כרך/חלק or generic
     if (candidate && (candidate.includes(" - ") || candidate.includes(" – "))) {
-      const parts = candidate.split(/\s+[–-]\s+/).map((p) => p.trim()).filter(Boolean);
+      const parts = candidate.replace(/\s+/g, " ").split(/ [–-] /).map((p) => p.trim()).filter(Boolean);
       if (parts.length >= 2) {
         candidate = parts[parts.length - 1];
       }
@@ -194,7 +196,11 @@ export const SetPatternBuilderModal: React.FC<SetPatternBuilderModalProps> = ({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    fetch("/api/books/set-sync-count?setName=" + encodeURIComponent(setName.trim()))
+    fetch("/api/books/set-sync-count", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ setName: setName.trim() }),
+    })
       .then((r) => (r.ok ? r.json() : { items: [] }))
       .then((d) => {
         if (cancelled) return;

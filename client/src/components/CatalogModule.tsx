@@ -632,17 +632,19 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
   };
 
   const loadQueue = async () => {
-    const res = await fetch("/api/ai-queue?approval=pending");
-    if (res.ok) {
-      const data = await res.json();
-      setQueueItems(data.items || []);
-      setWorkerRunning(Boolean(data.workerRunning));
-    }
+    try {
+      const res = await fetch("/api/ai-queue?approval=pending");
+      if (res.ok) {
+        const data = await res.json();
+        setQueueItems(data.items || []);
+        setWorkerRunning(Boolean(data.workerRunning));
+      }
+    } catch {}
     void loadMissingSetsSummary();
   };
 
   useEffect(() => {
-    loadQueue();
+    void loadQueue();
   }, []);
 
   useEffect(() => {
@@ -658,7 +660,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
     );
     if (!workerRunning && !hasPendingOrProcessing) return;
     const timer = setInterval(() => {
-      loadQueue();
+      void loadQueue();
     }, 1800);
     return () => clearInterval(timer);
   }, [workerRunning, queueItems]);
@@ -849,7 +851,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
     };
   }, []);
 
-  const nextNum = parseInt(nextBarcode || "100001", 10) || 100001;
+  const nextNum = Number.parseInt(nextBarcode || "100001", 10) || 100001;
   const previewStart = barcodePrefix + String(nextNum);
   const previewEnd = barcodePrefix + String(nextNum + Math.max(1, copiesCount) - 1);
 
@@ -2326,7 +2328,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
-                handleUploadFiles(e.dataTransfer.files);
+                void handleUploadFiles(e.dataTransfer.files);
               }}
               className="lg:col-span-7 rounded-xl border-2 border-dashed border-[var(--otzar-border)] bg-[var(--otzar-surface)] p-6 flex flex-col items-center justify-center text-center space-y-3"
             >
@@ -2567,7 +2569,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                   type="button"
                   onClick={async () => {
                     await fetch("/api/ai-queue/process", { method: "POST" });
-                    loadQueue();
+                    await loadQueue();
                   }}
                   disabled={pendingCount === 0}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold border border-[var(--otzar-border-muted)] hover:bg-[var(--otzar-surface)] cursor-pointer disabled:opacity-40"
@@ -2580,7 +2582,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                     type="button"
                     onClick={async () => {
                       await fetch("/api/ai-queue/retry-errors", { method: "POST" });
-                      loadQueue();
+                      await loadQueue();
                     }}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold border border-red-300 text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950/30 cursor-pointer"
                   >
@@ -2656,7 +2658,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                           type="button"
                           onClick={async () => {
                             await fetch(`/api/ai-queue/${item.id}/retry`, { method: "POST" });
-                            loadQueue();
+                            await loadQueue();
                           }}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs border border-[var(--otzar-border-muted)] cursor-pointer"
                         >
@@ -2699,8 +2701,8 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                         type="button"
                         onClick={async () => {
                           await fetch(`/api/ai-queue/${item.id}`, { method: "DELETE" });
-                          loadQueue();
-                          onReload();
+                          await loadQueue();
+                          void onReload();
                         }}
                         className="p-1.5 text-red-600 hover:bg-red-50 rounded cursor-pointer"
                       >
@@ -3137,7 +3139,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                         type="button"
                         onClick={async () => {
                           await fetch(`/api/ai-queue/${activeReviewItem.id}/retry`, { method: "POST" });
-                          loadQueue();
+                          await loadQueue();
                         }}
                         className="px-2.5 py-1 rounded bg-white border border-red-300 font-semibold cursor-pointer"
                       >

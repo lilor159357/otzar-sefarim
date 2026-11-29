@@ -85,7 +85,7 @@ export const SetupTransferPanel: React.FC<SetupTransferPanelProps> = ({ onReload
   };
 
   useEffect(() => {
-    loadSummary();
+    void loadSummary();
   }, []);
 
   const handleExport = async (action: "download" | "copy") => {

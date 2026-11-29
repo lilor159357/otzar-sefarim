@@ -171,7 +171,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    (async () => {
+    void (async () => {
       try {
         const res = await fetch("/api/admin/status");
         const data = await res.json();
@@ -181,7 +181,7 @@ export default function App() {
       } catch {
         setIsAdmin(false);
       } finally {
-        loadAll("", "all", "all");
+        await loadAll("", "all", "all");
       }
     })();
   }, []);
@@ -582,22 +582,22 @@ export default function App() {
               searchQuery={searchQuery}
               onSearchChange={(q) => {
                 setSearchQuery(q);
-                loadAll(q, statusFilter, categoryFilter, semanticMode);
+                void loadAll(q, statusFilter, categoryFilter, semanticMode);
               }}
               statusFilter={statusFilter}
               onStatusFilterChange={(st) => {
                 setStatusFilter(st);
-                loadAll(searchQuery, statusFilter ? st : st, categoryFilter, semanticMode);
+                void loadAll(searchQuery, st, categoryFilter, semanticMode);
               }}
               categoryFilter={categoryFilter}
               onCategoryFilterChange={(cat) => {
                 setCategoryFilter(cat);
-                loadAll(searchQuery, statusFilter, cat, semanticMode);
+                void loadAll(searchQuery, statusFilter, cat, semanticMode);
               }}
               semanticMode={semanticMode}
               onSemanticModeChange={(v) => {
                 setSemanticMode(v);
-                loadAll(searchQuery, statusFilter, categoryFilter, v);
+                void loadAll(searchQuery, statusFilter, categoryFilter, v);
               }}
               semanticNotice={semanticNotice}
               isAdmin={isAdmin}
