@@ -7,9 +7,13 @@ npmRebuild: false
 asar: true
 asarUnpack:
   - node_modules/sql.js/dist/*.wasm
+extraResources:
+  - from: dist-electron/OtzarUpdaterSplash.exe
+    to: OtzarUpdaterSplash.exe
 files:
   - dist/client/**/*
   - dist-electron/**/*
+  - "!dist-electron/OtzarUpdaterSplash.exe"
   - build/icon.*
   - build/splash.html
   - package.json

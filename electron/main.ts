@@ -4,7 +4,13 @@ import fs from "fs";
 import path from "path";
 import { migrateLegacyDataIfNeeded } from "./dataMigration.ts";
 import { loadWindowsRootCertificates } from "./windowsCerts.ts";
-import { launchStandaloneUpdaterSplash } from "./updaterSplash.ts";
+import {
+  clearUpdaterHandoff,
+  launchStandaloneUpdaterSplash,
+  readActiveUpdaterHandoff,
+  writeUpdaterProgressStatus,
+  type UpdaterHandoffInfo,
+} from "./updaterSplash.ts";
 import { startOtzarServer, type StartedOtzarServer } from "../server/index.ts";
 import type { DesktopUpdaterBridge, DesktopUpdaterSnapshot } from "../server/routes/updater.ts";
 import {
@@ -195,19 +201,28 @@ function createDesktopUpdaterBridge(): DesktopUpdaterBridge {
       void (async () => {
         try {
           const splashStrings = serverHandle?.getSplashStrings(targetVersion);
-          // Launch detached native WPF updater splash from %TEMP% before tearing down
+          const serverPort = serverHandle?.port || Number(process.env.PORT || 4747);
+          // Launch detached native GUI updater splash from %TEMP% before tearing down
           // This persists on-screen throughout NSIS extraction/install with zero file locks
-          launchStandaloneUpdaterSplash({
+          const splashLaunch = launchStandaloneUpdaterSplash({
             targetVersion,
             darkMode: themeSnap.darkMode,
             themePreset: themeSnap.themePreset,
-            serverPort: Number(process.env.PORT || 4747),
+            serverPort,
             oldProcessId: process.pid,
+            appRoot,
             strings: splashStrings,
           });
 
-          // Allow splash window to render visibly before closing main window
-          await new Promise((resolve) => setTimeout(resolve, 850));
+          // Allow native splash window to appear before tearing down main window
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          writeUpdaterProgressStatus(splashLaunch.statusFilePath, {
+            phase: "backup",
+            percent: 12,
+            message: "מבצע גיבוי בטיחותי למסד הנתונים...",
+            stepLabel: "שלב 1 מתוך 4 · גיבוי וסגירה בטוחה",
+            serverPort,
+          });
 
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.destroy();
@@ -217,6 +232,14 @@ function createDesktopUpdaterBridge(): DesktopUpdaterBridge {
           // Mandatory synchronous sequence: WAL Checkpoint -> pre-update backup -> close Express & SQLite
           serverHandle?.prepareAndCloseForUpdate();
           serverHandle = null;
+
+          writeUpdaterProgressStatus(splashLaunch.statusFilePath, {
+            phase: "installing",
+            percent: 20,
+            message: "הגיבוי הושלם. מפעיל את תוכנית ההתקנה...",
+            stepLabel: "שלב 1 מתוך 4 · גיבוי וסגירה בטוחה",
+            serverPort,
+          });
 
           // Destroy internal splash if any existed
           destroySplashWindow();
@@ -291,7 +314,7 @@ async function createSplashWindow(
     maximizable: false,
     frame: false,
     center: true,
-    alwaysOnTop: opts.mode === "updating",
+    alwaysOnTop: false,
     skipTaskbar: opts.mode === "boot",
     backgroundColor: opts.darkMode ? "#0f172a" : "#ffffff",
     icon: iconPath,
@@ -324,7 +347,7 @@ async function createSplashWindow(
   });
 }
 
-async function createMainWindow(url: string, appRoot: string, darkMode = false) {
+async function createMainWindow(url: string, appRoot: string, darkMode = false, activeHandoff: UpdaterHandoffInfo | null = null, serverPort = 4747) {
   Menu.setApplicationMenu(null);
 
   const iconPath = resolveAppIconPath(appRoot);
@@ -349,6 +372,16 @@ async function createMainWindow(url: string, appRoot: string, darkMode = false) 
   mainWindow.once("ready-to-show", () => {
     mainWindow?.show();
     destroySplashWindow();
+    if (activeHandoff) {
+      writeUpdaterProgressStatus(activeHandoff.statusFilePath, {
+        phase: "window_ready",
+        percent: 100,
+        message: "העדכון הושלם בהצלחה!",
+        stepLabel: "התוכנה מוכנה לעבודה",
+        serverPort,
+      });
+      clearUpdaterHandoff();
+    }
   });
 
   mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription) => {
@@ -414,19 +447,38 @@ if (!gotSingleInstanceLock) {
       const bootPrefs = readUiPrefs(targetDataDir);
       const pendingNotes = readPendingUpdateNotes(targetDataDir);
       const bootUpgraded = Boolean(pendingNotes && compareSemver(app.getVersion(), pendingNotes.targetVersion) >= 0);
+      const activeHandoff = readActiveUpdaterHandoff();
 
-      // Show instant branded boot splash from packaged local HTML while server & DB initialize
-      await createSplashWindow(appRoot, {
-        mode: "boot",
-        version: app.getVersion(),
-        themePreset: bootPrefs.themePreset,
-        darkMode: bootPrefs.darkMode,
-        upgraded: bootUpgraded,
-      });
+      if (activeHandoff) {
+        writeUpdaterProgressStatus(activeHandoff.statusFilePath, {
+          phase: "booting",
+          percent: 82,
+          message: `מפעיל את הגרסה החדשה (v${app.getVersion()})...`,
+          stepLabel: "שלב 3 מתוך 4 · הפעלת המערכת ומסד הנתונים",
+        });
+      } else {
+        // Show instant branded boot splash from packaged local HTML while server & DB initialize
+        await createSplashWindow(appRoot, {
+          mode: "boot",
+          version: app.getVersion(),
+          themePreset: bootPrefs.themePreset,
+          darkMode: bootPrefs.darkMode,
+          upgraded: bootUpgraded,
+        });
+      }
 
       // 1. One-time safe copy-only migration from C:\OtzarSefarim\data -> %AppData%\OtzarSefarim\data
       const extraLegacyCandidates = app.isPackaged ? [] : [path.join(path.resolve(__dirname, ".."), "data")];
       const migration = migrateLegacyDataIfNeeded(targetDataDir, extraLegacyCandidates);
+
+      if (activeHandoff) {
+        writeUpdaterProgressStatus(activeHandoff.statusFilePath, {
+          phase: "booting",
+          percent: 86,
+          message: "מאמת אישורי אבטחה והגדרות מערכת...",
+          stepLabel: "שלב 3 מתוך 4 · הפעלת המערכת ומסד הנתונים",
+        });
+      }
 
       // 2. Load Windows Root CAs (Etrog / Rimon / Hadran SSL support)
       const certSummary = loadWindowsRootCertificates(targetDataDir);
@@ -445,10 +497,36 @@ if (!gotSingleInstanceLock) {
         migratedFrom: migration.sourceDir,
         certSummary,
         desktopUpdater,
+        onStartupProgress: (stage, port) => {
+          if (!activeHandoff) return;
+          if (stage === "db_opening") {
+            writeUpdaterProgressStatus(activeHandoff.statusFilePath, {
+              phase: "db_init",
+              percent: 90,
+              message: "טוען את מסד הנתונים המקומי...",
+              stepLabel: "שלב 3 מתוך 4 · הפעלת המערכת ומסד הנתונים",
+            });
+          } else if (stage === "routes_ready") {
+            writeUpdaterProgressStatus(activeHandoff.statusFilePath, {
+              phase: "db_init",
+              percent: 93,
+              message: "מאתחל שירותי חיפוש והשאלה...",
+              stepLabel: "שלב 4 מתוך 4 · פתיחת ממשק הספרייה",
+            });
+          } else if (stage === "server_listening") {
+            writeUpdaterProgressStatus(activeHandoff.statusFilePath, {
+              phase: "server_listening",
+              percent: 96,
+              message: "השרת המקומי פעיל — פותח את ממשק הספרייה...",
+              stepLabel: "שלב 4 מתוך 4 · פתיחת ממשק הספרייה",
+              serverPort: port,
+            });
+          }
+        },
       });
 
       // 4. Open normal desktop window
-      await createMainWindow(serverHandle.url, appRoot, bootPrefs.darkMode);
+      await createMainWindow(serverHandle.url, appRoot, bootPrefs.darkMode, activeHandoff, serverHandle.port);
     } catch (err) {
       destroySplashWindow();
       console.error("[OtzarDesktop] Fatal startup error:", err);

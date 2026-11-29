@@ -2,7 +2,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { spawn } from "child_process";
-import { escapeXmlText, formatTemplate, getDefaultString } from "../shared/strings/engine.ts";
+import { formatTemplate, getDefaultString } from "../shared/strings/engine.ts";
 
 export interface UpdaterSplashStrings {
   windowTitle?: string;
@@ -10,6 +10,12 @@ export interface UpdaterSplashStrings {
   headline?: string;
   extractingMessage?: string;
   footerSafety?: string;
+  stageWaitingOldExit?: string;
+  stageRemovingOld?: string;
+  stageExtracting?: string;
+  stageStartingNew?: string;
+  stageCompleted?: string;
+  slowHint?: string;
 }
 
 export interface UpdaterSplashOptions {
@@ -18,177 +24,312 @@ export interface UpdaterSplashOptions {
   themePreset?: string;
   serverPort?: number;
   oldProcessId?: number;
+  appRoot?: string;
+  installDir?: string;
   strings?: UpdaterSplashStrings;
 }
 
-function safePsXamlText(value: string): string {
-  return escapeXmlText(value).replace(/`/g, "``").replace(/\$/g, "`$");
+export type UpdaterStatusPhase =
+  | "backup"
+  | "installing"
+  | "booting"
+  | "db_init"
+  | "server_listening"
+  | "window_ready"
+  | "error";
+
+export interface UpdaterProgressStatus {
+  phase: UpdaterStatusPhase;
+  percent: number;
+  message: string;
+  stepLabel?: string;
+  serverPort?: number;
+  updatedAtUtcMs?: number;
 }
 
-export function launchStandaloneUpdaterSplash(opts: UpdaterSplashOptions): string {
+export interface UpdaterHandoffInfo {
+  splashPid: number;
+  statusFilePath: string;
+  configFilePath: string;
+  targetVersion: string;
+  startedAtUtcMs: number;
+}
+
+export interface UpdaterSplashLaunchResult {
+  launched: boolean;
+  splashPid?: number;
+  statusFilePath: string;
+  configFilePath: string;
+  handoffFilePath: string;
+}
+
+interface PreInstallFileSnapshot {
+  relPath: string;
+  size: number;
+  mtimeMs: number;
+}
+
+const HANDOFF_MAX_AGE_MS = 3 * 60 * 1000;
+
+export function getUpdaterSplashPaths() {
+  const tmpDir = os.tmpdir();
+  return {
+    splashTempDir: path.join(tmpDir, "otzar-updater-splash"),
+    configFilePath: path.join(tmpDir, "otzar-updater-config.json"),
+    statusFilePath: path.join(tmpDir, "otzar-updater-status.json"),
+    handoffFilePath: path.join(tmpDir, "otzar-updater-handoff.json"),
+  };
+}
+
+export function writeUpdaterProgressStatus(statusFilePath: string, payload: UpdaterProgressStatus): void {
+  if (!statusFilePath) return;
+  try {
+    const body = JSON.stringify({
+      ...payload,
+      updatedAtUtcMs: payload.updatedAtUtcMs ?? Date.now(),
+    });
+    fs.writeFileSync(statusFilePath, body, "utf8");
+  } catch (err) {
+    console.warn("[UpdaterSplash] Failed to write status update:", err);
+  }
+}
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isFinite(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function readActiveUpdaterHandoff(): UpdaterHandoffInfo | null {
+  const { handoffFilePath } = getUpdaterSplashPaths();
+  try {
+    if (!fs.existsSync(handoffFilePath)) return null;
+    const raw = fs.readFileSync(handoffFilePath, "utf8");
+    const parsed = JSON.parse(raw) as Partial<UpdaterHandoffInfo>;
+    if (!parsed || typeof parsed.splashPid !== "number" || !parsed.statusFilePath) {
+      return null;
+    }
+    const ageMs = Date.now() - Number(parsed.startedAtUtcMs || 0);
+    if (ageMs < 0 || ageMs > HANDOFF_MAX_AGE_MS || !isProcessAlive(parsed.splashPid)) {
+      clearUpdaterHandoff();
+      return null;
+    }
+    return {
+      splashPid: parsed.splashPid,
+      statusFilePath: parsed.statusFilePath,
+      configFilePath: parsed.configFilePath || "",
+      targetVersion: parsed.targetVersion || "",
+      startedAtUtcMs: Number(parsed.startedAtUtcMs || 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearUpdaterHandoff(): void {
+  const { handoffFilePath } = getUpdaterSplashPaths();
+  try {
+    if (fs.existsSync(handoffFilePath)) {
+      fs.unlinkSync(handoffFilePath);
+    }
+  } catch {
+    // Best-effort cleanup
+  }
+}
+
+function resolveNativeSplashExeSource(appRoot?: string): string | null {
+  const candidates = [
+    path.join(process.resourcesPath || "", "OtzarUpdaterSplash.exe"),
+    appRoot ? path.join(appRoot, "dist-electron", "OtzarUpdaterSplash.exe") : "",
+    path.resolve(__dirname, "OtzarUpdaterSplash.exe"),
+    path.resolve(__dirname, "..", "dist-electron", "OtzarUpdaterSplash.exe"),
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  return null;
+}
+
+function prepareDetachedTempSplashExe(sourceExePath: string, tempDir: string): string {
+  fs.mkdirSync(tempDir, { recursive: true });
+  const targetExe = path.join(tempDir, "OtzarUpdaterSplash.exe");
+  try {
+    fs.copyFileSync(sourceExePath, targetExe);
+    return targetExe;
+  } catch {
+    const fallbackExe = path.join(tempDir, `OtzarUpdaterSplash-${Date.now()}.exe`);
+    fs.copyFileSync(sourceExePath, fallbackExe);
+    return fallbackExe;
+  }
+}
+
+function snapshotInstallDir(installDir: string): {
+  files: PreInstallFileSnapshot[];
+  totalBytes: number;
+  fileCount: number;
+} {
+  const files: PreInstallFileSnapshot[] = [];
+  let totalBytes = 0;
+  let fileCount = 0;
+
+  if (!installDir || !fs.existsSync(installDir)) {
+    return { files, totalBytes, fileCount };
+  }
+
+  const walk = (dir: string, depth: number) => {
+    if (depth > 2) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath, depth + 1);
+      } else if (entry.isFile()) {
+        try {
+          const st = fs.statSync(fullPath);
+          const relPath = path.relative(installDir, fullPath).replace(/\\/g, "/");
+          totalBytes += st.size;
+          fileCount++;
+          files.push({
+            relPath,
+            size: st.size,
+            mtimeMs: Math.round(st.mtimeMs),
+          });
+        } catch {
+          // Ignore transient locked file
+        }
+      }
+    }
+  };
+
+  walk(installDir, 0);
+  return { files, totalBytes, fileCount };
+}
+
+export function launchStandaloneUpdaterSplash(opts: UpdaterSplashOptions): UpdaterSplashLaunchResult {
   const version = (opts.targetVersion || "").replace(/^v/i, "").trim();
   const isDark = Boolean(opts.darkMode);
   const theme = opts.themePreset || "default";
   const port = opts.serverPort || 4747;
   const oldPid = opts.oldProcessId || process.pid;
+  const startedAtUtcMs = Date.now();
+  const paths = getUpdaterSplashPaths();
 
-  let accent = isDark ? "#F97316" : "#EA580C";
-  let surface = isDark ? "#1E293B" : "#FFF7ED";
-  let surfaceBorder = isDark ? "#334155" : "#FED7AA";
-  if (theme === "classic-blue") {
-    accent = isDark ? "#60A5FA" : "#1D4ED8";
-    surface = isDark ? "#1E293B" : "#EFF6FF";
-    surfaceBorder = isDark ? "#334155" : "#BFDBFE";
-  } else if (theme === "forest-green") {
-    accent = isDark ? "#34D399" : "#047857";
-    surface = isDark ? "#1E293B" : "#ECFDF5";
-    surfaceBorder = isDark ? "#334155" : "#A7F3D0";
-  }
-
-  const bg = isDark ? "#0F172A" : "#FFFFFF";
-  const border = isDark ? "#334155" : "#E2E8F0";
-  const text = isDark ? "#F8FAFC" : "#1E293B";
-  const textMuted = isDark ? "#94A3B8" : "#64748B";
-  const progressBg = isDark ? "#334155" : "#E2E8F0";
-
-  const windowTitle = safePsXamlText(
-    opts.strings?.windowTitle || getDefaultString("updater.splashWindowTitle")
-  );
-  const brandLine = safePsXamlText(
-    opts.strings?.brandLine || getDefaultString("updater.splashBrandLine")
-  );
   const defaultHeadline = version
     ? formatTemplate(getDefaultString("updater.splashHeadline"), { version })
     : getDefaultString("updater.splashHeadlineFallback");
-  const headlineText = safePsXamlText(opts.strings?.headline || defaultHeadline);
-  const extractingText = safePsXamlText(
-    opts.strings?.extractingMessage || getDefaultString("updater.splashExtractingMessage")
-  );
-  const footerSafety = safePsXamlText(
-    opts.strings?.footerSafety || getDefaultString("updater.splashFooterSafety")
-  );
-  const versionBadge = safePsXamlText(version ? `v${version}` : "");
 
-  const ps1 = `Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
-$xaml = @"
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="${windowTitle}"
-        Width="500" Height="320"
-        WindowStartupLocation="CenterScreen"
-        WindowStyle="None"
-        AllowsTransparency="True"
-        Background="Transparent"
-        Topmost="True"
-        FlowDirection="RightToLeft"
-        FontFamily="Segoe UI, Tahoma, Arial">
-    <Border CornerRadius="16" Background="${bg}" BorderBrush="${border}" BorderThickness="1.5" Margin="10">
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="25" ShadowDepth="4" Opacity="0.45"/>
-        </Border.Effect>
-        <Grid Margin="26">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
+  const resolvedInstallDir =
+    opts.installDir ||
+    (process.execPath && !/electron\.exe$/i.test(process.execPath) ? path.dirname(process.execPath) : "");
 
-            <!-- Brand row -->
-            <StackPanel Grid.Row="0" Orientation="Horizontal">
-                <Border Width="46" Height="46" CornerRadius="12" Background="${surface}" BorderBrush="${surfaceBorder}" BorderThickness="1" Margin="0,0,14,0">
-                    <Path Data="M 4,6 L 14,6 C 18,6 20,8 20,12 L 20,28 C 18,26 16,25 14,25 L 4,25 Z M 36,6 L 26,6 C 22,6 20,8 20,12 L 20,28 C 22,26 24,25 26,25 L 36,25 Z"
-                          Stroke="${accent}" StrokeThickness="2.2" Stretch="Uniform" Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                </Border>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="${brandLine}" FontSize="12.5" FontWeight="SemiBold" Foreground="${textMuted}" Margin="0,0,0,2"/>
-                    <TextBlock Text="${headlineText}" FontSize="18" FontWeight="Bold" Foreground="${text}"/>
-                </StackPanel>
-            </StackPanel>
+  const snapshot = snapshotInstallDir(resolvedInstallDir);
 
-            <!-- Status block -->
-            <Border Grid.Row="1" Margin="0,18,0,0" CornerRadius="10" Background="${surface}" BorderBrush="${border}" BorderThickness="1" Padding="16,14">
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="${extractingText}"
-                               FontSize="13" Foreground="${text}" TextWrapping="Wrap"/>
-                    <ProgressBar Margin="0,14,0,0" Height="6" IsIndeterminate="True" Foreground="${accent}" Background="${progressBg}" BorderThickness="0"/>
-                </StackPanel>
-            </Border>
+  writeUpdaterProgressStatus(paths.statusFilePath, {
+    phase: "backup",
+    percent: 8,
+    message: opts.strings?.extractingMessage || getDefaultString("updater.splashExtractingMessage"),
+    stepLabel: "שלב 1 מתוך 4 · גיבוי וסגירה בטוחה",
+    serverPort: port,
+    updatedAtUtcMs: startedAtUtcMs,
+  });
 
-            <!-- Footer row -->
-            <Grid Grid.Row="2" Margin="0,14,0,0">
-                <TextBlock Text="${footerSafety}" FontSize="11.5" Foreground="${textMuted}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
-                <TextBlock Text="${versionBadge}" FontSize="11.5" Foreground="${textMuted}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-            </Grid>
-        </Grid>
-    </Border>
-</Window>
-"@
+  const splashConfig = {
+    targetVersion: version,
+    darkMode: isDark,
+    themePreset: theme,
+    serverPort: port,
+    oldProcessId: oldPid,
+    installDir: resolvedInstallDir,
+    preInstallFileCount: snapshot.fileCount,
+    preInstallTotalBytes: snapshot.totalBytes,
+    preInstallFiles: snapshot.files,
+    startedAtUtcMs,
+    statusFilePath: paths.statusFilePath,
+    handoffFilePath: paths.handoffFilePath,
+    configFilePath: paths.configFilePath,
+    strings: {
+      windowTitle: opts.strings?.windowTitle || getDefaultString("updater.splashWindowTitle"),
+      brandLine: opts.strings?.brandLine || getDefaultString("updater.splashBrandLine"),
+      headline: opts.strings?.headline || defaultHeadline,
+      extractingMessage: opts.strings?.extractingMessage || getDefaultString("updater.splashExtractingMessage"),
+      footerSafety: opts.strings?.footerSafety || getDefaultString("updater.splashFooterSafety"),
+      stageWaitingOldExit: opts.strings?.stageWaitingOldExit || getDefaultString("updater.splashStageWaitingOldExit"),
+      stageRemovingOld: opts.strings?.stageRemovingOld || "מסיר את קבצי הגרסה הקודמת...",
+      stageExtracting: opts.strings?.stageExtracting || getDefaultString("updater.splashStageExtracting"),
+      stageStartingNew: opts.strings?.stageStartingNew || getDefaultString("updater.splashStageStartingNew"),
+      stageCompleted: opts.strings?.stageCompleted || "העדכון הושלם בהצלחה!",
+      slowHint: opts.strings?.slowHint || getDefaultString("updater.splashSlowHint"),
+      stepBackup: "שלב 1 מתוך 4 · גיבוי וסגירה בטוחה",
+      stepInstall: "שלב 2 מתוך 4 · התקנת קבצי המערכת",
+      stepBoot: "שלב 3 מתוך 4 · הפעלת המערכת ומסד הנתונים",
+      stepUi: "שלב 4 מתוך 4 · פתיחת ממשק הספרייה",
+      stepDone: "התוכנה מוכנה לעבודה",
+    },
+  };
 
-$reader = [System.Xml.XmlReader]::Create([System.IO.StringReader]::new($xaml))
-$win = [System.Windows.Markup.XamlReader]::Load($reader)
+  fs.writeFileSync(paths.configFilePath, JSON.stringify(splashConfig, null, 2), "utf8");
 
-$startTime = [DateTime]::UtcNow
-$oldPid = ${oldPid}
-$port = ${port}
-
-$timer = New-Object System.Windows.Threading.DispatcherTimer
-$timer.Interval = [TimeSpan]::FromMilliseconds(600)
-$timer.Add_Tick({
-    $elapsed = ([DateTime]::UtcNow - $startTime).TotalSeconds
-    # Safety timeout after 90 seconds
-    if ($elapsed -ge 90) {
-        $timer.Stop()
-        $win.Close()
-        return
-    }
-    # Ensure the old Electron process has exited (or 12s elapsed) before probing port
-    $oldExited = $false
-    try {
-        $null = [System.Diagnostics.Process]::GetProcessById($oldPid)
-    } catch {
-        $oldExited = $true
-    }
-    if (($oldExited -and $elapsed -ge 2.0) -or $elapsed -ge 12.0) {
-        try {
-            $tcp = New-Object System.Net.Sockets.TcpClient
-            $iar = $tcp.BeginConnect("127.0.0.1", $port, $null, $null)
-            $wait = $iar.AsyncWaitHandle.WaitOne(250, $false)
-            if ($wait -and $tcp.Connected) {
-                $tcp.EndConnect($iar)
-                $tcp.Close()
-                # New server is up! Wait 750ms so new main window renders visibly
-                Start-Sleep -Milliseconds 750
-                $timer.Stop()
-                $win.Close()
-                return
-            }
-            $tcp.Close()
-        } catch {}
-    }
-})
-$timer.Start()
-$win.ShowDialog() | Out-Null
-`;
-
-  const scriptPath = path.join(os.tmpdir(), "otzar-updater-splash.ps1");
-  fs.writeFileSync(scriptPath, "\uFEFF" + ps1, "utf8");
-
-  // Launch PowerShell via GUI-subsystem wscript.exe so Windows does NOT terminate
-  // detached console-less PowerShell before it creates the WPF splash window.
-  const vbsPath = path.join(os.tmpdir(), "otzar-updater-splash.vbs");
-  const vbsBody = 'CreateObject("WScript.Shell").Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & WScript.Arguments(0) & """", 0, False\r\n';
-  fs.writeFileSync(vbsPath, vbsBody, "utf8");
+  const sourceExe = resolveNativeSplashExeSource(opts.appRoot);
+  if (!sourceExe) {
+    console.warn("[UpdaterSplash] Native OtzarUpdaterSplash.exe was not found; continuing silent update.");
+    return {
+      launched: false,
+      statusFilePath: paths.statusFilePath,
+      configFilePath: paths.configFilePath,
+      handoffFilePath: paths.handoffFilePath,
+    };
+  }
 
   try {
-    const wscriptExe = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "wscript.exe");
-    const child = spawn(
-      wscriptExe,
-      [vbsPath, scriptPath],
-      { detached: true, stdio: "ignore", windowsHide: true }
-    );
+    const tempSplashExe = prepareDetachedTempSplashExe(sourceExe, paths.splashTempDir);
+    const child = spawn(tempSplashExe, ["--config", paths.configFilePath], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: false,
+    });
     child.unref();
+
+    if (child.pid) {
+      const handoff: UpdaterHandoffInfo = {
+        splashPid: child.pid,
+        statusFilePath: paths.statusFilePath,
+        configFilePath: paths.configFilePath,
+        targetVersion: version,
+        startedAtUtcMs,
+      };
+      fs.writeFileSync(paths.handoffFilePath, JSON.stringify(handoff, null, 2), "utf8");
+    }
+
+    return {
+      launched: true,
+      splashPid: child.pid,
+      statusFilePath: paths.statusFilePath,
+      configFilePath: paths.configFilePath,
+      handoffFilePath: paths.handoffFilePath,
+    };
   } catch (err) {
-    console.error("[UpdaterSplash] Failed to spawn splash:", err);
+    console.error("[UpdaterSplash] Failed to spawn native splash executable:", err);
+    return {
+      launched: false,
+      statusFilePath: paths.statusFilePath,
+      configFilePath: paths.configFilePath,
+      handoffFilePath: paths.handoffFilePath,
+    };
   }
-  return scriptPath;
 }

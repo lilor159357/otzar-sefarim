@@ -59,6 +59,7 @@ export interface OtzarServerOptions {
   migratedFrom?: string | null;
   certSummary?: { loadedCount: number; mode: string };
   desktopUpdater?: DesktopUpdaterBridge;
+  onStartupProgress?: (stage: "db_opening" | "routes_ready" | "server_listening", port?: number) => void;
 }
 
 export interface StartedOtzarServer {
@@ -133,6 +134,7 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
   }
 
   const dbExistedBeforeOpen = fs.existsSync(DB_PATH) && fs.statSync(DB_PATH).size > 0;
+  options.onStartupProgress?.("db_opening");
   const db = await openDatabase(DB_PATH);
   initSchemaAndSeed(db);
 
@@ -1913,12 +1915,14 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
     });
   }
 
+  options.onStartupProgress?.("routes_ready");
   const preferredPort = options.preferredPort ?? Number(process.env.PORT || 4747);
   const port = await findFreePort(preferredPort);
   const url = `http://127.0.0.1:${port}`;
   const httpServer = await new Promise<ReturnType<Express["listen"]>>((resolve) => {
     const srv = app.listen(port, "127.0.0.1", () => {
       console.log(`OTZAR_SEFARIM_READY ${url} (SQLite driver: ${db.driverName})`);
+      options.onStartupProgress?.("server_listening", port);
       resolve(srv);
     });
   });
