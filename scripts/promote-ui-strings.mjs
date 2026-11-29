@@ -25,27 +25,36 @@ function unquoteStringLiteral(lit) {
   if (!lit || lit.length < 2) return lit || '';
   const quote = lit[0];
   let out = '';
-  for (let i = 1; i < lit.length - 1; i++) {
+  let i = 1;
+  while (i < lit.length - 1) {
     const ch = lit[i];
     if (ch === '\\' && i + 1 < lit.length - 1) {
-      const esc = lit[++i];
-      if (esc === 'n') out += '\n';
-      else if (esc === 'r') out += '\r';
-      else if (esc === 't') out += '\t';
-      else if (esc === 'u' && lit[i + 1] === '{') {
-        const endBrace = lit.indexOf('}', i + 2);
-        out += String.fromCodePoint(Number.parseInt(lit.slice(i + 2, endBrace), 16));
-        i = endBrace;
+      const esc = lit[i + 1];
+      if (esc === 'n') {
+        out += '\n';
+        i += 2;
+      } else if (esc === 'r') {
+        out += '\r';
+        i += 2;
+      } else if (esc === 't') {
+        out += '\t';
+        i += 2;
+      } else if (esc === 'u' && lit[i + 2] === '{') {
+        const endBrace = lit.indexOf('}', i + 3);
+        out += String.fromCodePoint(Number.parseInt(lit.slice(i + 3, endBrace), 16));
+        i = endBrace + 1;
       } else if (esc === 'u') {
-        out += String.fromCharCode(Number.parseInt(lit.slice(i + 1, i + 5), 16));
-        i += 4;
+        out += String.fromCharCode(Number.parseInt(lit.slice(i + 2, i + 6), 16));
+        i += 6;
       } else {
         out += esc;
+        i += 2;
       }
     } else if (ch === quote) {
       break;
     } else {
       out += ch;
+      i += 1;
     }
   }
   return out;
