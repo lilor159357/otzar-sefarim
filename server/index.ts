@@ -981,18 +981,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
     const cleanSubSeries = String(sub_series || "").trim();
     const preferredCovUnit = cleanSetName ? resolvePreferredCoverageUnitForSet(db, cleanSetName) : "any";
     const normalizedCov = normalizeCoverageRange(String(coverage_range || ""), preferredCovUnit);
-    let finalVolume = String(volume || "").trim();
-    if (cleanSetName && finalVolume) {
-      const sameSetRows = db.all<{ sub_series: string; volume: string; coverage_range: string; title: string }>(
-        "SELECT sub_series, volume, coverage_range, title FROM books WHERE LOWER(set_name) = LOWER(?) AND deleted_at IS NULL",
-        cleanSetName
-      );
-      if (shouldSuppressSingleVolumeLabel({ set_name: cleanSetName, sub_series: cleanSubSeries, volume: finalVolume, coverage_range: normalizedCov, title: String(title) }, [...sameSetRows, { sub_series: cleanSubSeries, volume: finalVolume, coverage_range: normalizedCov, title: String(title) }])) {
-        finalVolume = "";
-      }
-    } else if (!cleanSetName && finalVolume && shouldSuppressSingleVolumeLabel({ sub_series: cleanSubSeries, volume: finalVolume, coverage_range: normalizedCov, title: String(title) }, [])) {
-      finalVolume = "";
-    }
+    const finalVolume = String(volume || "").trim();
     const now = new Date().toISOString();
     const tagsArr = parseTags(tags);
     const postAuthors = Array.isArray(authors)
@@ -1088,19 +1077,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
     const cleanSubSeries = String(sub_series || "").trim();
     const preferredCovUnit = cleanSetName ? resolvePreferredCoverageUnitForSet(db, cleanSetName) : "any";
     const normalizedCov = normalizeCoverageRange(String(coverage_range || ""), preferredCovUnit);
-    let finalVolume = String(volume || "").trim();
-    if (cleanSetName && finalVolume) {
-      const sameSetRows = db.all<{ barcode: string; sub_series: string; volume: string; coverage_range: string; title: string }>(
-        "SELECT barcode, sub_series, volume, coverage_range, title FROM books WHERE LOWER(set_name) = LOWER(?) AND deleted_at IS NULL AND barcode <> ?",
-        cleanSetName,
-        barcode
-      );
-      if (shouldSuppressSingleVolumeLabel({ set_name: cleanSetName, sub_series: cleanSubSeries, volume: finalVolume, coverage_range: normalizedCov, title: String(title) }, [...sameSetRows, { sub_series: cleanSubSeries, volume: finalVolume, coverage_range: normalizedCov, title: String(title) }])) {
-        finalVolume = "";
-      }
-    } else if (!cleanSetName && finalVolume && shouldSuppressSingleVolumeLabel({ sub_series: cleanSubSeries, volume: finalVolume, coverage_range: normalizedCov, title: String(title) }, [])) {
-      finalVolume = "";
-    }
+    const finalVolume = String(volume || "").trim();
     const now = new Date().toISOString();
 
     const putAuthors = Array.isArray(authors)
@@ -1714,12 +1691,14 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
             volume: String(b.volume || ""),
             coverage_range: String(b.coverage_range || ""),
             title: String(b.title || ""),
+            set_global_number: b.set_global_number != null ? Number(b.set_global_number) : null,
           },
           rows.map((r) => ({
             sub_series: String(r.sub_series || ""),
             volume: String(r.volume || ""),
             coverage_range: String(r.coverage_range || ""),
             title: String(r.title || ""),
+            set_global_number: r.set_global_number != null ? Number(r.set_global_number) : null,
           }))
         )) {
           continue;

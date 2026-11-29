@@ -661,12 +661,13 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
                   volume: String(v.volume || ""),
                   coverage_range: String(v.coverage_range || ""),
                   title: String((setExtracted as any).title || setExtracted.set_name || ""),
+                  set_global_number: (v as any).set_global_number != null ? Number((v as any).set_global_number) : null,
                 })),
               ];
               setExtracted.volumes = setExtracted.volumes.map((v) => {
                 const cov = v.coverage_range ? normalizeCoverageRange(v.coverage_range, shelfCovUnit) : "";
                 let volLabel = String(v.volume || "").trim();
-                if (volLabel && shouldSuppressSingleVolumeLabel({ set_name: setExtracted.set_name, sub_series: v.sub_series, volume: volLabel, coverage_range: cov, title: String((setExtracted as any).title || setExtracted.set_name || "") }, allSiblingRows)) {
+                if (volLabel && shouldSuppressSingleVolumeLabel({ set_name: setExtracted.set_name, sub_series: v.sub_series, volume: volLabel, coverage_range: cov, title: String((setExtracted as any).title || setExtracted.set_name || ""), set_global_number: (v as any).set_global_number != null ? Number((v as any).set_global_number) : null }, allSiblingRows)) {
                   volLabel = "";
                 }
                 return { ...v, volume: volLabel, coverage_range: cov };
@@ -860,7 +861,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             if (extracted.coverage_range) {
               extracted.coverage_range = normalizeCoverageRange(extracted.coverage_range, finalCovUnit);
             }
-            if (extracted.volume && shouldSuppressSingleVolumeLabel(extracted, resolvedSetCtx?.existingBooksSnapshot)) {
+            if (extracted.volume && shouldSuppressSingleVolumeLabel(extracted, [...(resolvedSetCtx?.existingBooksSnapshot || []), extracted])) {
               extracted.volume = "";
             }
             const curRow = db.get<{ deleted_at: string | null }>("SELECT deleted_at FROM ai_catalog_queue WHERE id = ?", nextItem.id);
@@ -1540,20 +1541,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
 
       const cleanSubSeries = String(effSub || "").trim();
       const normalizedCoverage = normalizeCoverageRange(String(effCov || "").trim(), prefUnit);
-      let finalVolume = String(effVol || "").trim();
-      const existingSetSnapshot = cleanTopSetName
-        ? db.all<{ barcode: string; sub_series: string; volume: string; coverage_range: string; title: string }>(
-            "SELECT barcode, sub_series, volume, coverage_range, title FROM books WHERE LOWER(set_name) = LOWER(?) AND deleted_at IS NULL",
-            cleanTopSetName
-          )
-        : [];
-      const filteredSnapshot = existingSetSnapshot.filter((r) => r.barcode !== srcBarcode);
-      if (finalVolume && shouldSuppressSingleVolumeLabel(
-        { set_name: cleanTopSetName, sub_series: cleanSubSeries, volume: finalVolume, coverage_range: normalizedCoverage, title: String(effTitle || "") },
-        [...filteredSnapshot, { sub_series: cleanSubSeries, volume: finalVolume, coverage_range: normalizedCoverage, title: String(effTitle || "") }]
-      )) {
-        finalVolume = "";
-      }
+      const finalVolume = String(effVol || "").trim();
 
       db.transaction(() => {
         const code = String(existingBookForRequeue.barcode);
@@ -1631,23 +1619,14 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
 
     // Batch shelf-set approval
     if (Array.isArray(volumes) && volumes.length > 0) {
-      const siblingContext = volumes.map((v: any) => ({
-        sub_series: String(v?.sub_series ?? sub_series ?? "").trim(),
-        volume: String(v?.volume || "").trim(),
-        coverage_range: String(v?.coverage_range ?? coverage_range ?? "").trim(),
-        title: String(title || "").trim(),
-      }));
       db.transaction(() => {
         for (const volItem of volumes) {
-          let vName = String(volItem?.volume || "").trim();
+          const vName = String(volItem?.volume || "").trim();
           const vSubSeries = String(volItem?.sub_series ?? sub_series ?? "").trim();
           if (!vName && !vSubSeries) continue;
           const vGlobalNumRaw = volItem?.set_global_number != null && volItem?.set_global_number !== "" ? Number(volItem.set_global_number) : parsedTopGlobalNum;
           const vGlobalNum = vGlobalNumRaw != null && Number.isFinite(vGlobalNumRaw) && vGlobalNumRaw > 0 ? Math.round(vGlobalNumRaw) : null;
           const vCoverage = normalizeCoverageRange(String(volItem?.coverage_range ?? coverage_range ?? "").trim(), batchUnit);
-          if (vName && shouldSuppressSingleVolumeLabel({ set_name: cleanTopSetName, sub_series: vSubSeries, volume: vName, coverage_range: vCoverage, title: String(title || "") }, siblingContext)) {
-            vName = "";
-          }
           const vPubYear = String(volItem?.pub_year ?? pub_year ?? "").trim();
           const vFormatSize = String(volItem?.format_size ?? format_size ?? "").trim();
           const vCopies = Math.max(1, Math.min(20, Number(volItem.copiesCount) || 1));
@@ -1740,18 +1719,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
 
       const cleanSubSeries = String(sub_series || "").trim();
       const normalizedCoverage = normalizeCoverageRange(String(coverage_range || "").trim(), prefUnit);
-      let finalVolume = String(volume || "").trim();
-      const existingSetSnapshot = cleanTopSetName
-        ? db.all<{ barcode: string; sub_series: string; volume: string; coverage_range: string; title: string }>(
-            "SELECT barcode, sub_series, volume, coverage_range, title FROM books WHERE LOWER(set_name) = LOWER(?) AND deleted_at IS NULL",
-            cleanTopSetName
-          )
-        : [];
+      const finalVolume = String(volume || "").trim();
       const srcBarcode = existingRow.source_book_barcode ? String(existingRow.source_book_barcode).trim() : "";
-      const filteredSnapshot = existingSetSnapshot.filter((r) => !srcBarcode || r.barcode !== srcBarcode);
-      if (finalVolume && shouldSuppressSingleVolumeLabel({ set_name: cleanTopSetName, sub_series: cleanSubSeries, volume: finalVolume, coverage_range: normalizedCoverage, title: String(title) }, [...filteredSnapshot, { sub_series: cleanSubSeries, volume: finalVolume, coverage_range: normalizedCoverage, title: String(title) }])) {
-        finalVolume = "";
-      }
 
       const existingBookForRequeue = srcBarcode
         ? db.get<Record<string, any>>("SELECT * FROM books WHERE barcode = ? AND deleted_at IS NULL", srcBarcode)

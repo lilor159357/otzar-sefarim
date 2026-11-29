@@ -1830,14 +1830,31 @@ export function shouldSuppressSingleVolumeLabel(
   const setBooks = Array.isArray(sameSetBooks) ? sameSetBooks : [];
 
   const hasExplicitNum = hasExplicitVolumeNumberSuffix(vol) || isSymbolicVolumeMarker(vol);
+  const volNumIdx = extractVolumeNumberIndex(vol, null);
+  // Explicit volume > 1 (e.g. ב', חלק ב', 2, **) is never a redundant default single-volume "א'" label
+  if (hasExplicitNum && volNumIdx != null && volNumIdx > 1) {
+    return false;
+  }
+
   const globalNum = book.set_global_number != null && Number.isFinite(Number(book.set_global_number)) && Number(book.set_global_number) > 0
     ? Number(book.set_global_number)
     : null;
   const setHasNumberedVolumes =
     setBooks.filter((b) => b.set_global_number != null && Number(b.set_global_number) > 0).length >= 2;
+  const distinctSetVolIndices = new Set(
+    setBooks
+      .map((b) => extractVolumeNumberIndex(b.volume, null))
+      .filter((n): n is number => n != null && n > 0)
+  );
 
   if (sub) {
-    if (hasExplicitNum && (sub.includes(",") || (globalNum != null && setHasNumberedVolumes))) {
+    const isCompoundSub = /[,/\-–—]/.test(sub);
+    if (
+      hasExplicitNum &&
+      (isCompoundSub ||
+        (globalNum != null && setHasNumberedVolumes) ||
+        distinctSetVolIndices.size >= 2)
+    ) {
       return false;
     }
     const siblings = setBooks.filter((b) => String(b.sub_series || "").trim() === sub);
@@ -1849,7 +1866,7 @@ export function shouldSuppressSingleVolumeLabel(
   }
 
   // When sub_series is empty, check if volume is just a tractate / Chumash name without distinct numerals
-  if (/^(?:כרך|חלק|ספר)?\s*(?:מסכת|חומש|סדר)?\s*[א-ת]+/i.test(vol)) {
+  if (/^(?:כרך|חלק|ספר)?\s*(?:מסכת|חומש|סדר)?\s*[א-ת]+/i.test(vol) && !hasExplicitNum) {
     const volWithoutPrefix = vol.replace(/^(?:כרך|חלק|ספר|מסכת|חומש)\s+/g, "").trim();
     if (torahSubSeriesRank(volWithoutPrefix) < 999999 || torahSubSeriesRank(vol) < 999999) {
       return true;
@@ -1857,11 +1874,11 @@ export function shouldSuppressSingleVolumeLabel(
   }
 
   if (setBooks.length > 0) {
-    if (hasExplicitNum && globalNum != null && setHasNumberedVolumes) {
+    if (hasExplicitNum && ((globalNum != null && setHasNumberedVolumes) || distinctSetVolIndices.size >= 2)) {
       return false;
     }
     const allSubs = setBooks.map((b) => String(b.sub_series || "").trim()).filter(Boolean);
-    if (allSubs.length >= 2) {
+    if (allSubs.length >= 2 && !hasExplicitNum) {
       return true;
     }
   }
