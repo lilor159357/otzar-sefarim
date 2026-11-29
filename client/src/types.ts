@@ -53,6 +53,10 @@ export interface CabinetRow {
   height: number;
   width_cm?: number | null;
   depth_cm?: number | null;
+  wall_thickness_cm?: number | null;
+  shelf_thickness_cm?: number | null;
+  height_cm?: number | null;
+  internal_dividers?: number | null;
   rotation: number;
   books_count?: number;
   sync_id?: string;
@@ -63,6 +67,8 @@ export interface BookRow {
   barcode: string;
   title: string;
   author: string;
+  authors_json?: string;
+  authors?: string[];
   volume: string;
 
   set_name?: string;
@@ -169,6 +175,7 @@ export interface AiQueueItem {
   extracted: {
     title?: string;
     author?: string;
+    authors?: string[];
     volume?: string;
     sub_series?: string;
     set_global_number?: number | null;
@@ -287,6 +294,15 @@ export interface ShelvingCabinetReport {
   shelves_count: number;
   width_cm?: number | null;
   depth_cm?: number | null;
+  wall_thickness_cm?: number | null;
+  shelf_thickness_cm?: number | null;
+  height_cm?: number | null;
+  internal_dividers?: number | null;
+  effectiveWallCm?: number;
+  effectiveShelfCm?: number;
+  effectiveHeightCm?: number | null;
+  usableWidthCm?: number;
+  usableShelfHeightCm?: number | null;
   footprintSqm?: number | null;
   booksCount: number;
   totalThicknessMm: number;

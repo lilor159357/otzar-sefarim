@@ -3,6 +3,7 @@ import {
   extractQueryCoverageTargets,
   matchCoverageRange,
   parseHebrewOrArabicNumber,
+  resolveBookAuthors,
 } from "../../shared/torah/volumeAndCoverage.ts";
 
 // Bidirectional Torah synonym & abbreviation groups
@@ -96,6 +97,7 @@ export interface SearchableBook {
   set_global_number?: number | null;
   coverage_range?: string;
   author: string;
+  authors_json?: string;
   volume: string;
   publisher: string;
   pub_year?: string;
@@ -141,7 +143,8 @@ export function searchBooksOffline<T extends SearchableBook>(books: T[], rawQuer
     const normSetName = normalizeHebrewText(String(book.set_name || ""));
     const normSubSeries = normalizeHebrewText(String(book.sub_series || ""));
     const normCoverage = normalizeHebrewText(String(book.coverage_range || ""));
-    const normAuthor = normalizeHebrewText(book.author);
+    const bookAuthors = resolveBookAuthors({ author: book.author, authors_json: book.authors_json });
+    const normAuthor = normalizeHebrewText([book.author, ...bookAuthors].join(" "));
     const normCategory = normalizeHebrewText(book.category);
     const normVolume = normalizeHebrewText(book.volume);
     const normPublisher = normalizeHebrewText(book.publisher);

@@ -58,6 +58,7 @@ import { LocationModal } from "./LocationModal.tsx";
 import { SetDisplayLayoutModal } from "./BookDisplayLayoutEditor.tsx";
 
 import { AutocompleteInput } from "./AutocompleteInput.tsx";
+import { AuthorsArrayInput } from "./AuthorsArrayInput.tsx";
 
 import { useStrings } from "../lib/stringsContext.tsx";
 
@@ -68,6 +69,11 @@ import {
   compareCatalogBooksByVolume,
 
   compareCatalogBooksByVolumeDesc,
+  resolveBookAuthors,
+  normalizeAuthorFilterKey,
+  normalizeAuthorsList,
+  joinAuthorsDisplay,
+  isMultiAuthorBook,
 
   computeMissingSetSlots,
 
@@ -298,20 +304,41 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
 
 
-  const authorsList = useMemo(() => {
-
-    const s = new Set<string>();
-
+  const authorsFilterOptions = useMemo(() => {
+    const groups = new Map<string, { variants: Map<string, number>; bookCount: number }>();
+    let multiCount = 0;
     books.forEach((b) => {
-
-      const a = (b.author || "").trim();
-
-      if (a) s.add(a);
-
+      const list = resolveBookAuthors(b);
+      if (list.length >= 2) multiCount++;
+      const seenKeys = new Set<string>();
+      for (const rawName of list) {
+        const key = normalizeAuthorFilterKey(rawName) || rawName.toLowerCase();
+        if (!key) continue;
+        let entry = groups.get(key);
+        if (!entry) {
+          entry = { variants: new Map(), bookCount: 0 };
+          groups.set(key, entry);
+        }
+        entry.variants.set(rawName, (entry.variants.get(rawName) || 0) + 1);
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          entry.bookCount++;
+        }
+      }
     });
-
-    return Array.from(s).sort((a, b) => a.localeCompare(b, "he"));
-
+    const opts = Array.from(groups.entries()).map(([key, g]) => {
+      let bestLabel = "";
+      let bestCount = -1;
+      for (const [label, cnt] of g.variants.entries()) {
+        if (cnt > bestCount || (cnt === bestCount && label.length < bestLabel.length)) {
+          bestLabel = label;
+          bestCount = cnt;
+        }
+      }
+      return { key, label: bestLabel, count: g.bookCount };
+    });
+    opts.sort((a, b) => a.label.localeCompare(b.label, "he"));
+    return { opts, multiCount };
   }, [books]);
 
 
@@ -514,10 +541,12 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
 
 
-    if (authorFilter !== "all") {
-
-      list = list.filter((b) => (b.author || "").trim() === authorFilter);
-
+    if (authorFilter === "__multi__") {
+      list = list.filter((b) => isMultiAuthorBook(b));
+    } else if (authorFilter !== "all") {
+      list = list.filter((b) =>
+        resolveBookAuthors(b).some((a) => (normalizeAuthorFilterKey(a) || a.toLowerCase()) === authorFilter)
+      );
     }
 
     if (publisherFilter !== "all") {
@@ -567,16 +596,16 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
           return tCmp !== 0 ? tCmp : compareCatalogBooks(b, a, volumeNotationRules);
         }
         case "author_asc": {
-          const aa = (a.author || "").trim();
-          const ab = (b.author || "").trim();
+          const aa = joinAuthorsDisplay(resolveBookAuthors(a), a.author);
+          const ab = joinAuthorsDisplay(resolveBookAuthors(b), b.author);
           if (!aa && ab) return 1;
           if (aa && !ab) return -1;
           const cmp = aa.localeCompare(ab, "he");
           return cmp !== 0 ? cmp : compareCatalogBooks(a, b, volumeNotationRules);
         }
         case "author_desc": {
-          const aa = (a.author || "").trim();
-          const ab = (b.author || "").trim();
+          const aa = joinAuthorsDisplay(resolveBookAuthors(a), a.author);
+          const ab = joinAuthorsDisplay(resolveBookAuthors(b), b.author);
           if (!aa && ab) return 1;
           if (aa && !ab) return -1;
           const cmp = ab.localeCompare(aa, "he");
@@ -702,7 +731,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
   const [newTitle, setNewTitle] = useState("");
 
-  const [newAuthor, setNewAuthor] = useState("");
+  const [newAuthors, setNewAuthors] = useState<string[]>([""]);
 
   const [newCategory, setNewCategory] = useState("הלכה");
 
@@ -756,7 +785,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
   const [bulkCoverage, setBulkCoverage] = useState("");
 
-  const [bulkAuthor, setBulkAuthor] = useState("");
+  const [bulkAuthors, setBulkAuthors] = useState<string[]>([""]);
 
   const [bulkPublisher, setBulkPublisher] = useState("");
 
@@ -1022,7 +1051,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
     setBulkCoverage("");
 
-    setBulkAuthor(firstSelected?.author || "");
+    const initBulkAuthors = firstSelected ? resolveBookAuthors(firstSelected) : []; setBulkAuthors(initBulkAuthors.length > 0 ? initBulkAuthors : [""]);
 
     setBulkPublisher(firstSelected?.publisher || "");
 
@@ -1086,7 +1115,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
     if (bulkEnabled.coverage_range) fields.coverage_range = bulkCoverage.trim();
 
-    if (bulkEnabled.author) fields.author = bulkAuthor.trim();
+    if (bulkEnabled.author) { fields.authors = normalizeAuthorsList(bulkAuthors); fields.author = joinAuthorsDisplay(bulkAuthors); }
 
     if (bulkEnabled.publisher) fields.publisher = bulkPublisher.trim();
 
@@ -1268,7 +1297,8 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
           title: newTitle.trim(),
 
-          author: newAuthor.trim(),
+          authors: normalizeAuthorsList(newAuthors),
+          author: joinAuthorsDisplay(newAuthors),
 
           category: newCategory.trim(),
 
@@ -1288,7 +1318,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
       setNewTitle("");
 
-      setNewAuthor("");
+      setNewAuthors([""]);
 
       setNewCopies("1");
 
@@ -1654,23 +1684,13 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
           </div>
 
           <div>
-
-            <label className="block text-xs font-medium mb-1">מחבר</label>
-
-            <input
-
-              type="text"
-
-              value={newAuthor}
-
-              onChange={(e) => setNewAuthor(e.target.value)}
-
+            <AuthorsArrayInput
+              label="מחבר"
+              values={newAuthors}
+              onChange={setNewAuthors}
               placeholder="בעל קצות החושן"
-
-              className="w-full px-3 py-1.5 text-sm rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-
+              inputClassName="!py-1.5 !bg-[var(--otzar-bg)] !border-[var(--otzar-border-muted)]"
             />
-
           </div>
 
           <div>
@@ -1996,15 +2016,13 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
               >
 
                 <option value="all">כל המחברים</option>
-
-                {authorsList.map((a) => (
-
-                  <option key={a} value={a}>
-
-                    {a}
-
+                {authorsFilterOptions.multiCount > 0 && (
+                  <option value="__multi__">מספר מחברים ({authorsFilterOptions.multiCount})</option>
+                )}
+                {authorsFilterOptions.opts.map((a) => (
+                  <option key={a.key} value={a.key}>
+                    {a.label} ({a.count})
                   </option>
-
                 ))}
 
               </select>
@@ -2482,7 +2500,20 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
                         </td>
 
-                        <td className="py-3 px-4 text-[var(--otzar-text-muted)]">{b.author || "—"}</td>
+                        <td className="py-3 px-4 text-[var(--otzar-text-muted)]">
+                          {(() => {
+                            const authorsArr = resolveBookAuthors(b);
+                            if (authorsArr.length >= 2) {
+                              return (
+                                <div title={authorsArr.join(", ")}>
+                                  <span className="font-medium text-[var(--otzar-text)]">מספר מחברים ({authorsArr.length})</span>
+                                  <div className="text-[11px] text-[var(--otzar-text-muted)] truncate max-w-[190px]">{authorsArr.join(", ")}</div>
+                                </div>
+                              );
+                            }
+                            return authorsArr[0] || b.author || "—";
+                          })()}
+                        </td>
 
                         <td className="py-3 px-4 tabular-nums">
 
@@ -2920,16 +2951,13 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
                   </label>
 
-                  <AutocompleteInput
-
-                    field="author"
-
-                    value={bulkAuthor}
-
-                    onChange={setBulkAuthor}
-
+                  <AuthorsArrayInput
+                    label=""
+                    values={bulkAuthors}
+                    onChange={setBulkAuthors}
+                    disabled={!bulkEnabled.author}
+                    placeholder="שם המחבר..."
                     inputClassName="!py-1.5 !text-xs !bg-[var(--otzar-bg)] !border-[var(--otzar-border-muted)]"
-
                   />
 
                 </div>

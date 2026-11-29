@@ -1,5 +1,6 @@
 import {
   compareSetBooks,
+  computeCabinetCapacityMetrics,
   computeMissingSetSlots,
   type VolumeNotationRule,
 } from "../../shared/torah/volumeAndCoverage.ts";
@@ -348,7 +349,9 @@ export function analyzeMultiShelfSets(params: {
   const getShelfCapacityCm = (cab: OrganizerCabinetInput, shelfNumber: number): number => {
     const found = cab.shelves.find((s) => s.shelfNumber === shelfNumber);
     if (found && found.estimatedCapacityCm > 0) return found.estimatedCapacityCm;
-    return cab.width_cm && cab.width_cm > 0 ? Math.max(20, round1(cab.width_cm - 4)) : 116;
+    return cab.width_cm && cab.width_cm > 0
+      ? computeCabinetCapacityMetrics({ width_cm: cab.width_cm, shelves_count: cab.shelves_count }).usableWidthCm
+      : 116;
   };
 
   const normalizeShelfNum = (cab: OrganizerCabinetInput, rawShelf: number | null): number => {

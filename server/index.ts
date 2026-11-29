@@ -12,8 +12,12 @@ import {
   extractVolumeNumberIndex,
   inferDominantCoverageUnit,
   inferVolumesFromCoverage,
+  joinAuthorsDisplay,
   makeMissingVolumeIgnoreKey,
+  normalizeAuthorsList,
   normalizeCoverageRange,
+  resolveBookAuthors,
+  serializeAuthorsJson,
   shouldSuppressSingleVolumeLabel,
   type CoverageUnit,
   type CoverageVolumeSuggestion,
@@ -370,7 +374,7 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
   app.get("/api/settings", (req, res) => {
     const admin = isAdminRequest(req);
     const rows = db.all<{ key: string; value: string }>("SELECT key, value FROM settings");
-    const publicKeys = new Set(["library_name", "default_loan_days", "theme_preset", "theme_mode", "map_entrance", "room_dimensions", "volume_notation_rules", "ignored_missing_volumes", "book_display_layout"]);
+    const publicKeys = new Set(["library_name", "default_loan_days", "theme_preset", "theme_mode", "map_entrance", "room_dimensions", "volume_notation_rules", "ignored_missing_volumes", "book_display_layout", "default_wall_thickness_cm", "default_shelf_thickness_cm", "default_cabinet_height_cm"]);
     const out: Record<string, unknown> = {};
     const hasApiKey = hasConfiguredAiKeys(db);
     for (const r of rows) {
@@ -409,7 +413,7 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
     if ("theme_preset" in body || "theme_mode" in body) {
       saveUiPrefs(DATA_DIR, getThemeSnapshot());
     }
-    if (["library_name", "default_loan_days", "map_entrance", "room_dimensions", "volume_notation_rules", "ignored_missing_volumes", "book_display_layout"].some((k) => k in body)) {
+    if (["library_name", "default_loan_days", "map_entrance", "room_dimensions", "volume_notation_rules", "ignored_missing_volumes", "book_display_layout", "default_wall_thickness_cm", "default_shelf_thickness_cm", "default_cabinet_height_cm"].some((k) => k in body)) {
       void syncService?.pushLibraryMeta(true).catch(() => {});
     }
     res.json({ ok: true });
@@ -427,18 +431,22 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
   });
 
   app.post("/api/cabinets", requireAdmin, (req, res) => {
-    const { code, main_subject = "", shelves_count = 5, x = 60, y = 60, width = 160, height = 64, width_cm = null, depth_cm = null, rotation = 0 } = req.body || {};
+    const { code, main_subject = "", shelves_count = 5, x = 60, y = 60, width = 160, height = 64, width_cm = null, depth_cm = null, height_cm = null, wall_thickness_cm = null, shelf_thickness_cm = null, internal_dividers = 0, rotation = 0 } = req.body || {};
     if (!code || !String(code).trim()) {
       return res.status(400).json({ error: "יש להזין קוד ארון" });
     }
     const parsedWidthCm = width_cm != null && width_cm !== "" && Number(width_cm) > 0 ? Number(width_cm) : null;
     const parsedDepthCm = depth_cm != null && depth_cm !== "" && Number(depth_cm) > 0 ? Number(depth_cm) : null;
+    const parsedHeightCm = height_cm != null && height_cm !== "" && Number(height_cm) > 0 ? Number(height_cm) : null;
+    const parsedWallThick = wall_thickness_cm != null && wall_thickness_cm !== "" && Number(wall_thickness_cm) >= 0 ? Number(wall_thickness_cm) : null;
+    const parsedShelfThick = shelf_thickness_cm != null && shelf_thickness_cm !== "" && Number(shelf_thickness_cm) >= 0 ? Number(shelf_thickness_cm) : null;
+    const parsedDividers = Math.max(0, Math.min(20, Math.round(Number(internal_dividers) || 0)));
     try {
       const now = new Date().toISOString();
       const syncId = newSyncId();
       const info = db.run(
-        `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, rotation, sync_id, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, rotation, sync_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         String(code).trim(),
         String(main_subject).trim(),
         Math.max(1, Math.min(30, Number(shelves_count) || 5)),
@@ -448,6 +456,10 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
         Math.max(8, Number(height) || 64),
         parsedWidthCm,
         parsedDepthCm,
+        parsedHeightCm,
+        parsedWallThick,
+        parsedShelfThick,
+        parsedDividers,
         Number(rotation) || 0,
         syncId,
         now
@@ -469,11 +481,24 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
     db.transaction(() => {
       for (const c of items) {
         const cabId = Number(c.id);
+        const existingCab = db.get<{
+          sync_id: string;
+          width_cm: number | null;
+          depth_cm: number | null;
+          height_cm: number | null;
+          wall_thickness_cm: number | null;
+          shelf_thickness_cm: number | null;
+          internal_dividers: number;
+        }>("SELECT sync_id, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers FROM cabinets WHERE id = ?", cabId);
         const wCm = c.width_cm != null && c.width_cm !== "" && Number(c.width_cm) > 0 ? Number(c.width_cm) : null;
         const dCm = c.depth_cm != null && c.depth_cm !== "" && Number(c.depth_cm) > 0 ? Number(c.depth_cm) : null;
+        const hCm = "height_cm" in c ? (c.height_cm != null && c.height_cm !== "" && Number(c.height_cm) > 0 ? Number(c.height_cm) : null) : (existingCab?.height_cm ?? null);
+        const wallThick = "wall_thickness_cm" in c ? (c.wall_thickness_cm != null && c.wall_thickness_cm !== "" && Number(c.wall_thickness_cm) >= 0 ? Number(c.wall_thickness_cm) : null) : (existingCab?.wall_thickness_cm ?? null);
+        const shelfThick = "shelf_thickness_cm" in c ? (c.shelf_thickness_cm != null && c.shelf_thickness_cm !== "" && Number(c.shelf_thickness_cm) >= 0 ? Number(c.shelf_thickness_cm) : null) : (existingCab?.shelf_thickness_cm ?? null);
+        const dividers = "internal_dividers" in c ? Math.max(0, Math.min(20, Math.round(Number(c.internal_dividers) || 0))) : (existingCab?.internal_dividers ?? 0);
         db.run(
           `UPDATE cabinets
-           SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = COALESCE(?, width_cm), depth_cm = COALESCE(?, depth_cm), rotation = ?, updated_at = ?
+           SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = COALESCE(?, width_cm), depth_cm = COALESCE(?, depth_cm), height_cm = ?, wall_thickness_cm = ?, shelf_thickness_cm = ?, internal_dividers = ?, rotation = ?, updated_at = ?
            WHERE id = ?`,
           String(c.code || "").trim(),
           String(c.main_subject || "").trim(),
@@ -484,12 +509,15 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
           Math.max(8, Number(c.height) || 60),
           wCm,
           dCm,
+          hCm,
+          wallThick,
+          shelfThick,
+          dividers,
           Number(c.rotation) || 0,
           now,
           cabId
         );
-        const row = db.get<{ sync_id: string }>("SELECT sync_id FROM cabinets WHERE id = ?", cabId);
-        if (row?.sync_id) enqueueSyncOutbox(db, "cabinet", row.sync_id, "upsert", { id: cabId });
+        if (existingCab?.sync_id) enqueueSyncOutbox(db, "cabinet", existingCab.sync_id, "upsert", { id: cabId });
       }
     });
     res.json({ ok: true });
@@ -497,17 +525,21 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
 
   app.put("/api/cabinets/:id", requireAdmin, (req, res) => {
     const id = Number(req.params.id);
-    const { code, main_subject = "", shelves_count = 5, x = 60, y = 60, width = 160, height = 64, width_cm, depth_cm, rotation = 0 } = req.body || {};
+    const { code, main_subject = "", shelves_count = 5, x = 60, y = 60, width = 160, height = 64, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, rotation = 0 } = req.body || {};
     if (!code || !String(code).trim()) {
       return res.status(400).json({ error: "יש להזין קוד ארון" });
     }
-    const existingCab = db.get<{ width_cm: number | null; depth_cm: number | null }>("SELECT width_cm, depth_cm FROM cabinets WHERE id = ?", id);
+    const existingCab = db.get<{ width_cm: number | null; depth_cm: number | null; height_cm: number | null; wall_thickness_cm: number | null; shelf_thickness_cm: number | null; internal_dividers: number }>("SELECT width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers FROM cabinets WHERE id = ?", id);
     const parsedWidthCm = width_cm !== undefined ? (width_cm != null && width_cm !== "" && Number(width_cm) > 0 ? Number(width_cm) : null) : existingCab?.width_cm ?? null;
     const parsedDepthCm = depth_cm !== undefined ? (depth_cm != null && depth_cm !== "" && Number(depth_cm) > 0 ? Number(depth_cm) : null) : existingCab?.depth_cm ?? null;
+    const parsedHeightCm = height_cm !== undefined ? (height_cm != null && height_cm !== "" && Number(height_cm) > 0 ? Number(height_cm) : null) : existingCab?.height_cm ?? null;
+    const parsedWallThick = wall_thickness_cm !== undefined ? (wall_thickness_cm != null && wall_thickness_cm !== "" && Number(wall_thickness_cm) >= 0 ? Number(wall_thickness_cm) : null) : existingCab?.wall_thickness_cm ?? null;
+    const parsedShelfThick = shelf_thickness_cm !== undefined ? (shelf_thickness_cm != null && shelf_thickness_cm !== "" && Number(shelf_thickness_cm) >= 0 ? Number(shelf_thickness_cm) : null) : existingCab?.shelf_thickness_cm ?? null;
+    const parsedDividers = internal_dividers !== undefined ? Math.max(0, Math.min(20, Math.round(Number(internal_dividers) || 0))) : (existingCab?.internal_dividers ?? 0);
     try {
       const now = new Date().toISOString();
       db.run(
-        `UPDATE cabinets SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = ?, depth_cm = ?, rotation = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE cabinets SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = ?, depth_cm = ?, height_cm = ?, wall_thickness_cm = ?, shelf_thickness_cm = ?, internal_dividers = ?, rotation = ?, updated_at = ? WHERE id = ?`,
         String(code).trim(),
         String(main_subject).trim(),
         Math.max(1, Math.min(30, Number(shelves_count) || 5)),
@@ -517,6 +549,10 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
         Math.max(8, Number(height) || 64),
         parsedWidthCm,
         parsedDepthCm,
+        parsedHeightCm,
+        parsedWallThick,
+        parsedShelfThick,
+        parsedDividers,
         Number(rotation) || 0,
         now,
         id
@@ -563,8 +599,8 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
 
     db.transaction(() => {
       const info = db.run(
-        `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, rotation, sync_id, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, rotation, sync_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         newCode,
         String(orig.main_subject || ""),
         Math.max(1, Number(orig.shelves_count) || 5),
@@ -574,6 +610,10 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
         Math.max(8, Number(orig.height) || 64),
         orig.width_cm != null ? Number(orig.width_cm) : null,
         orig.depth_cm != null ? Number(orig.depth_cm) : null,
+        orig.height_cm != null ? Number(orig.height_cm) : null,
+        orig.wall_thickness_cm != null ? Number(orig.wall_thickness_cm) : null,
+        orig.shelf_thickness_cm != null ? Number(orig.shelf_thickness_cm) : null,
+        orig.internal_dividers != null ? Math.max(0, Math.round(Number(orig.internal_dividers))) : 0,
         Number(orig.rotation) || 0,
         cabSyncId,
         now
@@ -595,12 +635,15 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
             nextNum++;
             const bSyncId = newSyncId();
             const tagsArr = parseTags(b.tags);
+            const dupBookAuthors = resolveBookAuthors({ author: String(b.author || ""), authors_json: String(b.authors_json || "[]") });
+            const dupBookAuthorsJson = serializeAuthorsJson(dupBookAuthors);
             const norm = buildNormalizedBookSearch([
               code,
               String(b.title || ""),
               String(b.set_name || ""),
               String(b.sub_series || ""),
               String(b.author || ""),
+              ...dupBookAuthors,
               String(b.volume || ""),
               String(b.coverage_range || ""),
               String(b.publisher || ""),
@@ -611,14 +654,15 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
               String(b.notes || ""),
             ]);
             db.run(
-              `INSERT INTO books (barcode, title, set_name, sub_series, set_global_number, author, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 0, ?, ?, ?, ?, 'assigned', ?, ?)`,
+              `INSERT INTO books (barcode, title, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 0, ?, ?, ?, ?, 'assigned', ?, ?)`,
               code,
               String(b.title || ""),
               String(b.set_name || ""),
               String(b.sub_series || ""),
               b.set_global_number != null ? Number(b.set_global_number) : null,
               String(b.author || ""),
+              dupBookAuthorsJson,
               String(b.volume || ""),
               String(b.coverage_range || ""),
               String(b.publisher || ""),
@@ -703,12 +747,15 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
           nextNum++;
           const bSyncId = newSyncId();
           const tagsArr = parseTags(b.tags);
+          const copyBookAuthors = resolveBookAuthors({ author: String(b.author || ""), authors_json: String(b.authors_json || "[]") });
+          const copyBookAuthorsJson = serializeAuthorsJson(copyBookAuthors);
           const norm = buildNormalizedBookSearch([
             code,
             String(b.title || ""),
             String(b.set_name || ""),
             String(b.sub_series || ""),
             String(b.author || ""),
+            ...copyBookAuthors,
             String(b.volume || ""),
             String(b.coverage_range || ""),
             String(b.publisher || ""),
@@ -719,14 +766,15 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
             String(b.notes || ""),
           ]);
           db.run(
-            `INSERT INTO books (barcode, title, set_name, sub_series, set_global_number, author, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 0, ?, ?, ?, ?, 'assigned', ?, ?)`,
+            `INSERT INTO books (barcode, title, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 0, ?, ?, ?, ?, 'assigned', ?, ?)`,
             code,
             String(b.title || ""),
             String(b.set_name || ""),
             String(b.sub_series || ""),
             b.set_global_number != null ? Number(b.set_global_number) : null,
             String(b.author || ""),
+            copyBookAuthorsJson,
             String(b.volume || ""),
             String(b.coverage_range || ""),
             String(b.publisher || ""),
@@ -791,6 +839,7 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
         return {
           ...rest,
           tagsList: parseTags(book.tags),
+          authorsList: resolveBookAuthors({ author: String(book.author || ""), authors_json: String(book.authors_json || "[]") }),
           searchScore: score,
           matchHint,
         };
@@ -837,6 +886,7 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
           return {
             ...rest,
             tagsList: parseTags(book.tags),
+            authorsList: resolveBookAuthors({ author: String(book.author || ""), authors_json: String(book.authors_json || "[]") }),
             searchScore: score,
             matchHint,
           };
@@ -852,6 +902,7 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
       return {
         ...rest,
         tagsList: parseTags(book.tags),
+        authorsList: resolveBookAuthors({ author: String(book.author || ""), authors_json: String(book.authors_json || "[]") }),
         searchScore: score,
         matchHint,
       };
@@ -895,6 +946,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
       sub_series = "",
       set_global_number = null,
       author = "",
+      authors,
       volume = "",
       coverage_range = "",
       publisher = "",
@@ -943,6 +995,11 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
     }
     const now = new Date().toISOString();
     const tagsArr = parseTags(tags);
+    const postAuthors = Array.isArray(authors)
+      ? normalizeAuthorsList(authors)
+      : resolveBookAuthors({ author: String(author || "") });
+    const postAuthorsJson = serializeAuthorsJson(postAuthors);
+    const postAuthorDisplay = joinAuthorsDisplay(postAuthors) || String(author || "").trim();
     const createdBarcodes: string[] = [];
 
     db.transaction(() => {
@@ -956,11 +1013,11 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
           nextNum++;
         }
         const syncId = newSyncId();
-        const norm = buildNormalizedBookSearch([code, title, cleanSetName, cleanSubSeries, author, finalVolume, normalizedCov, publisher, pub_year, edition, category, tagsArr.join(" "), notes]);
+        const norm = buildNormalizedBookSearch([code, title, cleanSetName, cleanSubSeries, postAuthorDisplay, ...postAuthors, finalVolume, normalizedCov, publisher, pub_year, edition, category, tagsArr.join(" "), notes]);
         db.run(
-          `INSERT INTO books (barcode, title, set_name, sub_series, set_global_number, author, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
-          code, title.trim(), cleanSetName, cleanSubSeries, parsedGlobalNum, String(author).trim(), finalVolume, normalizedCov, String(publisher).trim(),
+          `INSERT INTO books (barcode, title, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
+          code, title.trim(), cleanSetName, cleanSubSeries, parsedGlobalNum, postAuthorDisplay, postAuthorsJson, finalVolume, normalizedCov, String(publisher).trim(),
           String(pub_year).trim(), String(edition).trim(),
           String(category).trim(), JSON.stringify(tagsArr), norm, cabinet_id ? Number(cabinet_id) : null,
           shelf_number ? Number(shelf_number) : null, String(notes).trim(), status, now,
@@ -976,7 +1033,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
 
     const cfg = getAiConfig(db);
     if (cfg.hasAnyKey && createdBarcodes.length > 0) {
-      const embText = buildBookEmbeddingText({ title, set_name, sub_series, coverage_range, author, volume, publisher, pub_year, edition, category, tags: tagsArr, notes });
+      const embText = buildBookEmbeddingText({ title, set_name, sub_series, coverage_range, author: postAuthorDisplay, authors: postAuthors, volume, publisher, pub_year, edition, category, tags: tagsArr, notes });
       void generateTextEmbedding(db, embText)
         .then((vec) => {
           const blob = float32ToBlob(vec);
@@ -1005,7 +1062,8 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
       set_name = existing.set_name || "",
       sub_series = existing.sub_series || "",
       set_global_number = existing.set_global_number ?? null,
-      author = existing.author,
+      author,
+      authors,
       volume = existing.volume,
       coverage_range = existing.coverage_range || "",
       publisher = existing.publisher,
@@ -1045,13 +1103,22 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
     }
     const now = new Date().toISOString();
 
+    const putAuthors = Array.isArray(authors)
+      ? normalizeAuthorsList(authors)
+      : author !== undefined
+      ? resolveBookAuthors({ author: String(author ?? "") })
+      : resolveBookAuthors({ author: String(existing.author || ""), authors_json: String(existing.authors_json || "[]") });
+    const putAuthorsJson = serializeAuthorsJson(putAuthors);
+    const putAuthorDisplay = joinAuthorsDisplay(putAuthors) || (author !== undefined ? String(author ?? "").trim() : String(existing.author || "").trim());
+
     const tagsArr = tags !== undefined ? parseTags(tags) : parseTags(existing.tags);
     const norm = buildNormalizedBookSearch([
       barcode,
       String(title),
       cleanSetName,
       cleanSubSeries,
-      String(author),
+      putAuthorDisplay,
+      ...putAuthors,
       finalVolume,
       normalizedCov,
       String(publisher),
@@ -1064,13 +1131,14 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
 
     db.run(
       `UPDATE books
-       SET title = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, pages_count = ?, barcode_status = ?, updated_at = ?
+       SET title = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, pages_count = ?, barcode_status = ?, updated_at = ?
        WHERE barcode = ?`,
       String(title).trim(),
       cleanSetName,
       cleanSubSeries,
       parsedGlobalNum,
-      String(author).trim(),
+      putAuthorDisplay,
+      putAuthorsJson,
       finalVolume,
       normalizedCov,
       String(publisher).trim(),
@@ -1103,7 +1171,8 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
         set_name: cleanSetName,
         sub_series: cleanSubSeries,
         coverage_range: normalizedCov,
-        author: String(author),
+        author: putAuthorDisplay,
+        authors: putAuthors,
         volume: finalVolume,
         publisher: String(publisher),
         pub_year: String(pub_year),
@@ -1231,6 +1300,11 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
     };
 
     const author = pickFrequent("author");
+    const matchedAuthRow = rows.find((r) => String(r.author || "").trim() === author) || rows[0];
+    const setAuthors = resolveBookAuthors({
+      author: String(matchedAuthRow?.author || author || ""),
+      authors_json: String(matchedAuthRow?.authors_json || "[]"),
+    });
     const publisher = pickFrequent("publisher");
     const pub_year = pickFrequent("pub_year");
     const edition = pickFrequent("edition");
@@ -1259,6 +1333,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
         count: rows.length,
         status: canonicalStatus,
         author,
+        authors: setAuthors,
         publisher,
         pub_year,
         edition,
@@ -1418,7 +1493,15 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
                 ? Math.round(Number(fields.set_global_number))
                 : null)
             : (existing.set_global_number != null ? Number(existing.set_global_number) : null);
-        const nextAuthor = "author" in fields ? String(fields.author ?? "").trim() : String(existing.author || "");
+        const nextAuthorsArr = "authors" in fields && Array.isArray(fields.authors)
+          ? normalizeAuthorsList(fields.authors)
+          : "author" in fields
+          ? resolveBookAuthors({ author: String(fields.author ?? "").trim() })
+          : resolveBookAuthors({ author: String(existing.author || ""), authors_json: String(existing.authors_json || "[]") });
+        const nextAuthorsJson = serializeAuthorsJson(nextAuthorsArr);
+        const nextAuthor = "authors" in fields || "author" in fields
+          ? joinAuthorsDisplay(nextAuthorsArr)
+          : String(existing.author || "");
         let nextVolume = "volume" in fields ? String(fields.volume ?? "").trim() : String(existing.volume || "");
         const prefUnit = nextSetName ? resolvePreferredCoverageUnitForSet(db, nextSetName) : "any";
         const nextCoverage =
@@ -1470,6 +1553,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
           nextSetName,
           nextSubSeries,
           nextAuthor,
+          ...nextAuthorsArr,
           nextVolume,
           nextCoverage,
           nextPublisher,
@@ -1482,13 +1566,14 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
 
         db.run(
           `UPDATE books
-           SET title = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, pages_count = ?, updated_at = ?
+           SET title = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, pages_count = ?, updated_at = ?
            WHERE barcode = ?`,
           nextTitle || String(existing.title || ""),
           nextSetName,
           nextSubSeries,
           nextGlobalNum,
           nextAuthor,
+          nextAuthorsJson,
           nextVolume,
           nextCoverage,
           nextPublisher,

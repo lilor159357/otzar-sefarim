@@ -4,11 +4,13 @@ import type { CabinetRow, MapEntrance, RoomDimensions, ShelvingReport } from "..
 import { adaptCabinetsToCanvas, DEFAULT_ENTRANCE, EntranceMarker, getRoomCanvasSize, getSourceCanvasForCabinets, MAP_HEIGHT, MAP_WIDTH } from "./LibraryMap2D.tsx";
 import { SmartShelfOrganizerModal } from "./SmartShelfOrganizerModal.tsx";
 import { useStrings } from "../lib/stringsContext.tsx";
+import { computeCabinetCapacityMetrics, type CabinetCapacityDefaults } from "../lib/torahUtils.ts";
 
 interface MapEditorModuleProps {
   cabinets: CabinetRow[];
   entrance?: MapEntrance;
   roomDimensions?: RoomDimensions;
+  thicknessDefaults?: CabinetCapacityDefaults;
   onReload: () => Promise<void>;
 }
 
@@ -92,8 +94,8 @@ function clampRotatedCabinet(c: { width: number; height: number; rotation?: numb
   const clampedCx = Math.max(minCx, Math.min(maxCx, targetCx));
   const clampedCy = Math.max(minCy, Math.min(maxCy, targetCy));
   return {
-    x: Math.round(clampedCx - c.width / 2),
-    y: Math.round(clampedCy - c.height / 2),
+    x: Math.round((clampedCx - c.width / 2) * 10) / 10,
+    y: Math.round((clampedCy - c.height / 2) * 10) / 10,
   };
 }
 
@@ -302,7 +304,83 @@ function getHandleCursor(dir: ResizeDir, rotation: number): string {
   return "nwse-resize";
 }
 
-export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entrance, roomDimensions, onReload }) => {
+interface NeighborGapInfo {
+  cabinetId: number;
+  cabinetCode: string;
+  gapPx: number;
+  lineX1: number;
+  lineY1: number;
+  lineX2: number;
+  lineY2: number;
+  bounds: CabBounds;
+}
+
+interface SelectedMeasurements {
+  wallLeftPx: number;
+  wallRightPx: number;
+  wallTopPx: number;
+  wallBottomPx: number;
+  bounds: CabBounds;
+  neighborLeft: NeighborGapInfo | null;
+  neighborRight: NeighborGapInfo | null;
+  neighborTop: NeighborGapInfo | null;
+  neighborBottom: NeighborGapInfo | null;
+}
+
+function computeSelectedMeasurements(
+  sel: CabinetRow,
+  others: CabinetRow[],
+  roomBounds: RoomBounds
+): SelectedMeasurements {
+  const bS = getCabBounds(sel);
+  const cleanZero = (v: number) => (Math.abs(v) < 0.15 ? 0 : Math.max(0, v));
+  const wallLeftPx = cleanZero(bS.left - roomBounds.minX);
+  const wallRightPx = cleanZero(roomBounds.maxX - bS.right);
+  const wallTopPx = cleanZero(bS.top - roomBounds.minY);
+  const wallBottomPx = cleanZero(roomBounds.maxY - bS.bottom);
+  let neighborLeft: NeighborGapInfo | null = null;
+  let neighborRight: NeighborGapInfo | null = null;
+  let neighborTop: NeighborGapInfo | null = null;
+  let neighborBottom: NeighborGapInfo | null = null;
+  for (const o of others) {
+    const bO = getCabBounds(o);
+    const overlapY = Math.min(bS.bottom, bO.bottom) - Math.max(bS.top, bO.top) > 1;
+    if (overlapY) {
+      const midY = (Math.max(bS.top, bO.top) + Math.min(bS.bottom, bO.bottom)) / 2;
+      if (bO.right <= bS.left + 0.5) {
+        const gapPx = cleanZero(bS.left - bO.right);
+        if (!neighborLeft || gapPx < neighborLeft.gapPx) {
+          neighborLeft = { cabinetId: o.id, cabinetCode: o.code, gapPx, lineX1: bO.right, lineY1: midY, lineX2: bS.left, lineY2: midY, bounds: bO };
+        }
+      }
+      if (bO.left >= bS.right - 0.5) {
+        const gapPx = cleanZero(bO.left - bS.right);
+        if (!neighborRight || gapPx < neighborRight.gapPx) {
+          neighborRight = { cabinetId: o.id, cabinetCode: o.code, gapPx, lineX1: bS.right, lineY1: midY, lineX2: bO.left, lineY2: midY, bounds: bO };
+        }
+      }
+    }
+    const overlapX = Math.min(bS.right, bO.right) - Math.max(bS.left, bO.left) > 1;
+    if (overlapX) {
+      const midX = (Math.max(bS.left, bO.left) + Math.min(bS.right, bO.right)) / 2;
+      if (bO.bottom <= bS.top + 0.5) {
+        const gapPx = cleanZero(bS.top - bO.bottom);
+        if (!neighborTop || gapPx < neighborTop.gapPx) {
+          neighborTop = { cabinetId: o.id, cabinetCode: o.code, gapPx, lineX1: midX, lineY1: bO.bottom, lineX2: midX, lineY2: bS.top, bounds: bO };
+        }
+      }
+      if (bO.top >= bS.bottom - 0.5) {
+        const gapPx = cleanZero(bO.top - bS.bottom);
+        if (!neighborBottom || gapPx < neighborBottom.gapPx) {
+          neighborBottom = { cabinetId: o.id, cabinetCode: o.code, gapPx, lineX1: midX, lineY1: bS.bottom, lineX2: midX, lineY2: bO.top, bounds: bO };
+        }
+      }
+    }
+  }
+  return { wallLeftPx, wallRightPx, wallTopPx, wallBottomPx, bounds: bS, neighborLeft, neighborRight, neighborTop, neighborBottom };
+}
+
+export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entrance, roomDimensions, thicknessDefaults, onReload }) => {
   const { t } = useStrings();
   const initialRoom: RoomDimensions = {
     width_m: Number(roomDimensions?.width_m) > 0 ? Number(roomDimensions?.width_m) : 8,
@@ -320,7 +398,14 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
   const [cabShelvesInput, setCabShelvesInput] = useState<string>("");
   const [cabWidthInput, setCabWidthInput] = useState<string>("");
   const [cabDepthInput, setCabDepthInput] = useState<string>("");
-  const editingCabFieldRef = useRef<"shelves" | "width" | "depth" | null>(null);
+  const [cabWallThickInput, setCabWallThickInput] = useState<string>("");
+  const [cabShelfThickInput, setCabShelfThickInput] = useState<string>("");
+  const [cabHeightInput, setCabHeightInput] = useState<string>("");
+  const [cabDividersInput, setCabDividersInput] = useState<string>("");
+  const editingCabFieldRef = useRef<"shelves" | "width" | "depth" | "wall_thick" | "shelf_thick" | "height" | "dividers" | null>(null);
+  const [showRulers, setShowRulers] = useState<boolean>(true);
+  const [distInputs, setDistInputs] = useState({ left: "", right: "", top: "", bottom: "", nLeft: "", nRight: "", nTop: "", nBottom: "" });
+  const editingDistFieldRef = useRef<keyof typeof distInputs | null>(null);
   const cabinetFrameRef = useRef<{ w: number; h: number }>({ w: initialTargetCanvas.canvasW, h: initialTargetCanvas.canvasH });
   const [selectedId, setSelectedId] = useState<number | null>(cabinets[0]?.id ?? null);
   const [saving, setSaving] = useState(false);
@@ -429,7 +514,19 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
         : Math.round((selectedCab.height / pxPerCm) * 10) / 10;
       setCabDepthInput(String(dVal));
     }
-  }, [selectedCab?.id, selectedCab?.shelves_count, selectedCab?.width_cm, selectedCab?.depth_cm, selectedCab?.width, selectedCab?.height, pxPerCm]);
+    if (editingCabFieldRef.current !== "wall_thick") {
+      setCabWallThickInput(selectedCab.wall_thickness_cm != null ? String(selectedCab.wall_thickness_cm) : "");
+    }
+    if (editingCabFieldRef.current !== "shelf_thick") {
+      setCabShelfThickInput(selectedCab.shelf_thickness_cm != null ? String(selectedCab.shelf_thickness_cm) : "");
+    }
+    if (editingCabFieldRef.current !== "height") {
+      setCabHeightInput(selectedCab.height_cm != null ? String(selectedCab.height_cm) : "");
+    }
+    if (editingCabFieldRef.current !== "dividers") {
+      setCabDividersInput(String(selectedCab.internal_dividers ?? 0));
+    }
+  }, [selectedCab?.id, selectedCab?.shelves_count, selectedCab?.width_cm, selectedCab?.depth_cm, selectedCab?.wall_thickness_cm, selectedCab?.shelf_thickness_cm, selectedCab?.height_cm, selectedCab?.internal_dividers, selectedCab?.width, selectedCab?.height, pxPerCm]);
 
   const applyDraftRoomDimensions = (nextRoom: RoomDimensions) => {
     const nextCanvas = getRoomCanvasSize(nextRoom);
@@ -897,6 +994,68 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
     }
   };
 
+  const selectedMeasurements = React.useMemo(() => {
+    if (!selectedCab) return null;
+    return computeSelectedMeasurements(selectedCab, draftCabinets.filter((c) => c.id !== selectedCab.id), roomBounds);
+  }, [selectedCab, draftCabinets, roomBounds.minX, roomBounds.maxX, roomBounds.minY, roomBounds.maxY]);
+
+  const formatCmFromPx = (px: number) => {
+    const cm = Math.round((Math.max(0, px) / pxPerCm) * 10) / 10;
+    return cm < 0.05 ? "0" : String(cm);
+  };
+
+  useEffect(() => {
+    if (!selectedMeasurements) {
+      setDistInputs({ left: "", right: "", top: "", bottom: "", nLeft: "", nRight: "", nTop: "", nBottom: "" });
+      return;
+    }
+    setDistInputs((prev) => ({
+      left: editingDistFieldRef.current === "left" ? prev.left : formatCmFromPx(selectedMeasurements.wallLeftPx),
+      right: editingDistFieldRef.current === "right" ? prev.right : formatCmFromPx(selectedMeasurements.wallRightPx),
+      top: editingDistFieldRef.current === "top" ? prev.top : formatCmFromPx(selectedMeasurements.wallTopPx),
+      bottom: editingDistFieldRef.current === "bottom" ? prev.bottom : formatCmFromPx(selectedMeasurements.wallBottomPx),
+      nLeft: editingDistFieldRef.current === "nLeft" ? prev.nLeft : selectedMeasurements.neighborLeft ? formatCmFromPx(selectedMeasurements.neighborLeft.gapPx) : "",
+      nRight: editingDistFieldRef.current === "nRight" ? prev.nRight : selectedMeasurements.neighborRight ? formatCmFromPx(selectedMeasurements.neighborRight.gapPx) : "",
+      nTop: editingDistFieldRef.current === "nTop" ? prev.nTop : selectedMeasurements.neighborTop ? formatCmFromPx(selectedMeasurements.neighborTop.gapPx) : "",
+      nBottom: editingDistFieldRef.current === "nBottom" ? prev.nBottom : selectedMeasurements.neighborBottom ? formatCmFromPx(selectedMeasurements.neighborBottom.gapPx) : "",
+    }));
+  }, [selectedMeasurements, pxPerCm]);
+
+  const commitDistanceInput = (field: keyof typeof distInputs) => {
+    editingDistFieldRef.current = null;
+    if (!selectedCab || !selectedMeasurements) return;
+    const raw = distInputs[field].trim();
+    if (raw === "") {
+      setDistInputs((p) => ({
+        ...p,
+        [field]:
+          field === "left" ? formatCmFromPx(selectedMeasurements.wallLeftPx) :
+          field === "right" ? formatCmFromPx(selectedMeasurements.wallRightPx) :
+          field === "top" ? formatCmFromPx(selectedMeasurements.wallTopPx) :
+          field === "bottom" ? formatCmFromPx(selectedMeasurements.wallBottomPx) :
+          field === "nLeft" && selectedMeasurements.neighborLeft ? formatCmFromPx(selectedMeasurements.neighborLeft.gapPx) :
+          field === "nRight" && selectedMeasurements.neighborRight ? formatCmFromPx(selectedMeasurements.neighborRight.gapPx) :
+          field === "nTop" && selectedMeasurements.neighborTop ? formatCmFromPx(selectedMeasurements.neighborTop.gapPx) :
+          field === "nBottom" && selectedMeasurements.neighborBottom ? formatCmFromPx(selectedMeasurements.neighborBottom.gapPx) : "",
+      }));
+      return;
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed < 0) return;
+    const dPx = parsed * pxPerCm;
+    const bS = selectedMeasurements.bounds;
+    let targetX = selectedCab.x;
+    let targetY = selectedCab.y;
+    if (field === "left") targetX = roomBounds.minX + dPx + bS.effW / 2 - selectedCab.width / 2;
+    else if (field === "right") targetX = roomBounds.maxX - dPx - bS.effW / 2 - selectedCab.width / 2;
+    else if (field === "top") targetY = roomBounds.minY + dPx + bS.effH / 2 - selectedCab.height / 2;
+    else if (field === "bottom") targetY = roomBounds.maxY - dPx - bS.effH / 2 - selectedCab.height / 2;
+    else if (field === "nLeft" && selectedMeasurements.neighborLeft) targetX = selectedMeasurements.neighborLeft.bounds.right + dPx + bS.effW / 2 - selectedCab.width / 2;
+    else if (field === "nRight" && selectedMeasurements.neighborRight) targetX = selectedMeasurements.neighborRight.bounds.left - dPx - bS.effW / 2 - selectedCab.width / 2;
+    else if (field === "nTop" && selectedMeasurements.neighborTop) targetY = selectedMeasurements.neighborTop.bounds.bottom + dPx + bS.effH / 2 - selectedCab.height / 2;
+    else if (field === "nBottom" && selectedMeasurements.neighborBottom) targetY = selectedMeasurements.neighborBottom.bounds.top - dPx - bS.effH / 2 - selectedCab.height / 2;
+    updateSelectedField({ x: targetX, y: targetY });
+  };
   const roomWidthM = Math.max(1, Number(draftRoom.width_m) || 8);
   const roomLengthM = Math.max(1, Number(draftRoom.length_m) || 6);
   const roomAreaSqm = Math.round(roomWidthM * roomLengthM * 100) / 100;
@@ -1047,6 +1206,11 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
             />
             <Magnet className="w-3.5 h-3.5" />
             <span>מגנט והפרדת ארונות (SNAP)</span>
+          </label>
+          <label className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer select-none ${showRulers ? "border-sky-600 bg-sky-500/10 text-sky-700 dark:text-sky-300" : "border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text-muted)]"}`}>
+            <input type="checkbox" checked={showRulers} onChange={(e) => setShowRulers(e.target.checked)} className="rounded accent-sky-600" />
+            <Ruler className="w-3.5 h-3.5" />
+            <span>מידות ומרחקים</span>
           </label>
           <button
             type="button"
@@ -1320,6 +1484,40 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                 className="pointer-events-none"
               />
             ))}
+            {/* Distance Rulers Overlay (Wall & Neighbor Clearances from Rotated Bounds) */}
+            {showRulers && selectedMeasurements && (() => {
+              const b = selectedMeasurements.bounds;
+              const renderDimLine = (key: string, x1: number, y1: number, x2: number, y2: number, pxDist: number, color: string, prefix?: string) => {
+                const cmStr = formatCmFromPx(pxDist);
+                const label = prefix ? `${prefix}: ${cmStr} ס״מ` : `${cmStr} ס״מ`;
+                const mx = (x1 + x2) / 2;
+                const my = (y1 + y2) / 2;
+                const boxW = Math.max(36, label.length * 5.6 + 8);
+                const boxH = 15;
+                const clampedMx = Math.max(roomBounds.minX + boxW / 2 + 2, Math.min(roomBounds.maxX - boxW / 2 - 2, mx));
+                const clampedMy = Math.max(roomBounds.minY + boxH / 2 + 2, Math.min(roomBounds.maxY - boxH / 2 - 2, my));
+                return (
+                  <g key={key} className="pointer-events-none">
+                    {pxDist >= 0.5 && (
+                      <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={color} strokeWidth="1.2" strokeDasharray="3 3" strokeOpacity="0.9" />
+                    )}
+                    <rect x={clampedMx - boxW / 2} y={clampedMy - boxH / 2} width={boxW} height={boxH} rx="3" fill="var(--otzar-bg)" fillOpacity="0.92" stroke={color} strokeWidth="0.7" />
+                    <text x={clampedMx} y={clampedMy + 3.2} textAnchor="middle" fontSize="9.5" fontWeight="700" fill={color} className="tabular-nums">{label}</text>
+                  </g>
+                );
+              };
+              const linesToRender: React.ReactNode[] = [
+                renderDimLine("wall-left", roomBounds.minX, b.cy, b.left, b.cy, selectedMeasurements.wallLeftPx, "#ea580c"),
+                renderDimLine("wall-right", b.right, b.cy, roomBounds.maxX, b.cy, selectedMeasurements.wallRightPx, "#ea580c"),
+                renderDimLine("wall-top", b.cx, roomBounds.minY, b.cx, b.top, selectedMeasurements.wallTopPx, "#ea580c"),
+                renderDimLine("wall-bottom", b.cx, b.bottom, b.cx, roomBounds.maxY, selectedMeasurements.wallBottomPx, "#ea580c"),
+              ];
+              if (selectedMeasurements.neighborLeft) { const n = selectedMeasurements.neighborLeft; linesToRender.push(renderDimLine("n-left", n.lineX1, n.lineY1, n.lineX2, n.lineY2, n.gapPx, "#0284c7", n.cabinetCode)); }
+              if (selectedMeasurements.neighborRight) { const n = selectedMeasurements.neighborRight; linesToRender.push(renderDimLine("n-right", n.lineX1, n.lineY1, n.lineX2, n.lineY2, n.gapPx, "#0284c7", n.cabinetCode)); }
+              if (selectedMeasurements.neighborTop) { const n = selectedMeasurements.neighborTop; linesToRender.push(renderDimLine("n-top", n.lineX1, n.lineY1, n.lineX2, n.lineY2, n.gapPx, "#0284c7", n.cabinetCode)); }
+              if (selectedMeasurements.neighborBottom) { const n = selectedMeasurements.neighborBottom; linesToRender.push(renderDimLine("n-bottom", n.lineX1, n.lineY1, n.lineX2, n.lineY2, n.gapPx, "#0284c7", n.cabinetCode)); }
+              return <g>{linesToRender}</g>;
+            })()}
           </svg>
         </div>
 
@@ -1461,6 +1659,107 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                     />
                   </div>
                 </div>
+
+                {/* Structural Wall/Shelf Thickness, Optional Height & Dividers */}
+                {(() => {
+                  const effWidthCm = Number(selectedCab.width_cm) > 0 ? Number(selectedCab.width_cm) : Math.round((selectedCab.width / pxPerCm) * 10) / 10;
+                  const liveMetrics = computeCabinetCapacityMetrics({
+                    width_cm: effWidthCm,
+                    height_cm: selectedCab.height_cm,
+                    shelves_count: selectedCab.shelves_count,
+                    wall_thickness_cm: selectedCab.wall_thickness_cm,
+                    shelf_thickness_cm: selectedCab.shelf_thickness_cm,
+                    internal_dividers: selectedCab.internal_dividers,
+                  }, thicknessDefaults);
+                  const defWallLabel = thicknessDefaults?.default_wall_thickness_cm ?? 2;
+                  const defShelfLabel = thicknessDefaults?.default_shelf_thickness_cm ?? 2;
+                  const defHeightLabel = thicknessDefaults?.default_cabinet_height_cm != null && Number(thicknessDefaults.default_cabinet_height_cm) > 0 ? `ברירת מחדל (${thicknessDefaults.default_cabinet_height_cm})` : "לא הוגדר";
+                  return (
+                    <div className="pt-2.5 border-t border-[var(--otzar-border-muted)] space-y-2">
+                      <div className="text-xs font-semibold text-[var(--otzar-text)]">עובי דפנות, מדפים וגובה</div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-medium mb-1">עובי דופן (ס״מ)</label>
+                          <input type="number" min={0} max={30} step="0.5" placeholder={`ברירת מחדל (${defWallLabel})`} value={cabWallThickInput} onFocus={() => { editingCabFieldRef.current = "wall_thick"; }} onChange={(e) => setCabWallThickInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; const raw = cabWallThickInput.trim(); if (raw === "") { updateSelectedField({ wall_thickness_cm: null }); return; } const p = Number(raw); const safe = Number.isFinite(p) && p >= 0 ? Math.min(30, p) : null; setCabWallThickInput(safe != null ? String(safe) : ""); updateSelectedField({ wall_thickness_cm: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium mb-1">עובי מדף (ס״מ)</label>
+                          <input type="number" min={0} max={30} step="0.5" placeholder={`ברירת מחדל (${defShelfLabel})`} value={cabShelfThickInput} onFocus={() => { editingCabFieldRef.current = "shelf_thick"; }} onChange={(e) => setCabShelfThickInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; const raw = cabShelfThickInput.trim(); if (raw === "") { updateSelectedField({ shelf_thickness_cm: null }); return; } const p = Number(raw); const safe = Number.isFinite(p) && p >= 0 ? Math.min(30, p) : null; setCabShelfThickInput(safe != null ? String(safe) : ""); updateSelectedField({ shelf_thickness_cm: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium mb-1">גובה ארון (ס״מ)</label>
+                          <input type="number" min={30} max={500} step="any" placeholder={defHeightLabel} value={cabHeightInput} onFocus={() => { editingCabFieldRef.current = "height"; }} onChange={(e) => setCabHeightInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; const raw = cabHeightInput.trim(); if (raw === "") { updateSelectedField({ height_cm: null }); return; } const p = Number(raw); const safe = Number.isFinite(p) && p >= 20 ? Math.min(500, p) : null; setCabHeightInput(safe != null ? String(safe) : ""); updateSelectedField({ height_cm: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium mb-1">מחיצות פנימיות</label>
+                          <input type="number" min={0} max={20} value={cabDividersInput} onFocus={() => { editingCabFieldRef.current = "dividers"; }} onChange={(e) => setCabDividersInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; const p = Math.round(Number(cabDividersInput)); const safe = Number.isFinite(p) && p >= 0 ? Math.min(20, p) : 0; setCabDividersInput(String(safe)); updateSelectedField({ internal_dividers: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
+                        </div>
+                      </div>
+                      <div className="text-[11px] text-[var(--otzar-text-muted)] tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span>רוחב מדף נטו: <strong className="text-[var(--otzar-text)]">{liveMetrics.usableWidthCm} ס״מ</strong></span>
+                        <span aria-hidden="true">·</span>
+                        <span>גובה פנוי למדף: <strong className="text-[var(--otzar-text)]">{liveMetrics.usableShelfHeightCm != null ? `${liveMetrics.usableShelfHeightCm} ס״מ` : "גובה לא הוגדר"}</strong></span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Exact Distances in cm (Buffered Enter/onBlur Commit) */}
+                {selectedMeasurements && (
+                  <div className="pt-2.5 border-t border-[var(--otzar-border-muted)] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[var(--otzar-text)]">מרחקים מדויקים בס״מ</span>
+                      <span className="text-[10px] text-[var(--otzar-text-muted)]">Enter / יציאה מהשדה</span>
+                    </div>
+                    {overlappingIds.has(selectedCab.id) && (
+                      <div className="p-2 rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/30 dark:border-red-800 text-red-800 dark:text-red-300 text-[11px] flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>חפיפה זמנית עם ארון אחר — הזז מרחק או הפרד כשתסיים.</span>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-2 gap-2">
+                      {([
+                        { key: "left", label: "מקיר שמאל (ס״מ)" },
+                        { key: "right", label: "מקיר ימין (ס״מ)" },
+                        { key: "top", label: "מקיר עליון (ס״מ)" },
+                        { key: "bottom", label: "מקיר תחתון (ס״מ)" },
+                      ] as const).map((f) => (
+                        <div key={f.key}>
+                          <label className="block text-[11px] font-medium mb-1">{f.label}</label>
+                          <input type="number" min={0} step="any" value={distInputs[f.key]} onFocus={() => { editingDistFieldRef.current = f.key; }} onChange={(e) => setDistInputs((p) => ({ ...p, [f.key]: e.target.value }))} onBlur={() => commitDistanceInput(f.key)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitDistanceInput(f.key); (e.target as HTMLInputElement).blur(); } }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
+                        </div>
+                      ))}
+                    </div>
+                    {(selectedMeasurements.neighborLeft || selectedMeasurements.neighborRight || selectedMeasurements.neighborTop || selectedMeasurements.neighborBottom) && (
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        {selectedMeasurements.neighborLeft && (
+                          <div>
+                            <label className="block text-[11px] text-sky-700 dark:text-sky-300 font-medium mb-1">רווח משמאל (ארון {selectedMeasurements.neighborLeft.cabinetCode})</label>
+                            <input type="number" min={0} step="any" value={distInputs.nLeft} onFocus={() => { editingDistFieldRef.current = "nLeft"; }} onChange={(e) => setDistInputs((p) => ({ ...p, nLeft: e.target.value }))} onBlur={() => commitDistanceInput("nLeft")} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitDistanceInput("nLeft"); (e.target as HTMLInputElement).blur(); } }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-sky-300 dark:border-sky-800 bg-[var(--otzar-bg)] tabular-nums" />
+                          </div>
+                        )}
+                        {selectedMeasurements.neighborRight && (
+                          <div>
+                            <label className="block text-[11px] text-sky-700 dark:text-sky-300 font-medium mb-1">רווח מימין (ארון {selectedMeasurements.neighborRight.cabinetCode})</label>
+                            <input type="number" min={0} step="any" value={distInputs.nRight} onFocus={() => { editingDistFieldRef.current = "nRight"; }} onChange={(e) => setDistInputs((p) => ({ ...p, nRight: e.target.value }))} onBlur={() => commitDistanceInput("nRight")} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitDistanceInput("nRight"); (e.target as HTMLInputElement).blur(); } }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-sky-300 dark:border-sky-800 bg-[var(--otzar-bg)] tabular-nums" />
+                          </div>
+                        )}
+                        {selectedMeasurements.neighborTop && (
+                          <div>
+                            <label className="block text-[11px] text-sky-700 dark:text-sky-300 font-medium mb-1">רווח מלמעלה (ארון {selectedMeasurements.neighborTop.cabinetCode})</label>
+                            <input type="number" min={0} step="any" value={distInputs.nTop} onFocus={() => { editingDistFieldRef.current = "nTop"; }} onChange={(e) => setDistInputs((p) => ({ ...p, nTop: e.target.value }))} onBlur={() => commitDistanceInput("nTop")} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitDistanceInput("nTop"); (e.target as HTMLInputElement).blur(); } }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-sky-300 dark:border-sky-800 bg-[var(--otzar-bg)] tabular-nums" />
+                          </div>
+                        )}
+                        {selectedMeasurements.neighborBottom && (
+                          <div>
+                            <label className="block text-[11px] text-sky-700 dark:text-sky-300 font-medium mb-1">רווח מלמטה (ארון {selectedMeasurements.neighborBottom.cabinetCode})</label>
+                            <input type="number" min={0} step="any" value={distInputs.nBottom} onFocus={() => { editingDistFieldRef.current = "nBottom"; }} onChange={(e) => setDistInputs((p) => ({ ...p, nBottom: e.target.value }))} onBlur={() => commitDistanceInput("nBottom")} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitDistanceInput("nBottom"); (e.target as HTMLInputElement).blur(); } }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-sky-300 dark:border-sky-800 bg-[var(--otzar-bg)] tabular-nums" />
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Duplicate Cabinet */}
                 <div className="pt-2.5 border-t border-[var(--otzar-border-muted)] space-y-2">
@@ -1711,6 +2010,14 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                               )}
                             </div>
                             <div className="text-xs text-[var(--otzar-text-muted)] tabular-nums flex flex-wrap items-center gap-2">
+                              {cab.usableWidthCm != null && (
+                                <>
+                                  <span>מדף נטו: {cab.usableWidthCm} ס״מ</span>
+                                  <span aria-hidden="true">·</span>
+                                </>
+                              )}
+                              <span>{cab.usableShelfHeightCm != null ? `גובה מדף: ${cab.usableShelfHeightCm} ס״מ` : "גובה לא הוגדר"}</span>
+                              <span aria-hidden="true">·</span>
                               <span>{cab.booksCount} ספרים</span>
                               <span aria-hidden="true">·</span>
                               <span>{cab.totalThicknessCm} ס״מ מתועדים</span>

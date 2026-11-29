@@ -2278,3 +2278,203 @@ export function formatBookDisplayParts(
     source: "auto",
   };
 }
+
+// =========================================================================
+// Direct Multi-Author Model & Rabbinic Honorific Normalization (Desktop + Mobile)
+// =========================================================================
+
+export const RABBINIC_HONORIFIC_TOKENS = new Set<string>([
+  "הרהג", "הרהצ", "הרהח", "אדמור", "זצוקללהה", "זצוקל", "מוהרר", "מוהרא", "מוהרי", "מוהראש",
+  "הגאון", "רבינו", "רבנו", "החכם", "המחבר", "הקדוש", "מרן", "הרב", "רבי", "כק", "רב",
+  "זצל", "זל", "שליטא", "עה", "זתע", "היד", "תנצבה", "נע", "זיעא", "עיו", "היו",
+]);
+
+export function cleanRabbinicTitles(name: string): string {
+  if (!name) return "";
+  const s = String(name)
+    .replace(/[\u0591-\u05C7]/g, "")
+    .replace(/["״׳'`\u2018\u2019\u201C\u201D]/g, "")
+    .replace(/[\-\u05BE\u2013\u2014,]/g, " ")
+    .replace(/עוד יוסף חי/g, " ");
+  const tokens = s
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t && !RABBINIC_HONORIFIC_TOKENS.has(t.toLowerCase()));
+  return tokens.join(" ");
+}
+
+const AUTHOR_FINAL_LETTERS: Record<string, string> = {
+  ך: "כ",
+  ם: "מ",
+  ן: "נ",
+  ף: "פ",
+  ץ: "צ",
+};
+
+export function normalizeAuthorFilterKey(name: string): string {
+  const cleaned = cleanRabbinicTitles(String(name || ""));
+  const base = (cleaned || String(name || ""))
+    .replace(/[\u0591-\u05C7]/g, "")
+    .replace(/["״׳'`\u2018\u2019\u201C\u201D\-_.]/g, "")
+    .toLowerCase()
+    .trim();
+  let out = "";
+  for (const ch of base) {
+    out += AUTHOR_FINAL_LETTERS[ch] ?? ch;
+  }
+  return out.replace(/\s+/g, " ").trim();
+}
+
+export function normalizeAuthorsList(rawAuthors: unknown[]): string[] {
+  if (!Array.isArray(rawAuthors)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawAuthors) {
+    const val = String(item ?? "").replace(/\s+/g, " ").trim();
+    if (!val) continue;
+    const dedupKey = val.toLowerCase();
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    out.push(val);
+  }
+  return out;
+}
+
+export function parseAuthorsJson(rawJson: unknown, fallbackAuthor?: unknown): string[] {
+  if (Array.isArray(rawJson)) {
+    const list = normalizeAuthorsList(rawJson);
+    if (list.length > 0) return list;
+  } else if (typeof rawJson === "string") {
+    const trimmed = rawJson.trim();
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          const list = normalizeAuthorsList(parsed);
+          if (list.length > 0) return list;
+        }
+      } catch {}
+    }
+  }
+  const fb = String(fallbackAuthor ?? "").replace(/\s+/g, " ").trim();
+  return fb ? [fb] : [];
+}
+
+export function serializeAuthorsJson(rawAuthors: unknown[], fallbackAuthor?: unknown): string {
+  const list = Array.isArray(rawAuthors) ? normalizeAuthorsList(rawAuthors) : [];
+  if (list.length > 0) return JSON.stringify(list);
+  const fb = String(fallbackAuthor ?? "").replace(/\s+/g, " ").trim();
+  return fb ? JSON.stringify([fb]) : "[]";
+}
+
+export function joinAuthorsDisplay(rawAuthors: unknown[], fallbackAuthor?: unknown): string {
+  const list = Array.isArray(rawAuthors) ? normalizeAuthorsList(rawAuthors) : [];
+  if (list.length > 0) return list.join(", ");
+  return String(fallbackAuthor ?? "").replace(/\s+/g, " ").trim();
+}
+
+export function resolveBookAuthors(book: {
+  authors?: unknown;
+  authors_json?: unknown;
+  author?: unknown;
+}): string[] {
+  if (Array.isArray(book.authors)) {
+    const direct = normalizeAuthorsList(book.authors);
+    if (direct.length > 0) return direct;
+  }
+  return parseAuthorsJson(book.authors_json, book.author);
+}
+
+export function isMultiAuthorBook(book: {
+  authors?: unknown;
+  authors_json?: unknown;
+  author?: unknown;
+}): boolean {
+  return resolveBookAuthors(book).length >= 2;
+}
+
+// =========================================================================
+// Cabinet Structural Capacity Calculation (Wall, Shelf, Height & Dividers)
+// =========================================================================
+
+export interface CabinetCapacityDefaults {
+  default_wall_thickness_cm?: number | null;
+  default_shelf_thickness_cm?: number | null;
+  default_cabinet_height_cm?: number | null;
+}
+
+export interface CabinetCapacityInput {
+  width_cm?: number | null;
+  height_cm?: number | null;
+  shelves_count?: number | null;
+  wall_thickness_cm?: number | null;
+  shelf_thickness_cm?: number | null;
+  internal_dividers?: number | null;
+}
+
+export interface CabinetCapacityMetrics {
+  effectiveWallCm: number;
+  effectiveShelfCm: number;
+  effectiveHeightCm: number | null;
+  dividersCount: number;
+  usableWidthCm: number;
+  usableShelfHeightCm: number | null;
+}
+
+export function computeCabinetCapacityMetrics(
+  cab: CabinetCapacityInput,
+  defaults?: CabinetCapacityDefaults
+): CabinetCapacityMetrics {
+  const round1 = (n: number) => Math.round(n * 10) / 10;
+  const defWall = Number(defaults?.default_wall_thickness_cm);
+  const defShelf = Number(defaults?.default_shelf_thickness_cm);
+  const defHeight = Number(defaults?.default_cabinet_height_cm);
+
+  const cabWall = cab.wall_thickness_cm != null ? Number(cab.wall_thickness_cm) : NaN;
+  const cabShelf = cab.shelf_thickness_cm != null ? Number(cab.shelf_thickness_cm) : NaN;
+  const cabHeight = cab.height_cm != null ? Number(cab.height_cm) : NaN;
+
+  const effectiveWallCm =
+    Number.isFinite(cabWall) && cabWall >= 0
+      ? round1(cabWall)
+      : Number.isFinite(defWall) && defWall >= 0
+      ? round1(defWall)
+      : 2;
+
+  const effectiveShelfCm =
+    Number.isFinite(cabShelf) && cabShelf >= 0
+      ? round1(cabShelf)
+      : Number.isFinite(defShelf) && defShelf >= 0
+      ? round1(defShelf)
+      : 2;
+
+  const effectiveHeightCm =
+    Number.isFinite(cabHeight) && cabHeight > 0
+      ? round1(cabHeight)
+      : Number.isFinite(defHeight) && defHeight > 0
+      ? round1(defHeight)
+      : null;
+
+  const dividersCount = Math.max(0, Math.floor(Number(cab.internal_dividers) || 0));
+  const shelvesCount = Math.max(1, Math.floor(Number(cab.shelves_count) || 5));
+
+  const cabWidth = cab.width_cm != null ? Number(cab.width_cm) : NaN;
+  const usableWidthCm =
+    Number.isFinite(cabWidth) && cabWidth > 0
+      ? Math.max(10, round1(cabWidth - (2 + dividersCount) * effectiveWallCm))
+      : 116;
+
+  const usableShelfHeightCm =
+    effectiveHeightCm != null && effectiveHeightCm > 0
+      ? Math.max(5, round1((effectiveHeightCm - (shelvesCount + 1) * effectiveShelfCm) / shelvesCount))
+      : null;
+
+  return {
+    effectiveWallCm,
+    effectiveShelfCm,
+    effectiveHeightCm,
+    dividersCount,
+    usableWidthCm,
+    usableShelfHeightCm,
+  };
+}

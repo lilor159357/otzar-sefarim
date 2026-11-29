@@ -6,6 +6,14 @@ import {
   torahNaturalVolumeSort,
   compareSetBooks,
   parseVolumeNotationRules,
+  RABBINIC_HONORIFIC_TOKENS,
+  cleanRabbinicTitles,
+  normalizeAuthorFilterKey,
+  normalizeAuthorsList,
+  parseAuthorsJson,
+  serializeAuthorsJson,
+  joinAuthorsDisplay,
+  resolveBookAuthors,
   type VolumeNotationRule,
   type SetSortableBook,
 } from "../../shared/torah/volumeAndCoverage.ts";
@@ -16,6 +24,14 @@ export {
   torahNaturalVolumeSort,
   compareSetBooks,
   parseVolumeNotationRules,
+  RABBINIC_HONORIFIC_TOKENS,
+  cleanRabbinicTitles,
+  normalizeAuthorFilterKey,
+  normalizeAuthorsList,
+  parseAuthorsJson,
+  serializeAuthorsJson,
+  joinAuthorsDisplay,
+  resolveBookAuthors,
   type VolumeNotationRule,
   type SetSortableBook,
 };
@@ -29,24 +45,27 @@ export function readCustomVolumeNotationRules(db: DbClient): VolumeNotationRule[
   }
 }
 
-const RABBINIC_HONORIFIC_TOKENS = new Set([
-  "הרהג", "הרהצ", "הרהח", "אדמור", "זצוקללהה", "זצוקל", "מוהרר", "מוהרא", "מוהרי", "מוהראש",
-  "הגאון", "רבינו", "רבנו", "החכם", "המחבר", "הקדוש", "מרן", "הרב", "רבי", "כק", "רב",
-  "זצל", "זל", "שליטא", "עה", "זתע", "היד", "תנצבה", "נע", "זיעא", "עיו", "היו"
-]);
-
-export function cleanRabbinicTitles(name: string): string {
-  if (!name) return "";
-  let s = name
-    .replace(/[\u0591-\u05C7]/g, "")
-    .replace(/["״׳'`\u2018\u2019\u201C\u201D]/g, "")
-    .replace(/[\-\u05BE\u2013\u2014,]/g, " ")
-    .replace(/עוד יוסף חי/g, " ");
-  const tokens = s
-    .split(/\s+/)
-    .map((t) => t.trim())
-    .filter((t) => t && !RABBINIC_HONORIFIC_TOKENS.has(t.toLowerCase()));
-  return tokens.join(" ");
+function loadKnownAuthorCounts(db: DbClient, limitCount = 500): Array<{ val: string; c: number }> {
+  const rawRows = db.all<{ author: string; authors_json: string; c: number }>(
+    `SELECT author, authors_json, COUNT(*) AS c
+     FROM books
+     WHERE deleted_at IS NULL
+       AND ((author IS NOT NULL AND author != '') OR (authors_json IS NOT NULL AND authors_json != '' AND authors_json != '[]'))
+     GROUP BY author, authors_json`
+  );
+  const counts = new Map<string, number>();
+  for (const row of rawRows) {
+    const authors = resolveBookAuthors({ author: row.author, authors_json: row.authors_json });
+    for (const a of authors) {
+      const clean = a.trim();
+      if (!clean) continue;
+      counts.set(clean, (counts.get(clean) || 0) + (Number(row.c) || 1));
+    }
+  }
+  return Array.from(counts.entries())
+    .map(([val, c]) => ({ val, c }))
+    .sort((a, b) => b.c - a.c || a.val.localeCompare(b.val, "he"))
+    .slice(0, limitCount);
 }
 
 function damerauLevenshtein(a: string, b: string): number {
@@ -87,14 +106,17 @@ export function findAuthorityMatch(
   if (cleanCandidate.length < 3) return null;
 
   const colName = field === "author" ? "author" : field === "set_name" ? "set_name" : "publisher";
-  const rows = db.all<{ val: string; c: number }>(
-    `SELECT ${colName} AS val, COUNT(*) AS c 
-     FROM books 
-     WHERE ${colName} IS NOT NULL AND ${colName} != '' AND deleted_at IS NULL 
-     GROUP BY ${colName} 
-     ORDER BY c DESC 
-     LIMIT 400`
-  );
+  const rows =
+    field === "author"
+      ? loadKnownAuthorCounts(db, 500)
+      : db.all<{ val: string; c: number }>(
+          `SELECT ${colName} AS val, COUNT(*) AS c 
+           FROM books 
+           WHERE ${colName} IS NOT NULL AND ${colName} != '' AND deleted_at IS NULL 
+           GROUP BY ${colName} 
+           ORDER BY c DESC 
+           LIMIT 400`
+        );
 
   const normCandidate = normalizeHebrewText(cleanCandidate);
   const coreCandidate = normalizeHebrewText(cleanRabbinicTitles(cleanCandidate));
@@ -178,14 +200,17 @@ export function getAuthoritySuggestions(
       ? "publisher"
       : "category";
 
-  const rows = db.all<{ val: string; c: number }>(
-    `SELECT ${colName} AS val, COUNT(*) AS c 
-     FROM books 
-     WHERE ${colName} IS NOT NULL AND ${colName} != '' AND deleted_at IS NULL 
-     GROUP BY ${colName} 
-     ORDER BY c DESC 
-     LIMIT 500`
-  );
+  const rows =
+    field === "author"
+      ? loadKnownAuthorCounts(db, 600)
+      : db.all<{ val: string; c: number }>(
+          `SELECT ${colName} AS val, COUNT(*) AS c 
+           FROM books 
+           WHERE ${colName} IS NOT NULL AND ${colName} != '' AND deleted_at IS NULL 
+           GROUP BY ${colName} 
+           ORDER BY c DESC 
+           LIMIT 500`
+        );
 
   const cleanQ = normalizeHebrewText(cleanRabbinicTitles(queryText || ""));
   if (!cleanQ) {

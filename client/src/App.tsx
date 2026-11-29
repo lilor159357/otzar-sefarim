@@ -633,6 +633,20 @@ export default function App() {
                   cabinets={cabinets}
                   entrance={settings.map_entrance}
                   roomDimensions={roomDimensions}
+                  thicknessDefaults={{
+                    default_wall_thickness_cm:
+                      settings.default_wall_thickness_cm != null && String(settings.default_wall_thickness_cm).trim() !== ""
+                        ? Number(settings.default_wall_thickness_cm)
+                        : 2,
+                    default_shelf_thickness_cm:
+                      settings.default_shelf_thickness_cm != null && String(settings.default_shelf_thickness_cm).trim() !== ""
+                        ? Number(settings.default_shelf_thickness_cm)
+                        : 2,
+                    default_cabinet_height_cm:
+                      settings.default_cabinet_height_cm != null && String(settings.default_cabinet_height_cm).trim() !== ""
+                        ? Number(settings.default_cabinet_height_cm)
+                        : null,
+                  }}
                   onReload={() => loadAll(searchQuery, statusFilter, categoryFilter)}
                 />
               ) : (
@@ -766,6 +780,54 @@ export default function App() {
                             />
                           </div>
                         </div>
+                        <div className="pt-3 border-t border-[var(--otzar-border-muted)] space-y-2.5">
+                          <div className="text-xs font-semibold text-[var(--otzar-text)]">מידות ברירת מחדל של ארונות ומדפים (עובי דופן/מדף וגובה)</div>
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
+                            <div>
+                              <label className="block text-xs font-medium mb-1">עובי דופן ארון (ס״מ)</label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={30}
+                                step="0.5"
+                                dir="ltr"
+                                placeholder="2"
+                                value={settings.default_wall_thickness_cm ?? "2"}
+                                onChange={(e) => setSettings((p) => ({ ...p, default_wall_thickness_cm: e.target.value }))}
+                                className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium mb-1">עובי מדף (ס״מ)</label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={30}
+                                step="0.5"
+                                dir="ltr"
+                                placeholder="2"
+                                value={settings.default_shelf_thickness_cm ?? "2"}
+                                onChange={(e) => setSettings((p) => ({ ...p, default_shelf_thickness_cm: e.target.value }))}
+                                className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium mb-1">גובה ארון כולל (ס״מ · אופציונלי)</label>
+                              <input
+                                type="number"
+                                min={30}
+                                max={500}
+                                step="any"
+                                dir="ltr"
+                                placeholder="לא הוגדר"
+                                value={settings.default_cabinet_height_cm ?? ""}
+                                onChange={(e) => setSettings((p) => ({ ...p, default_cabinet_height_cm: e.target.value }))}
+                                className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
+                              />
+                            </div>
+                          </div>
+                          <p className="text-[11px] text-[var(--otzar-text-muted)]">השאר גובה ארון ריק אם הארונות בגבהים שונים; ניתן להגדיר עובי דופן/מדף וגובה גם לכל ארון בנפרד בעורך המפה.</p>
+                        </div>
                         <div className="flex flex-wrap items-center gap-3">
                           <button
                             type="button"
@@ -779,6 +841,9 @@ export default function App() {
                                   default_loan_days: String(settings.default_loan_days || "14"),
                                   barcode_prefix: String(settings.barcode_prefix ?? "").trim(),
                                   next_barcode: String(settings.next_barcode || "100001").trim(),
+                                  default_wall_thickness_cm: String(settings.default_wall_thickness_cm ?? "2").trim() || "2",
+                                  default_shelf_thickness_cm: String(settings.default_shelf_thickness_cm ?? "2").trim() || "2",
+                                  default_cabinet_height_cm: String(settings.default_cabinet_height_cm ?? "").trim(),
                                 }),
                               });
                               await loadAll(searchQuery, statusFilter, categoryFilter);

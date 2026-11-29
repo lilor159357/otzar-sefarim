@@ -39,6 +39,7 @@ import type {
 import { FORMAT_SIZE_OPTIONS, STATUS_LABELS } from "../types.ts";
 import { LibraryMap2D } from "./LibraryMap2D.tsx";
 import { AutocompleteInput } from "./AutocompleteInput.tsx";
+import { AuthorsArrayInput } from "./AuthorsArrayInput.tsx";
 import {
   groupSetBySubSeries,
   shouldSuppressSingleVolumeLabel,
@@ -46,6 +47,9 @@ import {
   findSetDisplayOverride,
   deriveTitleFromSetTemplate,
   detectBookCoverageTypoWarnings,
+  resolveBookAuthors,
+  normalizeAuthorsList,
+  joinAuthorsDisplay,
   type BookDisplayLayoutConfig,
   type CoverageAnomalyWarning,
   type SetSubSeriesSection,
@@ -93,7 +97,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     book.set_global_number != null ? String(book.set_global_number) : ""
   );
   const [coverageRange, setCoverageRange] = useState(book.coverage_range || "");
-  const [author, setAuthor] = useState(book.author || "");
+  const [authors, setAuthors] = useState<string[]>(() => { const list = resolveBookAuthors(book); return list.length > 0 ? list : [""]; });
   const [volume, setVolume] = useState(book.volume || "");
   const [publisher, setPublisher] = useState(book.publisher || "");
   const [pubYear, setPubYear] = useState(book.pub_year || "");
@@ -131,6 +135,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     label: string;
     currentVal: string;
     proposedVal: string;
+    proposedAuthors?: string[];
     selected: boolean;
   }> | null>(null);
   const [reanalyzeNotice, setReanalyzeNotice] = useState<string | null>(null);
@@ -191,7 +196,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     setSubSeries(book.sub_series || "");
     setSetGlobalNumber(book.set_global_number != null ? String(book.set_global_number) : "");
     setCoverageRange(book.coverage_range || "");
-    setAuthor(book.author || "");
+    const initAuthors = resolveBookAuthors(book); setAuthors(initAuthors.length > 0 ? initAuthors : [""]);
     setVolume(book.volume || "");
     setPublisher(book.publisher || "");
     setPubYear(book.pub_year || "");
@@ -319,7 +324,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
       const data = await res.json();
       if (data.found && data.details) {
         const d = data.details;
-        if (d.author) setAuthor((p) => (overwrite || !p.trim() ? d.author : p));
+        { const pulledAuthors = Array.isArray(d.authors) && d.authors.length > 0 ? normalizeAuthorsList(d.authors) : (d.author ? [String(d.author)] : []); if (pulledAuthors.length > 0) setAuthors((p) => (overwrite || normalizeAuthorsList(p).length === 0 ? pulledAuthors : p)); }
         if (d.publisher) setPublisher((p) => (overwrite || !p.trim() ? d.publisher : p));
         if (d.pub_year) setPubYear((p) => (overwrite || !p.trim() ? d.pub_year : p));
         if (d.edition) setEdition((p) => (overwrite || !p.trim() ? d.edition : p));
@@ -538,7 +543,8 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           sub_series: subSeries.trim() || null,
           set_global_number: setGlobalNumber.trim() ? Number(setGlobalNumber) : null,
           coverage_range: coverageRange.trim() || null,
-          author: author.trim(),
+          authors: normalizeAuthorsList(authors),
+          author: joinAuthorsDisplay(authors),
           volume: volume.trim(),
           publisher: publisher.trim(),
           pub_year: pubYear.trim(),
@@ -566,7 +572,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         const syncPayloadFields: Record<string, any> = {};
         if (syncFields.sub_series) syncPayloadFields.sub_series = subSeries.trim();
         if (syncFields.coverage_range) syncPayloadFields.coverage_range = coverageRange.trim();
-        if (syncFields.author) syncPayloadFields.author = author.trim();
+        if (syncFields.author) { syncPayloadFields.authors = normalizeAuthorsList(authors); syncPayloadFields.author = joinAuthorsDisplay(authors); }
         if (syncFields.category) syncPayloadFields.category = category.trim();
         if (syncFields.publisher) syncPayloadFields.publisher = publisher.trim();
         if (syncFields.edition) syncPayloadFields.edition = edition.trim();
@@ -700,7 +706,8 @@ export const LocationModal: React.FC<LocationModalProps> = ({
       if (!res.ok) throw new Error(data.error || "שגיאה בפענוח חוזר ע״י בינה");
 
       const prop = data.proposed || {};
-      const fieldsToCheck: Array<{ field: string; label: string; cur: any; propVal: any }> = [
+      const propAuthorsList = Array.isArray(prop.authors) && prop.authors.length > 0 ? normalizeAuthorsList(prop.authors) : (prop.author ? [String(prop.author)] : []);
+      const fieldsToCheck: Array<{ field: string; label: string; cur: any; propVal: any; propAuthors?: string[] }> = [
         { field: "title", label: "שם הספר", cur: title, propVal: prop.title },
         { field: "set_name", label: "שם הסט / סדרה", cur: setName, propVal: prop.set_name },
         { field: "sub_series", label: "תת-סדרה / מסכת", cur: subSeries, propVal: prop.sub_series },
@@ -712,7 +719,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           propVal: prop.set_global_number != null ? String(prop.set_global_number) : "",
         },
         { field: "coverage_range", label: "טווח סימנים / דפים", cur: coverageRange, propVal: prop.coverage_range },
-        { field: "author", label: "מחבר", cur: author, propVal: prop.author },
+        { field: "author", label: "מחבר", cur: joinAuthorsDisplay(authors), propVal: joinAuthorsDisplay(propAuthorsList, prop.author), propAuthors: propAuthorsList },
         { field: "publisher", label: "הוצאה לאור", cur: publisher, propVal: prop.publisher },
         { field: "pub_year", label: "שנת הוצאה", cur: pubYear, propVal: prop.pub_year },
         { field: "edition", label: "מהדורה", cur: edition, propVal: prop.edition },
@@ -738,6 +745,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           label: f.label,
           currentVal: String(f.cur || "").trim(),
           proposedVal: String(f.propVal || "").trim(),
+          proposedAuthors: f.propAuthors,
           selected: true,
         }));
 
@@ -782,7 +790,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           setCoverageRange(d.proposedVal);
           break;
         case "author":
-          setAuthor(d.proposedVal);
+          setAuthors(d.proposedAuthors && d.proposedAuthors.length > 0 ? d.proposedAuthors : (d.proposedVal ? [d.proposedVal] : [""]));
           break;
         case "publisher":
           setPublisher(d.proposedVal);
@@ -880,7 +888,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                     <p className="text-sm text-[var(--otzar-text-muted)]">
                       {[
                         ...headerDisplay.subtitleParts,
-                        book.author ? `מאת: ${book.author}` : "מחבר לא צוין",
+                        (() => { const va = resolveBookAuthors(book); return va.length >= 2 ? `מחברים (${va.length}): ${va.join(", ")}` : va.length === 1 ? `מאת: ${va[0]}` : "מחבר לא צוין"; })(),
                         book.publisher ? `הוצאה: ${book.publisher}` : "",
                       ]
                         .filter(Boolean)
@@ -892,7 +900,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                       {book.sub_series ? `תת-סדרה: ${book.sub_series} · ` : ""}
                       {book.coverage_range ? `כיסוי: ${book.coverage_range} · ` : ""}
                       {book.set_global_number != null ? `כרך כללי: #${book.set_global_number} · ` : ""}
-                      {book.author ? `מאת: ${book.author}` : "מחבר לא צוין"}
+                      {(() => { const va = resolveBookAuthors(book); return va.length >= 2 ? `מחברים (${va.length}): ${va.join(", ")}` : va.length === 1 ? `מאת: ${va[0]}` : "מחבר לא צוין"; })()}
                       {book.publisher ? ` · הוצאה: ${book.publisher}` : ""}
                       {book.edition ? ` · מהדורה: ${book.edition}` : ""}
                       {book.pub_year ? ` · שנת הוצאה: ${book.pub_year}` : ""}
@@ -1355,12 +1363,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                     </div>
                   )}
                 </div>
-                <AutocompleteInput
+                <AuthorsArrayInput
                   label="מחבר / מפרש"
                   labelAction={renderSetSyncCheckbox("author")}
-                  field="author"
-                  value={author}
-                  onChange={setAuthor}
+                  values={authors}
+                  onChange={setAuthors}
                   inputClassName="!bg-[var(--otzar-bg)] !border-[var(--otzar-border-muted)]"
                 />
                 <AutocompleteInput

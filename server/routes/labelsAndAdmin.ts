@@ -10,6 +10,7 @@ import { fallbackT, type StringsTranslateFn } from "../../shared/strings/engine.
 import { formatGeminiError, generateSmartShelfPlanWithAi, getAiConfig } from "../ai/geminiService.ts";
 import { readCustomVolumeNotationRules } from "../search/torahAuthority.ts";
 import { analyzeMultiShelfSets, compareCabinetCodeNatural, type MultiShelfPrefs } from "../search/multiShelfSetOrganizer.ts";
+import { computeCabinetCapacityMetrics } from "../../shared/torah/volumeAndCoverage.ts";
 
 function getJsonSetting<T>(db: DbClient, key: string, fallback: T): T {
   const row = db.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", key);
@@ -201,7 +202,19 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
       shelves_count: number;
       width_cm: number | null;
       depth_cm: number | null;
-    }>("SELECT id, code, main_subject, shelves_count, width_cm, depth_cm FROM cabinets WHERE deleted_at IS NULL ORDER BY code ASC");
+      height_cm: number | null;
+      wall_thickness_cm: number | null;
+      shelf_thickness_cm: number | null;
+      internal_dividers: number | null;
+    }>("SELECT id, code, main_subject, shelves_count, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers FROM cabinets WHERE deleted_at IS NULL ORDER BY code ASC");
+    const defWallRaw = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'default_wall_thickness_cm'")?.value;
+    const defShelfRaw = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'default_shelf_thickness_cm'")?.value;
+    const defHeightRaw = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'default_cabinet_height_cm'")?.value;
+    const thicknessDefaults = {
+      default_wall_thickness_cm: defWallRaw != null && Number(defWallRaw) >= 0 ? Number(defWallRaw) : 2,
+      default_shelf_thickness_cm: defShelfRaw != null && Number(defShelfRaw) >= 0 ? Number(defShelfRaw) : 2,
+      default_cabinet_height_cm: defHeightRaw != null && defHeightRaw.trim() !== "" && Number(defHeightRaw) > 0 ? Number(defHeightRaw) : null,
+    };
 
     const books = db.all<{
       barcode: string;
@@ -256,6 +269,10 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
         shelves_count: number;
         width_cm: number | null;
         depth_cm: number | null;
+        height_cm: number | null;
+        wall_thickness_cm: number | null;
+        shelf_thickness_cm: number | null;
+        internal_dividers: number;
         booksCount: number;
         totalThicknessMm: number;
         knownThicknessCount: number;
@@ -293,6 +310,10 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
         shelves_count: count,
         width_cm: wCm,
         depth_cm: dCm,
+        height_cm: cab.height_cm != null && Number(cab.height_cm) > 0 ? Number(cab.height_cm) : null,
+        wall_thickness_cm: cab.wall_thickness_cm != null && Number(cab.wall_thickness_cm) >= 0 ? Number(cab.wall_thickness_cm) : null,
+        shelf_thickness_cm: cab.shelf_thickness_cm != null && Number(cab.shelf_thickness_cm) >= 0 ? Number(cab.shelf_thickness_cm) : null,
+        internal_dividers: cab.internal_dividers != null && Number(cab.internal_dividers) >= 0 ? Math.round(Number(cab.internal_dividers)) : 0,
         booksCount: 0,
         totalThicknessMm: 0,
         knownThicknessCount: 0,
@@ -356,7 +377,18 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
     }
 
     const cabinetReports = Array.from(cabMap.values()).map((cab) => {
-      const estimatedCapacityCm = cab.width_cm && cab.width_cm > 0 ? Math.max(20, round1(cab.width_cm - 4)) : 116;
+      const capMetrics = computeCabinetCapacityMetrics(
+        {
+          width_cm: cab.width_cm,
+          height_cm: cab.height_cm,
+          shelves_count: cab.shelves_count,
+          wall_thickness_cm: cab.wall_thickness_cm,
+          shelf_thickness_cm: cab.shelf_thickness_cm,
+          internal_dividers: cab.internal_dividers,
+        },
+        thicknessDefaults
+      );
+      const estimatedCapacityCm = capMetrics.usableWidthCm;
       const shelfRows = Array.from(cab.shelves.values())
         .sort((a, b) => a.shelfNumber - b.shelfNumber)
         .map((s) => {
@@ -391,6 +423,15 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
         shelves_count: cab.shelves_count,
         width_cm: cab.width_cm,
         depth_cm: cab.depth_cm,
+        height_cm: cab.height_cm,
+        wall_thickness_cm: cab.wall_thickness_cm,
+        shelf_thickness_cm: cab.shelf_thickness_cm,
+        internal_dividers: cab.internal_dividers,
+        effectiveWallCm: capMetrics.effectiveWallCm,
+        effectiveShelfCm: capMetrics.effectiveShelfCm,
+        effectiveHeightCm: capMetrics.effectiveHeightCm,
+        usableWidthCm: capMetrics.usableWidthCm,
+        usableShelfHeightCm: capMetrics.usableShelfHeightCm,
         footprintSqm,
         avgFillPercent,
         booksCount: cab.booksCount,

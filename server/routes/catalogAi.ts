@@ -31,10 +31,78 @@ import {
   compareSetBooks,
   computeMissingSetSlots,
   inferDominantCoverageUnit,
+  joinAuthorsDisplay,
+  normalizeAuthorsList,
   normalizeCoverageRange,
+  resolveBookAuthors,
+  serializeAuthorsJson,
   shouldSuppressSingleVolumeLabel,
   type CoverageUnit,
 } from "../../shared/torah/volumeAndCoverage.ts";
+
+function resolvePayloadAuthors(obj: { authors?: unknown; authors_json?: unknown; author?: unknown }): {
+  authors: string[];
+  authorsJson: string;
+  authorDisplay: string;
+} {
+  const authors = Array.isArray(obj.authors)
+    ? normalizeAuthorsList(obj.authors)
+    : resolveBookAuthors({
+        authors_json: typeof obj.authors_json === "string" ? obj.authors_json : undefined,
+        author: obj.author != null ? String(obj.author) : "",
+      });
+  return {
+    authors,
+    authorsJson: serializeAuthorsJson(authors),
+    authorDisplay: joinAuthorsDisplay(authors),
+  };
+}
+
+function applyAuthorAuthorityMatches(
+  db: DbClient,
+  rawAuthors: string[]
+): {
+  authors: string[];
+  authorDisplay: string;
+  authority_unified?: { field: string; original: string; matched: string };
+  authority_suggestion?: { field: string; suggestion: string; confidence: number };
+  canonical_author?: string;
+} {
+  const nextAuthors: string[] = [];
+  let authority_unified: { field: string; original: string; matched: string } | undefined;
+  let authority_suggestion: { field: string; suggestion: string; confidence: number } | undefined;
+  let canonical_author: string | undefined;
+
+  for (const a of normalizeAuthorsList(rawAuthors)) {
+    const authMatch = findAuthorityMatch(db, "author", a);
+    if (authMatch) {
+      if (authMatch.confidence === "high") {
+        if (!authority_unified) {
+          authority_unified = { field: "author", original: a, matched: authMatch.match };
+          canonical_author = authMatch.match;
+        }
+        nextAuthors.push(authMatch.match);
+        continue;
+      } else if (!authority_suggestion) {
+        authority_suggestion = {
+          field: "author",
+          suggestion: authMatch.match,
+          confidence: Math.round(authMatch.score * 100),
+        };
+      }
+    }
+    nextAuthors.push(a);
+  }
+
+  const deduped = normalizeAuthorsList(nextAuthors);
+  return {
+    authors: deduped,
+    authorDisplay: joinAuthorsDisplay(deduped),
+    authority_unified,
+    authority_suggestion,
+    canonical_author,
+  };
+}
 
 const RETENTION_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 let isQueueWorkerRunning = false;
@@ -192,13 +260,14 @@ function lookupExistingSetContext(
   const row = db.get<{
     set_name: string;
     author: string;
+    authors_json: string;
     publisher: string;
     pub_year: string;
     edition: string;
     category: string;
     tags: string;
   }>(
-    "SELECT set_name, author, publisher, pub_year, edition, category, tags, cabinet_id, shelf_number FROM books WHERE LOWER(set_name) = LOWER(?) AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT 1",
+    "SELECT set_name, author, authors_json, publisher, pub_year, edition, category, tags, cabinet_id, shelf_number FROM books WHERE LOWER(set_name) = LOWER(?) AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT 1",
     resolvedName
   );
   if (!row) return undefined;
@@ -249,9 +318,11 @@ function lookupExistingSetContext(
       index: s.index,
     }));
 
+  const ctxAuthors = resolveBookAuthors({ author: row.author, authors_json: row.authors_json });
   return {
     set_name: canonicalSetName,
-    author: String(row.author || "").trim(),
+    author: joinAuthorsDisplay(ctxAuthors) || String(row.author || "").trim(),
+    authors: ctxAuthors,
     publisher: String(row.publisher || "").trim(),
     pub_year: String(row.pub_year || "").trim(),
     edition: String(row.edition || "").trim(),
@@ -486,7 +557,12 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             const discoveredSetName = setExtracted.set_name || presetSetName;
             const resolvedSetCtx = existingSetCtx || (discoveredSetName ? lookupExistingSetContext(db, discoveredSetName, setExtracted.edition, setExtracted.publisher) : undefined);
             if (resolvedSetCtx) {
-              if (!setExtracted.author && resolvedSetCtx.author) setExtracted.author = resolvedSetCtx.author;
+              const curSetAuth = resolvePayloadAuthors(setExtracted);
+              if (curSetAuth.authors.length === 0 && (resolvedSetCtx.authors?.length || resolvedSetCtx.author)) {
+                const fb = resolvedSetCtx.authors?.length ? resolvedSetCtx.authors : [resolvedSetCtx.author!];
+                setExtracted.authors = fb;
+                setExtracted.author = joinAuthorsDisplay(fb);
+              }
               if (!setExtracted.publisher && resolvedSetCtx.publisher) setExtracted.publisher = resolvedSetCtx.publisher;
               if (!setExtracted.pub_year && resolvedSetCtx.pub_year) setExtracted.pub_year = resolvedSetCtx.pub_year;
               if (!setExtracted.edition && resolvedSetCtx.edition) setExtracted.edition = resolvedSetCtx.edition;
@@ -512,7 +588,12 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             }
 
             if (existingSetCtx) {
-              if (!setExtracted.author && existingSetCtx.author) setExtracted.author = existingSetCtx.author;
+              const curSetAuth = resolvePayloadAuthors(setExtracted);
+              if (curSetAuth.authors.length === 0 && (existingSetCtx.authors?.length || existingSetCtx.author)) {
+                const fb = existingSetCtx.authors?.length ? existingSetCtx.authors : [existingSetCtx.author!];
+                setExtracted.authors = fb;
+                setExtracted.author = joinAuthorsDisplay(fb);
+              }
               if (!setExtracted.publisher && existingSetCtx.publisher) setExtracted.publisher = existingSetCtx.publisher;
               if (!setExtracted.pub_year && existingSetCtx.pub_year) setExtracted.pub_year = existingSetCtx.pub_year;
               if (!setExtracted.edition && existingSetCtx.edition) setExtracted.edition = existingSetCtx.edition;
@@ -530,7 +611,13 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               : null;
             if (batchOv) {
               if (batchOv.set_name) setExtracted.set_name = String(batchOv.set_name);
-              if (batchOv.author) setExtracted.author = String(batchOv.author);
+              if (Array.isArray(batchOv.authors) && batchOv.authors.length > 0) {
+                setExtracted.authors = normalizeAuthorsList(batchOv.authors);
+                setExtracted.author = joinAuthorsDisplay(setExtracted.authors);
+              } else if (batchOv.author) {
+                setExtracted.authors = [String(batchOv.author).trim()];
+                setExtracted.author = String(batchOv.author).trim();
+              }
               if (batchOv.publisher) setExtracted.publisher = String(batchOv.publisher);
               if (batchOv.pub_year) setExtracted.pub_year = String(batchOv.pub_year);
               if (batchOv.category) setExtracted.category = String(batchOv.category);
@@ -539,12 +626,15 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
                 setExtracted.tags = Array.from(new Set([...(setExtracted.tags || []), ...batchOv.tags]));
               }
             }
-            // Local authority normalization on extracted set
-            if (setExtracted.author) {
-              const authMatch = findAuthorityMatch(db, "author", setExtracted.author);
-              if (authMatch && authMatch.confidence === "high") {
-                setExtracted.author = authMatch.match;
-              }
+            // Local authority normalization per author on extracted set
+            const setRawAuthors = resolvePayloadAuthors(setExtracted).authors;
+            if (setRawAuthors.length > 0) {
+              const matchedSetAuth = applyAuthorAuthorityMatches(db, setRawAuthors);
+              setExtracted.authors = matchedSetAuth.authors;
+              setExtracted.author = matchedSetAuth.authorDisplay;
+            } else {
+              setExtracted.authors = [];
+              setExtracted.author = "";
             }
             if (setExtracted.set_name) {
               const setMatch = findAuthorityMatch(db, "set_name", setExtracted.set_name);
@@ -612,6 +702,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
                     set_global_number: sourceBookRow.set_global_number != null ? Number(sourceBookRow.set_global_number) : null,
                     coverage_range: String(sourceBookRow.coverage_range || preMeta.coverage_range || ""),
                     author: String(sourceBookRow.author || preMeta.author || ""),
+                    authors_json: String(sourceBookRow.authors_json || "[]"),
+                    authors: Array.isArray(preMeta.authors) ? preMeta.authors : undefined,
                     volume: String(sourceBookRow.volume || preMeta.volume || ""),
                     publisher: String(sourceBookRow.publisher || preMeta.publisher || ""),
                     pub_year: String(sourceBookRow.pub_year || preMeta.pub_year || ""),
@@ -653,7 +745,12 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             const discoveredSetName = extracted.set_name || presetSetName;
             const resolvedSetCtx = existingSetCtx || (discoveredSetName ? lookupExistingSetContext(db, discoveredSetName, extracted.edition, extracted.publisher) : undefined);
             if (resolvedSetCtx) {
-              if (!extracted.author && resolvedSetCtx.author) extracted.author = resolvedSetCtx.author;
+              const curExtAuth = resolvePayloadAuthors(extracted);
+              if (curExtAuth.authors.length === 0 && (resolvedSetCtx.authors?.length || resolvedSetCtx.author)) {
+                const fb = resolvedSetCtx.authors?.length ? resolvedSetCtx.authors : [resolvedSetCtx.author!];
+                extracted.authors = fb;
+                extracted.author = joinAuthorsDisplay(fb);
+              }
               if (!extracted.publisher && resolvedSetCtx.publisher) extracted.publisher = resolvedSetCtx.publisher;
               if (!extracted.pub_year && resolvedSetCtx.pub_year) extracted.pub_year = resolvedSetCtx.pub_year;
               if (!extracted.edition && resolvedSetCtx.edition) extracted.edition = resolvedSetCtx.edition;
@@ -676,7 +773,13 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               : null;
             if (batchOv) {
               if (batchOv.set_name) extracted.set_name = String(batchOv.set_name);
-              if (batchOv.author) extracted.author = String(batchOv.author);
+              if (Array.isArray(batchOv.authors) && batchOv.authors.length > 0) {
+                extracted.authors = normalizeAuthorsList(batchOv.authors);
+                extracted.author = joinAuthorsDisplay(extracted.authors);
+              } else if (batchOv.author) {
+                extracted.authors = [String(batchOv.author).trim()];
+                extracted.author = String(batchOv.author).trim();
+              }
               if (batchOv.publisher) extracted.publisher = String(batchOv.publisher);
               if (batchOv.pub_year) extracted.pub_year = String(batchOv.pub_year);
               if (batchOv.category) extracted.category = String(batchOv.category);
@@ -709,7 +812,12 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             }
 
             if (existingSetCtx) {
-              if (!extracted.author && existingSetCtx.author) extracted.author = existingSetCtx.author;
+              const curExtAuth = resolvePayloadAuthors(extracted);
+              if (curExtAuth.authors.length === 0 && (existingSetCtx.authors?.length || existingSetCtx.author)) {
+                const fb = existingSetCtx.authors?.length ? existingSetCtx.authors : [existingSetCtx.author!];
+                extracted.authors = fb;
+                extracted.author = joinAuthorsDisplay(fb);
+              }
               if (!extracted.publisher && existingSetCtx.publisher) extracted.publisher = existingSetCtx.publisher;
               if (!extracted.pub_year && existingSetCtx.pub_year) extracted.pub_year = existingSetCtx.pub_year;
               if (!extracted.edition && existingSetCtx.edition) extracted.edition = existingSetCtx.edition;
@@ -718,26 +826,18 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               }
             }
 
-            // Local Authority Normalization (0 tokens, 100% database consistency)
-            if (extracted.author) {
-              const authMatch = findAuthorityMatch(db, "author", extracted.author);
-              if (authMatch) {
-                if (authMatch.confidence === "high") {
-                  extracted.authority_unified = {
-                    field: "author",
-                    original: extracted.author,
-                    matched: authMatch.match,
-                  };
-                  extracted.canonical_author = authMatch.match;
-                  extracted.author = authMatch.match;
-                } else {
-                  extracted.authority_suggestion = {
-                    field: "author",
-                    suggestion: authMatch.match,
-                    confidence: Math.round(authMatch.score * 100),
-                  };
-                }
-              }
+            // Local Authority Normalization per author (0 tokens, 100% database consistency)
+            const extRawAuthors = resolvePayloadAuthors(extracted).authors;
+            if (extRawAuthors.length > 0) {
+              const matchedExtAuth = applyAuthorAuthorityMatches(db, extRawAuthors);
+              extracted.authors = matchedExtAuth.authors;
+              extracted.author = matchedExtAuth.authorDisplay;
+              if (matchedExtAuth.authority_unified) extracted.authority_unified = matchedExtAuth.authority_unified;
+              if (matchedExtAuth.canonical_author) extracted.canonical_author = matchedExtAuth.canonical_author;
+              if (matchedExtAuth.authority_suggestion) extracted.authority_suggestion = matchedExtAuth.authority_suggestion;
+            } else {
+              extracted.authors = [];
+              extracted.author = "";
             }
 
             if (extracted.set_name) {
@@ -870,8 +970,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
 
     const rows = db.all<Record<string, unknown>>(
       forceAll
-        ? "SELECT barcode, sync_id, title, set_name, sub_series, coverage_range, author, volume, publisher, pub_year, edition, category, tags, notes FROM books WHERE deleted_at IS NULL"
-        : "SELECT barcode, sync_id, title, set_name, sub_series, coverage_range, author, volume, publisher, pub_year, edition, category, tags, notes FROM books WHERE deleted_at IS NULL AND embedding IS NULL"
+        ? "SELECT barcode, sync_id, title, set_name, sub_series, coverage_range, author, authors_json, volume, publisher, pub_year, edition, category, tags, notes FROM books WHERE deleted_at IS NULL"
+        : "SELECT barcode, sync_id, title, set_name, sub_series, coverage_range, author, authors_json, volume, publisher, pub_year, edition, category, tags, notes FROM books WHERE deleted_at IS NULL AND embedding IS NULL"
     );
 
     let indexed = 0;
@@ -887,6 +987,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           sub_series: String(b.sub_series || ""),
           coverage_range: String(b.coverage_range || ""),
           author: String(b.author || ""),
+          authors_json: String(b.authors_json || "[]"),
           volume: String(b.volume || ""),
           publisher: String(b.publisher || ""),
           pub_year: String(b.pub_year || ""),
@@ -1153,6 +1254,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       batchId,
       set_name,
       author,
+      authors,
       publisher,
       category,
       default_cabinet_id,
@@ -1188,7 +1290,15 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         } catch {}
 
         if (set_name !== undefined) ext.set_name = String(set_name).trim();
-        if (author !== undefined) ext.author = String(author).trim();
+        const batchAuthorsResolved = Array.isArray(authors)
+          ? normalizeAuthorsList(authors)
+          : author !== undefined
+          ? (String(author).trim() ? [String(author).trim()] : [])
+          : undefined;
+        if (batchAuthorsResolved !== undefined) {
+          ext.authors = batchAuthorsResolved;
+          ext.author = joinAuthorsDisplay(batchAuthorsResolved);
+        }
         if (publisher !== undefined) ext.publisher = String(publisher).trim();
         if (category !== undefined) ext.category = String(category).trim();
         if (format_size !== undefined) ext.format_size = String(format_size).trim();
@@ -1200,7 +1310,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         }
         ext._batch_override = {
           set_name: set_name !== undefined ? String(set_name).trim() : undefined,
-          author: author !== undefined ? String(author).trim() : undefined,
+          authors: batchAuthorsResolved,
+          author: batchAuthorsResolved !== undefined ? joinAuthorsDisplay(batchAuthorsResolved) : undefined,
           publisher: publisher !== undefined ? String(publisher).trim() : undefined,
           pub_year: pub_year !== undefined ? String(pub_year).trim() : undefined,
           category: category !== undefined ? String(category).trim() : undefined,
@@ -1335,6 +1446,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       sub_series = "",
       set_global_number = null,
       author = "",
+      authors,
       volume = "",
       coverage_range = "",
       publisher = "",
@@ -1370,6 +1482,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
     const expiresAt = new Date(Date.now() + RETENTION_DAYS_MS).toISOString();
     const queueImagePaths = getItemImagePaths(existingRow).filter((p) => fs.existsSync(p));
     const tagsArr = parseTags(tags);
+    const resolvedApproveAuthors = resolvePayloadAuthors({ authors, author });
     const createdBarcodes: string[] = [];
 
     const parsedThickness =
@@ -1454,7 +1567,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           String(effTitle || "").trim(),
           cleanTopSetName,
           cleanSubSeries,
-          String(author || "").trim(),
+          resolvedApproveAuthors.authorDisplay,
+          ...resolvedApproveAuthors.authors,
           finalVolume,
           normalizedCoverage,
           String(publisher || "").trim(),
@@ -1466,12 +1580,13 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         ]);
 
         db.run(
-          "UPDATE books SET title = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, updated_at = ? WHERE barcode = ?",
+          "UPDATE books SET title = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, updated_at = ? WHERE barcode = ?",
           String(effTitle || "").trim(),
           cleanTopSetName,
           cleanSubSeries,
           effGlobalNum,
-          String(author || "").trim(),
+          resolvedApproveAuthors.authorDisplay,
+          resolvedApproveAuthors.authorsJson,
           finalVolume,
           normalizedCoverage,
           String(publisher || "").trim(),
@@ -1555,7 +1670,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               vTitle,
               String(set_name || ""),
               vSubSeries,
-              String(author || ""),
+              resolvedApproveAuthors.authorDisplay,
+              ...resolvedApproveAuthors.authors,
               vName,
               vCoverage,
               String(publisher || ""),
@@ -1567,14 +1683,15 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             ]);
 
             db.run(
-              `INSERT INTO books (barcode, title, set_name, sub_series, set_global_number, author, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at) 
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?)`,
+              `INSERT INTO books (barcode, title, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at) 
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?)`,
               code,
               vTitle,
               String(set_name || "").trim(),
               vSubSeries,
               vGlobalNum,
-              String(author || "").trim(),
+              resolvedApproveAuthors.authorDisplay,
+              resolvedApproveAuthors.authorsJson,
               vName,
               vCoverage,
               String(publisher || "").trim(),
@@ -1653,7 +1770,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             String(title),
             cleanTopSetName,
             cleanSubSeries,
-            String(author),
+            resolvedApproveAuthors.authorDisplay,
+            ...resolvedApproveAuthors.authors,
             finalVolume,
             normalizedCoverage,
             String(publisher),
@@ -1664,12 +1782,13 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             String(notes),
           ]);
           db.run(
-            "UPDATE books SET title = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, updated_at = ? WHERE barcode = ?",
+            "UPDATE books SET title = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, updated_at = ? WHERE barcode = ?",
             String(title).trim(),
             cleanTopSetName,
             cleanSubSeries,
             parsedTopGlobalNum,
-            String(author).trim(),
+            resolvedApproveAuthors.authorDisplay,
+            resolvedApproveAuthors.authorsJson,
             finalVolume,
             normalizedCoverage,
             String(publisher).trim(),
@@ -1725,7 +1844,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             String(title),
             cleanTopSetName,
             cleanSubSeries,
-            String(author),
+            resolvedApproveAuthors.authorDisplay,
+            ...resolvedApproveAuthors.authors,
             finalVolume,
             normalizedCoverage,
             String(publisher),
@@ -1736,13 +1856,14 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             String(notes),
           ]);
           db.run(
-            "INSERT INTO books (barcode, title, set_name, sub_series, set_global_number, author, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?)",
+            "INSERT INTO books (barcode, title, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?)",
             code,
             String(title).trim(),
             cleanTopSetName,
             cleanSubSeries,
             parsedTopGlobalNum,
-            String(author).trim(),
+            resolvedApproveAuthors.authorDisplay,
+            resolvedApproveAuthors.authorsJson,
             finalVolume,
             normalizedCoverage,
             String(publisher).trim(),
@@ -1793,7 +1914,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         set_name,
         sub_series,
         coverage_range,
-        author,
+        author: resolvedApproveAuthors.authorDisplay,
+        authors: resolvedApproveAuthors.authors,
         volume,
         publisher,
         pub_year,
@@ -1987,6 +2109,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           set_global_number: book.set_global_number != null ? Number(book.set_global_number) : null,
           coverage_range: String(book.coverage_range || ""),
           author: String(book.author || ""),
+          authors_json: String(book.authors_json || "[]"),
           volume: String(book.volume || ""),
           publisher: String(book.publisher || ""),
           pub_year: String(book.pub_year || ""),
@@ -1999,9 +2122,14 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         customPrompt,
         { timeoutMs: 45_000, existingSetContext: bookSetCtx }
       );
-      if (proposed.author) {
-        const authMatch = findAuthorityMatch(db, "author", proposed.author);
-        if (authMatch && authMatch.confidence === "high") proposed.author = authMatch.match;
+      const proposedAuthors = resolvePayloadAuthors(proposed).authors;
+      if (proposedAuthors.length > 0) {
+        const matchedProp = applyAuthorAuthorityMatches(db, proposedAuthors);
+        proposed.authors = matchedProp.authors;
+        proposed.author = matchedProp.authorDisplay;
+      } else {
+        proposed.authors = [];
+        proposed.author = "";
       }
       if (proposed.set_name) {
         const setMatch = findAuthorityMatch(db, "set_name", proposed.set_name);
@@ -2248,7 +2376,15 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       const prefCovUnit = resolveSetPreferredCoverageUnit(db, setName);
       allowed.coverage_range = normalizeCoverageRange(rawFields.coverage_range.trim(), prefCovUnit);
     }
-    if (typeof rawFields.author === "string") allowed.author = rawFields.author.trim();
+    if ("authors" in rawFields && Array.isArray(rawFields.authors)) {
+      const nextArr = normalizeAuthorsList(rawFields.authors);
+      allowed.authors = nextArr;
+      allowed.author = joinAuthorsDisplay(nextArr);
+    } else if (typeof rawFields.author === "string") {
+      const a = rawFields.author.trim();
+      allowed.authors = a ? [a] : [];
+      allowed.author = a;
+    }
     if (typeof rawFields.publisher === "string") allowed.publisher = rawFields.publisher.trim();
     if (typeof rawFields.pub_year === "string") allowed.pub_year = rawFields.pub_year.trim();
     if (typeof rawFields.edition === "string") allowed.edition = rawFields.edition.trim();
@@ -2290,7 +2426,9 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         if (excludeBarcode && b.barcode === excludeBarcode) continue;
         const nextSubSeries = "sub_series" in allowed ? allowed.sub_series : String(b.sub_series || "");
         const nextCoverage = "coverage_range" in allowed ? allowed.coverage_range : String(b.coverage_range || "");
-        const nextAuthor = "author" in allowed ? allowed.author : String(b.author || "");
+        const nextAuthorsArr = "authors" in allowed ? (allowed.authors as string[]) : resolveBookAuthors({ author: String(b.author || ""), authors_json: String(b.authors_json || "[]") });
+        const nextAuthorsJson = serializeAuthorsJson(nextAuthorsArr);
+        const nextAuthor = "author" in allowed ? allowed.author : (joinAuthorsDisplay(nextAuthorsArr) || String(b.author || ""));
         const nextPublisher = "publisher" in allowed ? allowed.publisher : String(b.publisher || "");
         const nextPubYear = "pub_year" in allowed ? allowed.pub_year : String(b.pub_year || "");
         const nextEdition = "edition" in allowed ? allowed.edition : String(b.edition || "");
@@ -2316,6 +2454,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           String(b.set_name || ""),
           nextSubSeries,
           nextAuthor,
+          ...nextAuthorsArr,
           String(b.volume || ""),
           nextCoverage,
           nextPublisher,
@@ -2326,10 +2465,11 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           nextNotes,
         ]);
         db.run(
-          "UPDATE books SET sub_series = ?, coverage_range = ?, author = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, format_size = ?, thickness_mm = ?, pages_count = ?, notes = ?, status = ?, cabinet_id = ?, shelf_number = ?, tags = ?, normalized_search = ?, updated_at = ? WHERE barcode = ?",
+          "UPDATE books SET sub_series = ?, coverage_range = ?, author = ?, authors_json = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, format_size = ?, thickness_mm = ?, pages_count = ?, notes = ?, status = ?, cabinet_id = ?, shelf_number = ?, tags = ?, normalized_search = ?, updated_at = ? WHERE barcode = ?",
           nextSubSeries,
           nextCoverage,
           nextAuthor,
+          nextAuthorsJson,
           nextPublisher,
           nextPubYear,
           nextEdition,
@@ -2363,6 +2503,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           if (String(ex?.set_name || "").trim() !== setName) continue;
           if ("sub_series" in allowed) ex.sub_series = allowed.sub_series;
           if ("coverage_range" in allowed) ex.coverage_range = allowed.coverage_range;
+          if ("authors" in allowed) ex.authors = allowed.authors;
           if ("author" in allowed) ex.author = allowed.author;
           if ("publisher" in allowed) ex.publisher = allowed.publisher;
           if ("pub_year" in allowed) ex.pub_year = allowed.pub_year;
@@ -2426,6 +2567,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             nextTitle,
             String(b.set_name || ""),
             nextSubSeries,
+            ...resolveBookAuthors({ author: String(b.author || ""), authors_json: String(b.authors_json || "[]") }),
             String(b.author || ""),
             nextVolume,
             String(b.coverage_range || ""),

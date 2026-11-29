@@ -31,11 +31,16 @@ import { FORMAT_SIZE_OPTIONS, type AiQueueItem, type CabinetRow, type VolumeNota
 import { RecycleBinModal } from "./RecycleBinModal.tsx";
 import { getAdminToken } from "../lib/adminSession.ts";
 import { AutocompleteInput } from "./AutocompleteInput.tsx";
+import { AuthorsArrayInput } from "./AuthorsArrayInput.tsx";
 import { SetPatternBuilderModal, type PatternTargetField } from "./SetPatternBuilderModal.tsx";
 import {
   suggestNextVolume,
   compareSetBooks,
   deriveTitleFromSetTemplate,
+  resolveBookAuthors,
+  normalizeAuthorsList,
+  joinAuthorsDisplay,
+  normalizeAuthorFilterKey,
   type CoverageVolumeSuggestion,
 } from "../lib/torahUtils.ts";
 import { useStrings } from "../lib/stringsContext.tsx";
@@ -163,7 +168,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
   const [now, setNow] = useState(Date.now());
   const [title, setTitle] = useState("");
   const [setName, setSetName] = useState("");
-  const [author, setAuthor] = useState("");
+  const [authors, setAuthors] = useState<string[]>([""]);
   const [volume, setVolume] = useState("");
   const [nextVolSuggestion, setNextVolSuggestion] = useState("");
   const [publisher, setPublisher] = useState("");
@@ -257,6 +262,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
     set_name: string;
     count: number;
     author: string;
+    authors?: string[];
     publisher: string;
     pub_year: string;
     edition: string;
@@ -306,7 +312,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
   const imgDragRef = useRef<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(null);
   const [revTitle, setRevTitle] = useState("");
   const [revSetName, setRevSetName] = useState("");
-  const [revAuthor, setRevAuthor] = useState("");
+  const [revAuthors, setRevAuthors] = useState<string[]>([""]);
   const [revVolume, setRevVolume] = useState("");
   const [revSubSeries, setRevSubSeries] = useState("");
   const [revSetGlobalNumber, setRevSetGlobalNumber] = useState("");
@@ -437,7 +443,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
         if (data.found && data.details) {
           const d = data.details;
           setRevExistingSet(d);
-          if (d.author) setRevAuthor((prev) => prev.trim() || d.author);
+          { const exSetAuth = Array.isArray(d.authors) && d.authors.length > 0 ? normalizeAuthorsList(d.authors) : (d.author ? [String(d.author)] : []); if (exSetAuth.length > 0) setRevAuthors((prev) => (normalizeAuthorsList(prev).length > 0 ? prev : exSetAuth)); }
           if (d.publisher) setRevPublisher((prev) => prev.trim() || d.publisher);
           if (d.pub_year) setRevPubYear((prev) => prev.trim() || d.pub_year);
           if (d.edition) setRevEdition((prev) => prev.trim() || d.edition);
@@ -486,7 +492,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
 
   const handlePullSetDetailsInManual = (d: any) => {
     if (!d) return;
-    if (d.author) setAuthor(d.author);
+    { const pulled = Array.isArray(d.authors) && d.authors.length > 0 ? normalizeAuthorsList(d.authors) : (d.author ? [String(d.author)] : []); if (pulled.length > 0) setAuthors(pulled); }
     if (d.publisher) setPublisher(d.publisher);
     if (d.pub_year) setPubYear(d.pub_year);
     if (d.edition) setEdition(d.edition);
@@ -655,7 +661,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
     const ex = activeReviewItem.extracted;
     setRevTitle(ex?.title || ex?.set_name || "");
     setRevSetName(ex?.set_name || "");
-    setRevAuthor(ex?.author || "");
+    { const exAuth = Array.isArray(ex?.authors) && ex.authors.length > 0 ? normalizeAuthorsList(ex.authors) : (ex?.author ? [String(ex.author)] : []); setRevAuthors(exAuth.length > 0 ? exAuth : [""]); }
     setRevVolume(ex?.volume || "");
     setRevSubSeries(ex?.sub_series || "");
     setRevSetGlobalNumber(ex?.set_global_number != null ? String(ex.set_global_number) : "");
@@ -824,7 +830,8 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
           sub_series: subSeries.trim() || null,
           set_global_number: setGlobalNumber.trim() ? Number(setGlobalNumber) : null,
           coverage_range: coverageRange.trim() || null,
-          author: author.trim(),
+          authors: normalizeAuthorsList(authors),
+          author: joinAuthorsDisplay(authors),
           volume: volume.trim(),
           publisher: publisher.trim(),
           pub_year: pubYear.trim(),
@@ -862,7 +869,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
         setSubSeries("");
         setSetGlobalNumber("");
         setCoverageRange("");
-        setAuthor("");
+        setAuthors([""]);
         setVolume("");
         setNextVolSuggestion("");
         setPublisher("");
@@ -1142,7 +1149,8 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
         body: JSON.stringify({
           batchId: activeReviewItem.set_batch_id,
           set_name: revSetName.trim() || revTitle.trim(),
-          author: revAuthor.trim(),
+          authors: normalizeAuthorsList(revAuthors),
+          author: joinAuthorsDisplay(revAuthors),
           publisher: revPublisher.trim(),
           category: revCategory.trim(),
           default_cabinet_id: revCabinetId ? Number(revCabinetId) : null,
@@ -1188,7 +1196,8 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
           sub_series: revSubSeries.trim() || null,
           set_global_number: revSetGlobalNumber.trim() ? Number(revSetGlobalNumber) : null,
           coverage_range: revCoverageRange.trim() || null,
-          author: revAuthor.trim(),
+          authors: normalizeAuthorsList(revAuthors),
+          author: joinAuthorsDisplay(revAuthors),
           volume: revVolume.trim(),
           volumes: isBatchShelfSet ? cleanedVolumes : undefined,
           publisher: revPublisher.trim(),
@@ -1220,7 +1229,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
         const syncPayloadFields: Record<string, any> = {};
         if (revSyncFields.sub_series) syncPayloadFields.sub_series = revSubSeries.trim();
         if (revSyncFields.coverage_range) syncPayloadFields.coverage_range = revCoverageRange.trim();
-        if (revSyncFields.author) syncPayloadFields.author = revAuthor.trim();
+        if (revSyncFields.author) { syncPayloadFields.authors = normalizeAuthorsList(revAuthors); syncPayloadFields.author = joinAuthorsDisplay(revAuthors); }
         if (revSyncFields.category) syncPayloadFields.category = revCategory.trim();
         if (revSyncFields.publisher) syncPayloadFields.publisher = revPublisher.trim();
         if (revSyncFields.edition) syncPayloadFields.edition = revEdition.trim();
@@ -1690,11 +1699,10 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
             </div>
 
             <div className="md:col-span-3">
-              <AutocompleteInput
+              <AuthorsArrayInput
                 label="מחבר / מפרש"
-                field="author"
-                value={author}
-                onChange={setAuthor}
+                values={authors}
+                onChange={setAuthors}
                 placeholder="למשל: רבי אריה לייב הלר"
               />
             </div>
@@ -2569,8 +2577,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                               <span>מפענח פרטי ספר... ({Math.max(0, Math.floor((now - new Date(item.processing_started_at || item.created_at).getTime()) / 1000))} שניות)</span>
                             </span>
                           )}
-                          {item.processing_status === "done" &&
-                            `פוענח: ${item.extracted?.author || ""} (${item.extracted?.tags?.length || 0} תגיות)`}
+                          {item.processing_status === "done" && (() => { const da = resolveBookAuthors({ authors: item.extracted?.authors, author: item.extracted?.author }); const aLabel = da.length >= 2 ? `${da.join(", ")} (מספר מחברים: ${da.length})` : (da[0] || ""); return `פוענח: ${aLabel} (${item.extracted?.tags?.length || 0} תגיות)`; })()}
                           {item.processing_status === "error" && (
                             <span className="text-red-600">{item.error_message}</span>
                           )}
@@ -3110,7 +3117,8 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                     const suggObj = activeReviewItem.extracted?.authority_suggestion;
                     const suggText = typeof suggObj === "string" ? suggObj : suggObj?.suggestion;
                     const suggConf = typeof suggObj === "object" && suggObj ? suggObj.confidence : null;
-                    if (!suggText || suggText === revAuthor.trim()) return null;
+                    const cleanRev = normalizeAuthorsList(revAuthors);
+                    if (!suggText || cleanRev.some((a) => a === suggText)) return null;
                     return (
                       <div className="p-2.5 rounded-lg border border-sky-300 bg-sky-50 dark:bg-sky-950/30 dark:border-sky-800 text-sky-900 dark:text-sky-200 text-xs flex flex-wrap items-center justify-between gap-2">
                         <span>
@@ -3118,7 +3126,14 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                         </span>
                         <button
                           type="button"
-                          onClick={() => setRevAuthor(suggText)}
+                          onClick={() => setRevAuthors((prev) => {
+                            const arr = prev.length > 0 ? [...prev] : [""];
+                            const suggKey = normalizeAuthorFilterKey(suggText);
+                            const matchIdx = arr.findIndex((x) => normalizeAuthorFilterKey(x) === suggKey);
+                            const targetIdx = matchIdx >= 0 ? matchIdx : 0;
+                            arr[targetIdx] = suggText;
+                            return arr;
+                          })}
                           className="px-2.5 py-1 rounded bg-sky-600 text-white font-semibold hover:bg-sky-700 cursor-pointer"
                         >
                           לחץ להחלה
@@ -3185,7 +3200,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                                 });
                                 if (derived) setRevTitle(derived);
                                 else if (!revTitle.trim()) setRevTitle(revExistingSet.set_name);
-                                if (revExistingSet.author) setRevAuthor(revExistingSet.author);
+                                { const pulled = Array.isArray(revExistingSet.authors) && revExistingSet.authors.length > 0 ? normalizeAuthorsList(revExistingSet.authors) : (revExistingSet.author ? [String(revExistingSet.author)] : []); if (pulled.length > 0) setRevAuthors(pulled); }
                                 if (revExistingSet.publisher) setRevPublisher(revExistingSet.publisher);
                                 if (revExistingSet.pub_year) setRevPubYear(revExistingSet.pub_year);
                                 if (revExistingSet.edition) setRevEdition(revExistingSet.edition);
@@ -3212,15 +3227,14 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                         const uni = activeReviewItem.extracted?.authority_unified;
                         const uniObj = typeof uni === "object" && uni ? uni : null;
                         return (
-                          <AutocompleteInput
+                          <AuthorsArrayInput
                             label="מחבר / מפרש"
                             labelAction={renderRevSyncCheckbox("author")}
-                            field="author"
-                            value={revAuthor}
-                            onChange={setRevAuthor}
+                            values={revAuthors}
+                            onChange={setRevAuthors}
                             badgeText={uniObj ? `אוחד עם השם הקיים במאגר (${uniObj.matched})` : uni ? "אוחד עם השם הקיים במאגר" : undefined}
                             rawRestorableValue={uniObj?.original}
-                            onRestoreRaw={uniObj?.original ? () => setRevAuthor(uniObj.original) : undefined}
+                            onRestoreRaw={uniObj?.original ? () => setRevAuthors((prev) => { const arr = prev.length > 0 ? [...prev] : [""]; const idx = arr.findIndex((x) => x.trim() === (uniObj.matched || "")); arr[idx >= 0 ? idx : 0] = uniObj.original; return arr; }) : undefined}
                           />
                         );
                       })()}

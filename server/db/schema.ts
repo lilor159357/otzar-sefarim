@@ -89,6 +89,10 @@ export function initSchemaAndSeed(db: DbClient): void {
       height REAL NOT NULL DEFAULT 64,
       width_cm REAL,
       depth_cm REAL,
+      wall_thickness_cm REAL,
+      shelf_thickness_cm REAL,
+      height_cm REAL,
+      internal_dividers INTEGER NOT NULL DEFAULT 0,
       rotation REAL NOT NULL DEFAULT 0,
       sync_id TEXT,
       updated_at TEXT NOT NULL DEFAULT '',
@@ -103,6 +107,7 @@ export function initSchemaAndSeed(db: DbClient): void {
       set_global_number INTEGER,
       coverage_range TEXT NOT NULL DEFAULT '',
       author TEXT NOT NULL DEFAULT '',
+      authors_json TEXT NOT NULL DEFAULT '[]',
       volume TEXT NOT NULL DEFAULT '',
       publisher TEXT NOT NULL DEFAULT '',
       pub_year TEXT NOT NULL DEFAULT '',
@@ -214,6 +219,7 @@ export function initSchemaAndSeed(db: DbClient): void {
   ensureColumn(db, "books", "sub_series", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "books", "set_global_number", "INTEGER");
   ensureColumn(db, "books", "coverage_range", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "books", "authors_json", "TEXT NOT NULL DEFAULT '[]'");
   db.exec("CREATE INDEX IF NOT EXISTS idx_books_sub_series ON books(sub_series)");
   ensureColumn(db, "books", "pub_year", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "books", "edition", "TEXT NOT NULL DEFAULT ''");
@@ -227,6 +233,10 @@ export function initSchemaAndSeed(db: DbClient): void {
 
   ensureColumn(db, "cabinets", "width_cm", "REAL");
   ensureColumn(db, "cabinets", "depth_cm", "REAL");
+  ensureColumn(db, "cabinets", "wall_thickness_cm", "REAL");
+  ensureColumn(db, "cabinets", "shelf_thickness_cm", "REAL");
+  ensureColumn(db, "cabinets", "height_cm", "REAL");
+  ensureColumn(db, "cabinets", "internal_dividers", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "cabinets", "sync_id", "TEXT");
   ensureColumn(db, "cabinets", "updated_at", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "cabinets", "deleted_at", "TEXT");
@@ -285,6 +295,9 @@ export function initSchemaAndSeed(db: DbClient): void {
     theme_mode: "light",
     map_entrance: JSON.stringify({ wall: "bottom", offset: 50 }),
     room_dimensions: JSON.stringify({ width_m: 8, length_m: 6, wall_note: "" }),
+    default_wall_thickness_cm: "2",
+    default_shelf_thickness_cm: "2",
+    default_cabinet_height_cm: "",
     volume_notation_rules: JSON.stringify([]),
     ignored_missing_volumes: JSON.stringify([]),
     label_config: JSON.stringify({
@@ -443,11 +456,12 @@ export function initSchemaAndSeed(db: DbClient): void {
         },
       ];
       for (const b of sampleBooks) {
-        const norm = buildNormalizedBookSearch([b.barcode, b.title, b.author, b.volume, b.publisher, b.category, b.tags.join(" "), b.notes]);
+        const sampleAuthors = b.author ? [b.author] : [];
+        const norm = buildNormalizedBookSearch([b.barcode, b.title, b.author, ...sampleAuthors, b.volume, b.publisher, b.category, b.tags.join(" "), b.notes]);
         db.run(
-          `INSERT INTO books (barcode, title, author, volume, publisher, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, barcode_status, sync_id, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', ?, ?)`,
-          b.barcode, b.title, b.author, b.volume, b.publisher, b.category, JSON.stringify(b.tags), norm, b.cabinet_id, b.shelf_number, b.notes, b.status, b.label_printed, now, `demo-book-${b.barcode}`, now
+          `INSERT INTO books (barcode, title, author, authors_json, volume, publisher, category, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, barcode_status, sync_id, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', ?, ?)`,
+          b.barcode, b.title, b.author, JSON.stringify(sampleAuthors), b.volume, b.publisher, b.category, JSON.stringify(b.tags), norm, b.cabinet_id, b.shelf_number, b.notes, b.status, b.label_printed, now, `demo-book-${b.barcode}`, now
         );
       }
 

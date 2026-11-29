@@ -27,6 +27,7 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import type { DbClient } from "../db/adapter.ts";
+import { joinAuthorsDisplay, normalizeAuthorsList, resolveBookAuthors, serializeAuthorsJson } from "../../shared/torah/volumeAndCoverage.ts";
 import type { DesktopStringsStore } from "../strings/stringsStore.ts";
 import type { StringOverrideRecord } from "../../shared/strings/engine.ts";
 import {
@@ -1278,6 +1279,20 @@ export class OtzarFirebaseSyncService {
         setSettingVal(this.db, "book_display_layout", JSON.stringify(data.book_display_layout));
         changed = true;
       }
+      if (data.default_wall_thickness_cm != null && Number.isFinite(Number(data.default_wall_thickness_cm)) && Number(data.default_wall_thickness_cm) >= 0) {
+        setSettingVal(this.db, "default_wall_thickness_cm", String(Number(data.default_wall_thickness_cm)));
+        changed = true;
+      }
+      if (data.default_shelf_thickness_cm != null && Number.isFinite(Number(data.default_shelf_thickness_cm)) && Number(data.default_shelf_thickness_cm) >= 0) {
+        setSettingVal(this.db, "default_shelf_thickness_cm", String(Number(data.default_shelf_thickness_cm)));
+        changed = true;
+      }
+      if ("default_cabinet_height_cm" in data) {
+        const hRaw = data.default_cabinet_height_cm;
+        const hVal = hRaw != null && String(hRaw).trim() !== "" && Number(hRaw) > 0 ? String(Number(hRaw)) : "";
+        setSettingVal(this.db, "default_cabinet_height_cm", hVal);
+        changed = true;
+      }
       setSyncStateVal(this.db, "meta_settings_updated_at", remoteUpdated || new Date().toISOString());
       setSyncStateVal(this.db, "meta_settings_dirty", "0");
     });
@@ -1315,6 +1330,9 @@ export class OtzarFirebaseSyncService {
       const rawLayout = getSettingVal(this.db, "book_display_layout", "");
       if (rawLayout) bookDisplayLayout = JSON.parse(rawLayout);
     } catch {}
+    const defWallThickRaw = getSettingVal(this.db, "default_wall_thickness_cm", "2");
+    const defShelfThickRaw = getSettingVal(this.db, "default_shelf_thickness_cm", "2");
+    const defCabHeightRaw = getSettingVal(this.db, "default_cabinet_height_cm", "").trim();
     await setDoc(
       doc(this.firestore, "library_meta", "settings"),
       {
@@ -1325,6 +1343,9 @@ export class OtzarFirebaseSyncService {
         volume_notation_rules: Array.isArray(volumeNotationRules) ? volumeNotationRules : [],
         ignored_missing_volumes: Array.isArray(ignoredMissingVolumes) ? ignoredMissingVolumes : [],
         ...(bookDisplayLayout && typeof bookDisplayLayout === "object" ? { book_display_layout: bookDisplayLayout } : {}),
+        default_wall_thickness_cm: Number.isFinite(Number(defWallThickRaw)) && Number(defWallThickRaw) >= 0 ? Number(defWallThickRaw) : 2,
+        default_shelf_thickness_cm: Number.isFinite(Number(defShelfThickRaw)) && Number(defShelfThickRaw) >= 0 ? Number(defShelfThickRaw) : 2,
+        default_cabinet_height_cm: defCabHeightRaw !== "" && Number(defCabHeightRaw) > 0 ? Number(defCabHeightRaw) : null,
         updated_at: ts,
         source_device: this.deviceId,
       },
@@ -1458,6 +1479,10 @@ export class OtzarFirebaseSyncService {
                 height: Number(cab.height) || 64,
                 width_cm: cab.width_cm != null ? Number(cab.width_cm) : null,
                 depth_cm: cab.depth_cm != null ? Number(cab.depth_cm) : null,
+                height_cm: cab.height_cm != null ? Number(cab.height_cm) : null,
+                wall_thickness_cm: cab.wall_thickness_cm != null ? Number(cab.wall_thickness_cm) : null,
+                shelf_thickness_cm: cab.shelf_thickness_cm != null ? Number(cab.shelf_thickness_cm) : null,
+                internal_dividers: cab.internal_dividers != null ? Math.max(0, Math.round(Number(cab.internal_dividers))) : 0,
                 rotation: Number(cab.rotation) || 0,
                 updated_at: String(cab.updated_at || nowIso),
                 deleted_at: null,
@@ -1521,6 +1546,7 @@ export class OtzarFirebaseSyncService {
               sub_series: String(bk.sub_series || ""),
               set_global_number: bk.set_global_number != null ? Number(bk.set_global_number) : null,
               author: String(bk.author || ""),
+              authors_json: serializeAuthorsJson(resolveBookAuthors({ author: String(bk.author || ""), authors_json: String(bk.authors_json || "[]") })),
               volume: String(bk.volume || ""),
               coverage_range: String(bk.coverage_range || ""),
               publisher: String(bk.publisher || ""),
@@ -1718,11 +1744,19 @@ export class OtzarFirebaseSyncService {
 
       const rWidthCm = data.width_cm != null && Number(data.width_cm) > 0 ? Number(data.width_cm) : null;
       const rDepthCm = data.depth_cm != null && Number(data.depth_cm) > 0 ? Number(data.depth_cm) : null;
+      const hasHeightCm = "height_cm" in data;
+      const rHeightCm = hasHeightCm ? (data.height_cm != null && Number(data.height_cm) > 0 ? Number(data.height_cm) : null) : (existing?.height_cm != null ? Number(existing.height_cm) : null);
+      const hasWallThick = "wall_thickness_cm" in data;
+      const rWallThick = hasWallThick ? (data.wall_thickness_cm != null && Number(data.wall_thickness_cm) >= 0 ? Number(data.wall_thickness_cm) : null) : (existing?.wall_thickness_cm != null ? Number(existing.wall_thickness_cm) : null);
+      const hasShelfThick = "shelf_thickness_cm" in data;
+      const rShelfThick = hasShelfThick ? (data.shelf_thickness_cm != null && Number(data.shelf_thickness_cm) >= 0 ? Number(data.shelf_thickness_cm) : null) : (existing?.shelf_thickness_cm != null ? Number(existing.shelf_thickness_cm) : null);
+      const hasDividers = "internal_dividers" in data;
+      const rDividers = hasDividers ? (data.internal_dividers != null && Number(data.internal_dividers) >= 0 ? Math.min(20, Math.round(Number(data.internal_dividers))) : 0) : (existing?.internal_dividers != null ? Math.round(Number(existing.internal_dividers)) : 0);
 
       if (existing) {
         this.db.run(
           `UPDATE cabinets
-           SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = COALESCE(?, width_cm), depth_cm = COALESCE(?, depth_cm), rotation = ?, sync_id = ?, updated_at = ?, deleted_at = NULL
+           SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = COALESCE(?, width_cm), depth_cm = COALESCE(?, depth_cm), height_cm = ?, wall_thickness_cm = ?, shelf_thickness_cm = ?, internal_dividers = ?, rotation = ?, sync_id = ?, updated_at = ?, deleted_at = NULL
            WHERE id = ?`,
           code,
           String(data.main_subject || ""),
@@ -1733,6 +1767,10 @@ export class OtzarFirebaseSyncService {
           Math.max(8, Number(data.height) || 64),
           rWidthCm,
           rDepthCm,
+          rHeightCm,
+          rWallThick,
+          rShelfThick,
+          rDividers,
           Number(data.rotation) || 0,
           syncId,
           remoteUpdated,
@@ -1740,8 +1778,8 @@ export class OtzarFirebaseSyncService {
         );
       } else {
         this.db.run(
-          `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, rotation, sync_id, updated_at, deleted_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+          `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, rotation, sync_id, updated_at, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
           code,
           String(data.main_subject || ""),
           Math.max(1, Number(data.shelves_count) || 5),
@@ -1751,6 +1789,10 @@ export class OtzarFirebaseSyncService {
           Math.max(8, Number(data.height) || 64),
           rWidthCm,
           rDepthCm,
+          rHeightCm,
+          rWallThick,
+          rShelfThick,
+          rDividers,
           Number(data.rotation) || 0,
           syncId,
           remoteUpdated
@@ -1855,12 +1897,20 @@ export class OtzarFirebaseSyncService {
         }
       }
 
+      const rAuthors = resolveBookAuthors({
+        author: String(data.author || ""),
+        authors_json: typeof data.authors_json === "string" ? data.authors_json : Array.isArray(data.authors) ? serializeAuthorsJson(normalizeAuthorsList(data.authors)) : undefined,
+      });
+      const rAuthorsJson = serializeAuthorsJson(rAuthors);
+      const rAuthorDisplay = String(data.author || "").trim() || joinAuthorsDisplay(rAuthors);
+
       const norm = buildNormalizedBookSearch([
         targetBarcode,
         title,
         String(data.set_name || ""),
         String(data.sub_series || ""),
-        String(data.author || ""),
+        rAuthorDisplay,
+        ...rAuthors,
         String(data.volume || ""),
         String(data.coverage_range || ""),
         String(data.publisher || ""),
@@ -1884,7 +1934,7 @@ export class OtzarFirebaseSyncService {
         }
         this.db.run(
           `UPDATE books
-           SET barcode = ?, title = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?,
+           SET barcode = ?, title = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?,
                tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?,
                format_size = ?, thickness_mm = ?, pages_count = ?, barcode_status = ?, updated_at = ?, deleted_at = NULL
                ${embBlob !== undefined ? ", embedding = ?" : ""}
@@ -1894,7 +1944,8 @@ export class OtzarFirebaseSyncService {
           String(data.set_name || ""),
           String(data.sub_series || ""),
           data.set_global_number != null && Number(data.set_global_number) > 0 ? Math.round(Number(data.set_global_number)) : null,
-          String(data.author || ""),
+          rAuthorDisplay,
+          rAuthorsJson,
           String(data.volume || ""),
           String(data.coverage_range || ""),
           String(data.publisher || ""),
@@ -1919,16 +1970,17 @@ export class OtzarFirebaseSyncService {
       } else {
         this.db.run(
           `INSERT INTO books
-           (barcode, title, set_name, sub_series, set_global_number, author, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, embedding,
+           (barcode, title, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, tags, normalized_search, embedding,
             cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count,
             barcode_status, sync_id, updated_at, deleted_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
           targetBarcode,
           title,
           String(data.set_name || ""),
           String(data.sub_series || ""),
           data.set_global_number != null && Number(data.set_global_number) > 0 ? Math.round(Number(data.set_global_number)) : null,
-          String(data.author || ""),
+          rAuthorDisplay,
+          rAuthorsJson,
           String(data.volume || ""),
           String(data.coverage_range || ""),
           String(data.publisher || ""),

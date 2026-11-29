@@ -44,6 +44,18 @@ import {
   type FormattedBookDisplayParts,
   type TitleTemplateDerivationParams,
   type CoverageUnit,
+  cleanRabbinicTitles,
+  normalizeAuthorFilterKey,
+  normalizeAuthorsList,
+  parseAuthorsJson,
+  serializeAuthorsJson,
+  joinAuthorsDisplay,
+  resolveBookAuthors,
+  isMultiAuthorBook,
+  computeCabinetCapacityMetrics,
+  type CabinetCapacityDefaults,
+  type CabinetCapacityInput,
+  type CabinetCapacityMetrics,
 } from "../../../shared/torah/volumeAndCoverage.ts";
 
 export {
@@ -91,6 +103,18 @@ export {
   type CoverageVolumeSuggestion,
   type CoverageAnomalyWarning,
   type CoverageUnit,
+  cleanRabbinicTitles,
+  normalizeAuthorFilterKey,
+  normalizeAuthorsList,
+  parseAuthorsJson,
+  serializeAuthorsJson,
+  joinAuthorsDisplay,
+  resolveBookAuthors,
+  isMultiAuthorBook,
+  computeCabinetCapacityMetrics,
+  type CabinetCapacityDefaults,
+  type CabinetCapacityInput,
+  type CabinetCapacityMetrics,
 };
 
 export function compareCatalogBooks(
