@@ -22,6 +22,9 @@ export interface UiPrefsSnapshot {
 }
 
 const VERSION_HIGHLIGHTS_FALLBACK: Record<string, string[]> = {
+  "1.0.45": [
+    "גרסת אימות ובדיקה שוטפת של תהליך העדכון האוטומטי וחלון ההתקנה הילידי."
+  ],
   "1.0.44": [
     "חלון עדכון ילידי ומקצועי של Windows (ללא PowerShell או חלונות רקע).",
     "ביטול נעילת החלון העליון (Topmost) והוספת כפתורי מזעור והסתרה וגרירת חלון.",
