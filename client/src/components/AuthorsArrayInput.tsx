@@ -1,5 +1,5 @@
 import React from "react";
-import { Plus, X, Check, RotateCcw } from "lucide-react";
+import { Plus, X, Check, RotateCcw, Trash2 } from "lucide-react";
 import { AutocompleteInput } from "./AutocompleteInput.tsx";
 import { hasAuthorHonorificOrGenericPrefix } from "../lib/torahUtils.ts";
 import { useStrings } from "../lib/stringsContext.tsx";
@@ -21,6 +21,13 @@ export function swapAuthorHonorific(
 ): string {
   const rest = trimmedVal.slice(fromHonorific.length).trimStart();
   return rest ? `${toHonorific} ${rest}` : toHonorific;
+}
+
+export function stripAuthorHonorific(
+  trimmedVal: string,
+  fromHonorific: "הרב" | "רבי"
+): string {
+  return trimmedVal.slice(fromHonorific.length).trimStart();
 }
 
 interface AuthorsArrayInputProps {
@@ -99,25 +106,31 @@ export const AuthorsArrayInput: React.FC<AuthorsArrayInputProps> = ({
                 className="flex-1"
                 inputClassName={inputClassName}
               />
-              {activeHonorific === "הרב" && (
-                <button
-                  type="button"
-                  onClick={() => handleRowChange(idx, swapAuthorHonorific(trimmedVal, "הרב", "רבי"))}
-                  title={t("catalog.swapToRebbeTooltip")}
-                  className="shrink-0 px-2 py-1.5 rounded-lg border border-[var(--otzar-accent)]/40 bg-[var(--otzar-accent-soft)] text-xs font-semibold text-[var(--otzar-accent)] hover:border-[var(--otzar-accent)] hover:bg-[var(--otzar-accent)] hover:text-white transition-colors cursor-pointer"
-                >
-                  {t("catalog.swapToRebbe")}
-                </button>
-              )}
-              {activeHonorific === "רבי" && (
-                <button
-                  type="button"
-                  onClick={() => handleRowChange(idx, swapAuthorHonorific(trimmedVal, "רבי", "הרב"))}
-                  title={t("catalog.swapToRavTooltip")}
-                  className="shrink-0 px-2 py-1.5 rounded-lg border border-[var(--otzar-accent)]/40 bg-[var(--otzar-accent-soft)] text-xs font-semibold text-[var(--otzar-accent)] hover:border-[var(--otzar-accent)] hover:bg-[var(--otzar-accent)] hover:text-white transition-colors cursor-pointer"
-                >
-                  {t("catalog.swapToRav")}
-                </button>
+              {activeHonorific && (
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleRowChange(
+                        idx,
+                        swapAuthorHonorific(trimmedVal, activeHonorific, activeHonorific === "הרב" ? "רבי" : "הרב")
+                      )
+                    }
+                    title={activeHonorific === "הרב" ? t("catalog.swapToRebbeTooltip") : t("catalog.swapToRavTooltip")}
+                    className="px-2 py-1.5 rounded-lg border border-[var(--otzar-accent)]/40 bg-[var(--otzar-accent-soft)] text-xs font-semibold text-[var(--otzar-accent)] hover:border-[var(--otzar-accent)] hover:bg-[var(--otzar-accent)] hover:text-white transition-colors cursor-pointer"
+                  >
+                    {activeHonorific === "הרב" ? t("catalog.swapToRebbe") : t("catalog.swapToRav")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRowChange(idx, stripAuthorHonorific(trimmedVal, activeHonorific))}
+                    title={t("catalog.removeHonorificTooltip")}
+                    aria-label={t("catalog.removeHonorificTooltip")}
+                    className="p-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] text-slate-500 hover:text-red-600 hover:border-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               )}
               {showAddHonorificButtons && (
                 <div className="flex items-center gap-1 shrink-0" title="הוסף תואר בתחילת השם">

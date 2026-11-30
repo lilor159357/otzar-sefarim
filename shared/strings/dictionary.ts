@@ -94,6 +94,7 @@ export const DEFAULT_STRINGS = {
     swapToRav: "הרב",
     swapToRebbeTooltip: 'החלף לתואר "רבי"',
     swapToRavTooltip: 'החלף לתואר "הרב"',
+    removeHonorificTooltip: "הסר תואר מהשם",
   },
   search: {
     pageTitle: "חיפוש ואיתור ספרים באוצר הספרים",
