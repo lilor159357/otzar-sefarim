@@ -94,6 +94,8 @@ export function initSchemaAndSeed(db: DbClient): void {
       height_cm REAL,
       internal_dividers INTEGER NOT NULL DEFAULT 0,
       rotation REAL NOT NULL DEFAULT 0,
+      lock_position INTEGER NOT NULL DEFAULT 0,
+      lock_dimensions INTEGER NOT NULL DEFAULT 0,
       sync_id TEXT,
       updated_at TEXT NOT NULL DEFAULT '',
       deleted_at TEXT
@@ -241,6 +243,8 @@ export function initSchemaAndSeed(db: DbClient): void {
   ensureColumn(db, "cabinets", "shelf_thickness_cm", "REAL");
   ensureColumn(db, "cabinets", "height_cm", "REAL");
   ensureColumn(db, "cabinets", "internal_dividers", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "cabinets", "lock_position", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "cabinets", "lock_dimensions", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "cabinets", "sync_id", "TEXT");
   ensureColumn(db, "cabinets", "updated_at", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "cabinets", "deleted_at", "TEXT");

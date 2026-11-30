@@ -2,6 +2,26 @@ import React from "react";
 import { Plus, X, Check, RotateCcw } from "lucide-react";
 import { AutocompleteInput } from "./AutocompleteInput.tsx";
 import { hasAuthorHonorificOrGenericPrefix } from "../lib/torahUtils.ts";
+import { useStrings } from "../lib/stringsContext.tsx";
+
+const RAV_PREFIX_RE = /^הרב(?:\s+|$)/;
+const REBBE_PREFIX_RE = /^רבי(?:\s+|$)/;
+
+export function getAuthorActiveHonorific(trimmedVal: string): "הרב" | "רבי" | null {
+  if (!trimmedVal) return null;
+  if (RAV_PREFIX_RE.test(trimmedVal)) return "הרב";
+  if (REBBE_PREFIX_RE.test(trimmedVal)) return "רבי";
+  return null;
+}
+
+export function swapAuthorHonorific(
+  trimmedVal: string,
+  fromHonorific: "הרב" | "רבי",
+  toHonorific: "הרב" | "רבי"
+): string {
+  const rest = trimmedVal.slice(fromHonorific.length).trimStart();
+  return rest ? `${toHonorific} ${rest}` : toHonorific;
+}
 
 interface AuthorsArrayInputProps {
   label?: string;
@@ -30,6 +50,7 @@ export const AuthorsArrayInput: React.FC<AuthorsArrayInputProps> = ({
   onRestoreRaw,
   rawRestorableValue,
 }) => {
+  const { t } = useStrings();
   const rows = values.length > 0 ? values : [""];
 
   const handleRowChange = (idx: number, val: string) => {
@@ -65,7 +86,8 @@ export const AuthorsArrayInput: React.FC<AuthorsArrayInputProps> = ({
       <div className="space-y-1.5">
         {rows.map((val, idx) => {
           const trimmedVal = val.trim();
-          const showHonorificButtons = !disabled && trimmedVal.length > 0 && !hasAuthorHonorificOrGenericPrefix(trimmedVal);
+          const activeHonorific = !disabled && trimmedVal.length > 0 ? getAuthorActiveHonorific(trimmedVal) : null;
+          const showAddHonorificButtons = !disabled && trimmedVal.length > 0 && !activeHonorific && !hasAuthorHonorificOrGenericPrefix(trimmedVal);
           return (
             <div key={idx} className="flex items-center gap-1.5">
               <AutocompleteInput
@@ -77,7 +99,27 @@ export const AuthorsArrayInput: React.FC<AuthorsArrayInputProps> = ({
                 className="flex-1"
                 inputClassName={inputClassName}
               />
-              {showHonorificButtons && (
+              {activeHonorific === "הרב" && (
+                <button
+                  type="button"
+                  onClick={() => handleRowChange(idx, swapAuthorHonorific(trimmedVal, "הרב", "רבי"))}
+                  title={t("catalog.swapToRebbeTooltip")}
+                  className="shrink-0 px-2 py-1.5 rounded-lg border border-[var(--otzar-accent)]/40 bg-[var(--otzar-accent-soft)] text-xs font-semibold text-[var(--otzar-accent)] hover:border-[var(--otzar-accent)] hover:bg-[var(--otzar-accent)] hover:text-white transition-colors cursor-pointer"
+                >
+                  {t("catalog.swapToRebbe")}
+                </button>
+              )}
+              {activeHonorific === "רבי" && (
+                <button
+                  type="button"
+                  onClick={() => handleRowChange(idx, swapAuthorHonorific(trimmedVal, "רבי", "הרב"))}
+                  title={t("catalog.swapToRavTooltip")}
+                  className="shrink-0 px-2 py-1.5 rounded-lg border border-[var(--otzar-accent)]/40 bg-[var(--otzar-accent-soft)] text-xs font-semibold text-[var(--otzar-accent)] hover:border-[var(--otzar-accent)] hover:bg-[var(--otzar-accent)] hover:text-white transition-colors cursor-pointer"
+                >
+                  {t("catalog.swapToRav")}
+                </button>
+              )}
+              {showAddHonorificButtons && (
                 <div className="flex items-center gap-1 shrink-0" title="הוסף תואר בתחילת השם">
                   <button
                     type="button"

@@ -1,5 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Plus, Save, RotateCw, Trash2, CheckCircle2, BarChart3, X, RefreshCw, Copy, Sparkles, ArrowLeftRight, Ruler, Magnet, AlertTriangle } from "lucide-react";
+import { Plus, Save, RotateCw, Trash2, CheckCircle2, BarChart3, X, RefreshCw, Copy, Sparkles, ArrowLeftRight, Ruler, Magnet, AlertTriangle, Lock, Unlock } from "lucide-react";
+
+const isCabPositionLocked = (cab: CabinetRow | null | undefined): boolean =>
+  Boolean(cab && (cab.lock_position === true || Number(cab.lock_position) === 1));
+
+const isCabDimensionsLocked = (cab: CabinetRow | null | undefined): boolean =>
+  Boolean(cab && (cab.lock_dimensions === true || Number(cab.lock_dimensions) === 1));
 import type { CabinetRow, MapEntrance, RoomDimensions, ShelvingReport } from "../types.ts";
 import { adaptCabinetsToCanvas, DEFAULT_ENTRANCE, EntranceMarker, getRoomCanvasSize, getSourceCanvasForCabinets, MAP_HEIGHT, MAP_WIDTH } from "./LibraryMap2D.tsx";
 import { SmartShelfOrganizerModal } from "./SmartShelfOrganizerModal.tsx";
@@ -489,6 +495,8 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
   }, [cabinets.length]);
 
   const selectedCab = draftCabinets.find((c) => c.id === selectedId) || null;
+  const selectedPosLocked = isCabPositionLocked(selectedCab);
+  const selectedDimLocked = isCabDimensionsLocked(selectedCab);
   const { canvasW, canvasH, pxPerCm } = getRoomCanvasSize(draftRoom);
   const roomBounds = getRoomBounds(canvasW, canvasH);
 
@@ -558,6 +566,11 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
 
   const handlePointerDown = (e: React.PointerEvent, cab: CabinetRow) => {
     e.stopPropagation();
+    setSelectedId(cab.id);
+    if (isCabPositionLocked(cab)) {
+      dragRef.current = null;
+      return;
+    }
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     const pt = getSvgCoords(e.clientX, e.clientY);
     dragRef.current = {
@@ -567,11 +580,15 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
       offsetY: pt.y - cab.y,
       lastValidCab: { ...cab },
     };
-    setSelectedId(cab.id);
   };
 
   const handleResizePointerDown = (e: React.PointerEvent, cab: CabinetRow, dir: ResizeDir) => {
     e.stopPropagation();
+    setSelectedId(cab.id);
+    if (isCabDimensionsLocked(cab)) {
+      dragRef.current = null;
+      return;
+    }
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     const pt = getSvgCoords(e.clientX, e.clientY);
     dragRef.current = {
@@ -582,7 +599,6 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
       startCab: { ...cab },
       lastValidCab: { ...cab },
     };
-    setSelectedId(cab.id);
   };
 
   const handleEntrancePointerDown = (e: React.PointerEvent) => {
@@ -749,11 +765,32 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
       const others = prev.filter((c) => c.id !== selectedCab.id);
       return prev.map((c) => {
         if (c.id !== selectedCab.id) return c;
-        const merged = { ...c, ...patch };
+        const posLocked = isCabPositionLocked(c);
+        const dimLocked = isCabDimensionsLocked(c);
+        const safePatch: Partial<CabinetRow> = { ...patch };
+        if (posLocked && !("lock_position" in patch)) {
+          delete safePatch.x;
+          delete safePatch.y;
+        }
+        if (dimLocked && !("lock_dimensions" in patch)) {
+          delete safePatch.width;
+          delete safePatch.height;
+          delete safePatch.width_cm;
+          delete safePatch.depth_cm;
+          delete safePatch.height_cm;
+          delete safePatch.wall_thickness_cm;
+          delete safePatch.shelf_thickness_cm;
+          delete safePatch.internal_dividers;
+          delete safePatch.shelves_count;
+        }
+        const merged = { ...c, ...safePatch };
+        if (isCabPositionLocked(merged)) {
+          return { ...merged, x: c.x, y: c.y };
+        }
         const clamped = clampRotatedCabinet(merged, merged.x, merged.y, roomBounds);
         if (
           snapEnabled &&
-          ("rotation" in patch || "width" in patch || "height" in patch || "width_cm" in patch || "depth_cm" in patch)
+          ("rotation" in safePatch || "width" in safePatch || "height" in safePatch || "width_cm" in safePatch || "depth_cm" in safePatch)
         ) {
           const resolved = resolveNonOverlappingMove({ ...merged, x: clamped.x, y: clamped.y }, c, others, roomBounds);
           return { ...merged, x: resolved.x, y: resolved.y };
@@ -765,23 +802,25 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
 
   const handleResolveAllOverlaps = () => {
     setDraftCabinets((prev) => {
-      const placed: CabinetRow[] = [];
-      for (const c of prev) {
+      const placed: CabinetRow[] = prev.filter(isCabPositionLocked);
+      return prev.map((c) => {
+        if (isCabPositionLocked(c)) return c;
         const cl = clampRotatedCabinet(c, c.x, c.y, roomBounds);
         const cand = { ...c, x: cl.x, y: cl.y };
         if (totalOverlapWithOthers(cand, placed) <= 0.5) {
           placed.push(cand);
-          continue;
+          return cand;
         }
         const pushed = pushOutOfOverlaps(cand, placed, roomBounds);
-        if (!pushed.hasOverlap) {
-          placed.push({ ...cand, x: pushed.x, y: pushed.y });
-        } else {
-          const free = findFreeSpotInRoom(cand, placed, roomBounds, cand.x, cand.y);
-          placed.push({ ...cand, x: free.x, y: free.y });
-        }
-      }
-      return placed;
+        const resolved = !pushed.hasOverlap
+          ? { ...cand, x: pushed.x, y: pushed.y }
+          : (() => {
+              const free = findFreeSpotInRoom(cand, placed, roomBounds, cand.x, cand.y);
+              return { ...cand, x: free.x, y: free.y };
+            })();
+        placed.push(resolved);
+        return resolved;
+      });
     });
     setNotice("הארונות סודרו מחדש ללא חפיפה — לחץ 'שמור סידור מפה' לשמירה.");
   };
@@ -792,13 +831,15 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
     setNotice(null);
     try {
       const roundedCabinets = draftCabinets.map((c) => {
-        const cl = clampRotatedCabinet(c, c.x, c.y, roomBounds);
+        const cl = isCabPositionLocked(c) ? { x: c.x, y: c.y } : clampRotatedCabinet(c, c.x, c.y, roomBounds);
         return {
           ...c,
           x: cl.x,
           y: cl.y,
           width: Math.max(8, Math.round(c.width * 10) / 10),
           height: Math.max(8, Math.round(c.height * 10) / 10),
+          lock_position: isCabPositionLocked(c) ? 1 : 0,
+          lock_dimensions: isCabDimensionsLocked(c) ? 1 : 0,
         };
       });
       const payloadRoom: RoomDimensions = {
@@ -886,28 +927,33 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
 
   const handleScaleMapFromCm = () => {
     setDraftCabinets((prev) => {
-      const placed: CabinetRow[] = [];
-      for (const c of prev) {
+      const prepared = prev.map((c) => {
+        if (isCabDimensionsLocked(c)) return c;
         const wCm = Number(c.width_cm) > 0 ? Number(c.width_cm) : Math.round((c.width / pxPerCm) * 10) / 10;
         const dCm = Number(c.depth_cm) > 0 ? Number(c.depth_cm) : Math.round((c.height / pxPerCm) * 10) / 10;
         const wPx = Math.max(8, Math.min(canvasW - 20, Math.round(wCm * pxPerCm * 10) / 10));
         const hPx = Math.max(8, Math.min(canvasH - 20, Math.round(dCm * pxPerCm * 10) / 10));
-        const merged = { ...c, width_cm: wCm, depth_cm: dCm, width: wPx, height: hPx };
+        return { ...c, width_cm: wCm, depth_cm: dCm, width: wPx, height: hPx };
+      });
+      const placed: CabinetRow[] = prepared.filter(isCabPositionLocked);
+      return prepared.map((merged) => {
+        if (isCabPositionLocked(merged)) return merged;
         const clamped = clampRotatedCabinet(merged, merged.x, merged.y, roomBounds);
         const cand = { ...merged, x: clamped.x, y: clamped.y };
         if (snapEnabled && totalOverlapWithOthers(cand, placed) > 0.5) {
           const pushed = pushOutOfOverlaps(cand, placed, roomBounds);
-          if (!pushed.hasOverlap) {
-            placed.push({ ...cand, x: pushed.x, y: pushed.y });
-          } else {
-            const free = findFreeSpotInRoom(cand, placed, roomBounds, cand.x, cand.y);
-            placed.push({ ...cand, x: free.x, y: free.y });
-          }
-        } else {
-          placed.push(cand);
+          const resolved = !pushed.hasOverlap
+            ? { ...cand, x: pushed.x, y: pushed.y }
+            : (() => {
+                const free = findFreeSpotInRoom(cand, placed, roomBounds, cand.x, cand.y);
+                return { ...cand, x: free.x, y: free.y };
+              })();
+          placed.push(resolved);
+          return resolved;
         }
-      }
-      return placed;
+        placed.push(cand);
+        return cand;
+      });
     });
     setNotice("מידות הארונות במפה הותאמו לקנה המידה האחיד של החדר.");
   };
@@ -941,7 +987,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
   };
 
   const handleAddShelfToSelected = async () => {
-    if (!selectedCab) return;
+    if (!selectedCab || isCabDimensionsLocked(selectedCab)) return;
     setRunningShelfAction(true);
     setError(null);
     try {
@@ -1023,7 +1069,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
 
   const commitDistanceInput = (field: keyof typeof distInputs) => {
     editingDistFieldRef.current = null;
-    if (!selectedCab || !selectedMeasurements) return;
+    if (!selectedCab || !selectedMeasurements || isCabPositionLocked(selectedCab)) return;
     const raw = distInputs[field].trim();
     if (raw === "") {
       setDistInputs((p) => ({
@@ -1344,14 +1390,31 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
             {draftCabinets.map((cab) => {
               const isSel = cab.id === selectedId;
               const isOverlapping = overlappingIds.has(cab.id);
+              const posLocked = isCabPositionLocked(cab);
+              const dimLocked = isCabDimensionsLocked(cab);
+              const anyLocked = posLocked || dimLocked;
+              const lockTooltip =
+                posLocked && dimLocked
+                  ? t("map.positionAndDimensionsLocked")
+                  : posLocked
+                    ? t("map.positionLocked")
+                    : dimLocked
+                      ? t("map.dimensionsLocked")
+                      : "";
               const cx = cab.x + cab.width / 2;
               const cy = cab.y + cab.height / 2;
               const transform = cab.rotation ? `rotate(${cab.rotation} ${cx} ${cy})` : undefined;
+              const lockBoxSize = Math.max(12, Math.min(18, Math.min(cab.width, cab.height) * 0.45));
+              const lockBoxX = cab.x + cab.width - lockBoxSize - 3;
+              const lockBoxY = cab.y + 3;
+              const lockIconSize = Math.max(8, lockBoxSize - 6);
+              const lockIconCx = lockBoxX + lockBoxSize / 2;
+              const lockIconCy = lockBoxY + lockBoxSize / 2;
 
               return (
                 <g key={cab.id}>
                   {/* Cabinet body */}
-                  <g onPointerDown={(e) => handlePointerDown(e, cab)} className="cursor-move">
+                  <g onPointerDown={(e) => handlePointerDown(e, cab)} className={posLocked ? "cursor-default" : "cursor-move"}>
                     <rect
                       transform={transform}
                       x={cab.x}
@@ -1384,10 +1447,35 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                     >
                       {cab.shelves_count} מדפים
                     </text>
+                    {anyLocked && (
+                      <g transform={transform}>
+                        <title>{lockTooltip}</title>
+                        <rect
+                          x={lockBoxX}
+                          y={lockBoxY}
+                          width={lockBoxSize}
+                          height={lockBoxSize}
+                          rx="4"
+                          fill={isSel ? "rgba(255,255,255,0.22)" : "var(--otzar-surface-alt)"}
+                          stroke={isSel ? "rgba(255,255,255,0.45)" : "var(--otzar-border-muted)"}
+                          strokeWidth="1"
+                        />
+                        <g transform={cab.rotation ? `rotate(${-cab.rotation} ${lockIconCx} ${lockIconCy})` : undefined}>
+                          <Lock
+                            x={lockIconCx - lockIconSize / 2}
+                            y={lockIconCy - lockIconSize / 2}
+                            width={lockIconSize}
+                            height={lockIconSize}
+                            strokeWidth={2.3}
+                            color={isSel ? "#ffffff" : "var(--otzar-text-muted)"}
+                          />
+                        </g>
+                      </g>
+                    )}
                   </g>
 
-                  {/* Edge & Corner Resize Handles when selected */}
-                  {isSel && (
+                  {/* Edge & Corner Resize Handles when selected & dimensions unlocked */}
+                  {isSel && !dimLocked && (
                     <g transform={transform}>
                       {/* 4 Edge hit strips */}
                       <rect
@@ -1559,17 +1647,70 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                     className="w-full px-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
                   />
                 </div>
+                {/* Lock Toggles: Position & Dimensions */}
+                <div className="pt-2 border-t border-[var(--otzar-border-muted)] space-y-2">
+                  <div className="flex items-center justify-between text-xs font-semibold text-[var(--otzar-text)]">
+                    <span>{t("map.locksSectionTitle")}</span>
+                    {(selectedPosLocked || selectedDimLocked) && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--otzar-accent)]">
+                        <Lock className="w-3 h-3" />
+                        {selectedPosLocked && selectedDimLocked
+                          ? t("map.positionAndDimensionsLocked")
+                          : selectedPosLocked
+                            ? t("map.positionLocked")
+                            : t("map.dimensionsLocked")}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={selectedPosLocked}
+                      onClick={() => updateSelectedField({ lock_position: selectedPosLocked ? 0 : 1 })}
+                      title={selectedPosLocked ? t("map.positionLocked") : t("map.lockPosition")}
+                      className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                        selectedPosLocked
+                          ? "border-[var(--otzar-accent)] bg-[var(--otzar-accent-soft)] text-[var(--otzar-accent)]"
+                          : "border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text)] hover:bg-[var(--otzar-surface-alt)]"
+                      }`}
+                    >
+                      {selectedPosLocked ? <Lock className="w-3.5 h-3.5 shrink-0" /> : <Unlock className="w-3.5 h-3.5 shrink-0 opacity-60" />}
+                      <span>{t("map.lockPosition")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={selectedDimLocked}
+                      onClick={() => updateSelectedField({ lock_dimensions: selectedDimLocked ? 0 : 1 })}
+                      title={selectedDimLocked ? t("map.dimensionsLocked") : t("map.lockDimensions")}
+                      className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                        selectedDimLocked
+                          ? "border-[var(--otzar-accent)] bg-[var(--otzar-accent-soft)] text-[var(--otzar-accent)]"
+                          : "border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text)] hover:bg-[var(--otzar-surface-alt)]"
+                      }`}
+                    >
+                      {selectedDimLocked ? <Lock className="w-3.5 h-3.5 shrink-0" /> : <Unlock className="w-3.5 h-3.5 shrink-0 opacity-60" />}
+                      <span>{t("map.lockDimensions")}</span>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label htmlFor="map-sel-cab-shelves" className="block text-xs font-medium mb-1">מדפים</label>
+                    <label htmlFor="map-sel-cab-shelves" className="flex items-center gap-1 text-xs font-medium mb-1">
+                      <span>מדפים</span>
+                      {selectedDimLocked && <Lock className="w-3 h-3 text-[var(--otzar-text-muted)]" />}
+                    </label>
                     <input
                       id="map-sel-cab-shelves"
                       type="number"
                       min={1}
                       max={30}
+                      disabled={selectedDimLocked}
+                      readOnly={selectedDimLocked}
                       value={cabShelvesInput}
                       onFocus={() => { editingCabFieldRef.current = "shelves"; }}
                       onChange={(e) => {
+                        if (selectedDimLocked) return;
                         const raw = e.target.value;
                         setCabShelvesInput(raw);
                         const parsed = Math.round(Number(raw));
@@ -1579,20 +1720,25 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                       }}
                       onBlur={() => {
                         editingCabFieldRef.current = null;
+                        if (selectedDimLocked) return;
                         const parsed = Math.round(Number(cabShelvesInput));
                         const safe = Number.isFinite(parsed) && parsed >= 1 ? Math.min(30, parsed) : (selectedCab.shelves_count || 5);
                         setCabShelvesInput(String(safe));
                         if (safe !== selectedCab.shelves_count) updateSelectedField({ shelves_count: safe });
                       }}
-                      className="w-full px-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
+                      className={`w-full px-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] tabular-nums ${selectedDimLocked ? "bg-[var(--otzar-surface-alt)] opacity-60 cursor-not-allowed" : "bg-[var(--otzar-bg)]"}`}
                     />
                   </div>
                   <div>
-                    <span className="block text-xs font-medium mb-1">סיבוב (מעלות)</span>
+                    <span className="flex items-center gap-1 text-xs font-medium mb-1">
+                      <span>סיבוב (מעלות)</span>
+                      {(selectedPosLocked || selectedDimLocked) && <Lock className="w-3 h-3 text-[var(--otzar-text-muted)]" />}
+                    </span>
                     <button
                       type="button"
+                      disabled={selectedPosLocked || selectedDimLocked}
                       onClick={() => updateSelectedField({ rotation: (selectedCab.rotation + 90) % 360 })}
-                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] hover:bg-[var(--otzar-surface-alt)] cursor-pointer tabular-nums"
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] hover:bg-[var(--otzar-surface-alt)] cursor-pointer tabular-nums disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <RotateCw className="w-3.5 h-3.5" />
                       {selectedCab.rotation}°
@@ -1601,16 +1747,22 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label htmlFor="map-sel-cab-width" className="block text-xs font-medium mb-1">רוחב ארון (ס״מ)</label>
+                    <label htmlFor="map-sel-cab-width" className="flex items-center gap-1 text-xs font-medium mb-1">
+                      <span>רוחב ארון (ס״מ)</span>
+                      {selectedDimLocked && <Lock className="w-3 h-3 text-[var(--otzar-text-muted)]" />}
+                    </label>
                     <input
                       id="map-sel-cab-width"
                       type="number"
                       min={5}
                       max={1000}
                       step="any"
+                      disabled={selectedDimLocked}
+                      readOnly={selectedDimLocked}
                       value={cabWidthInput}
                       onFocus={() => { editingCabFieldRef.current = "width"; }}
                       onChange={(e) => {
+                        if (selectedDimLocked) return;
                         const raw = e.target.value;
                         setCabWidthInput(raw);
                         const parsed = Number(raw);
@@ -1623,6 +1775,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                       }}
                       onBlur={() => {
                         editingCabFieldRef.current = null;
+                        if (selectedDimLocked) return;
                         const parsed = Number(cabWidthInput);
                         const fallback = Number(selectedCab.width_cm) > 0 ? Number(selectedCab.width_cm) : Math.round((selectedCab.width / pxPerCm) * 10) / 10;
                         const safe = Number.isFinite(parsed) && parsed >= 5 ? Math.min(1000, parsed) : fallback;
@@ -1632,20 +1785,26 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                           width: Math.max(8, Math.min(canvasW - 20, Math.round(safe * pxPerCm * 10) / 10)),
                         });
                       }}
-                      className="w-full px-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
+                      className={`w-full px-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] tabular-nums ${selectedDimLocked ? "bg-[var(--otzar-surface-alt)] opacity-60 cursor-not-allowed" : "bg-[var(--otzar-bg)]"}`}
                     />
                   </div>
                   <div>
-                    <label htmlFor="map-sel-cab-depth" className="block text-xs font-medium mb-1">עומק ארון (ס״מ)</label>
+                    <label htmlFor="map-sel-cab-depth" className="flex items-center gap-1 text-xs font-medium mb-1">
+                      <span>עומק ארון (ס״מ)</span>
+                      {selectedDimLocked && <Lock className="w-3 h-3 text-[var(--otzar-text-muted)]" />}
+                    </label>
                     <input
                       id="map-sel-cab-depth"
                       type="number"
                       min={5}
                       max={1000}
                       step="any"
+                      disabled={selectedDimLocked}
+                      readOnly={selectedDimLocked}
                       value={cabDepthInput}
                       onFocus={() => { editingCabFieldRef.current = "depth"; }}
                       onChange={(e) => {
+                        if (selectedDimLocked) return;
                         const raw = e.target.value;
                         setCabDepthInput(raw);
                         const parsed = Number(raw);
@@ -1658,6 +1817,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                       }}
                       onBlur={() => {
                         editingCabFieldRef.current = null;
+                        if (selectedDimLocked) return;
                         const parsed = Number(cabDepthInput);
                         const fallback = Number(selectedCab.depth_cm) > 0 ? Number(selectedCab.depth_cm) : Math.round((selectedCab.height / pxPerCm) * 10) / 10;
                         const safe = Number.isFinite(parsed) && parsed >= 5 ? Math.min(1000, parsed) : fallback;
@@ -1667,7 +1827,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                           height: Math.max(8, Math.min(canvasH - 20, Math.round(safe * pxPerCm * 10) / 10)),
                         });
                       }}
-                      className="w-full px-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
+                      className={`w-full px-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] tabular-nums ${selectedDimLocked ? "bg-[var(--otzar-surface-alt)] opacity-60 cursor-not-allowed" : "bg-[var(--otzar-bg)]"}`}
                     />
                   </div>
                 </div>
@@ -1688,23 +1848,26 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                   const defHeightLabel = thicknessDefaults?.default_cabinet_height_cm != null && Number(thicknessDefaults.default_cabinet_height_cm) > 0 ? `ברירת מחדל (${thicknessDefaults.default_cabinet_height_cm})` : "לא הוגדר";
                   return (
                     <div className="pt-2.5 border-t border-[var(--otzar-border-muted)] space-y-2">
-                      <div className="text-xs font-semibold text-[var(--otzar-text)]">עובי דפנות, מדפים וגובה</div>
+                      <div className="flex items-center justify-between text-xs font-semibold text-[var(--otzar-text)]">
+                        <span>עובי דפנות, מדפים וגובה</span>
+                        {selectedDimLocked && <Lock className="w-3 h-3 text-[var(--otzar-text-muted)]" />}
+                      </div>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <label htmlFor="map-sel-wall-thick" className="block text-[11px] font-medium mb-1">עובי דופן (ס״מ)</label>
-                          <input id="map-sel-wall-thick" type="number" min={0} max={30} step="0.5" placeholder={`ברירת מחדל (${defWallLabel})`} value={cabWallThickInput} onFocus={() => { editingCabFieldRef.current = "wall_thick"; }} onChange={(e) => setCabWallThickInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; const raw = cabWallThickInput.trim(); if (raw === "") { updateSelectedField({ wall_thickness_cm: null }); return; } const p = Number(raw); const safe = Number.isFinite(p) && p >= 0 ? Math.min(30, p) : null; setCabWallThickInput(safe != null ? String(safe) : ""); updateSelectedField({ wall_thickness_cm: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
+                          <input id="map-sel-wall-thick" type="number" min={0} max={30} step="0.5" disabled={selectedDimLocked} readOnly={selectedDimLocked} placeholder={`ברירת מחדל (${defWallLabel})`} value={cabWallThickInput} onFocus={() => { editingCabFieldRef.current = "wall_thick"; }} onChange={(e) => setCabWallThickInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; if (selectedDimLocked) return; const raw = cabWallThickInput.trim(); if (raw === "") { updateSelectedField({ wall_thickness_cm: null }); return; } const p = Number(raw); const safe = Number.isFinite(p) && p >= 0 ? Math.min(30, p) : null; setCabWallThickInput(safe != null ? String(safe) : ""); updateSelectedField({ wall_thickness_cm: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className={`w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] tabular-nums ${selectedDimLocked ? "bg-[var(--otzar-surface-alt)] opacity-60 cursor-not-allowed" : "bg-[var(--otzar-bg)]"}`} />
                         </div>
                         <div>
                           <label htmlFor="map-sel-shelf-thick" className="block text-[11px] font-medium mb-1">עובי מדף (ס״מ)</label>
-                          <input id="map-sel-shelf-thick" type="number" min={0} max={30} step="0.5" placeholder={`ברירת מחדל (${defShelfLabel})`} value={cabShelfThickInput} onFocus={() => { editingCabFieldRef.current = "shelf_thick"; }} onChange={(e) => setCabShelfThickInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; const raw = cabShelfThickInput.trim(); if (raw === "") { updateSelectedField({ shelf_thickness_cm: null }); return; } const p = Number(raw); const safe = Number.isFinite(p) && p >= 0 ? Math.min(30, p) : null; setCabShelfThickInput(safe != null ? String(safe) : ""); updateSelectedField({ shelf_thickness_cm: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
+                          <input id="map-sel-shelf-thick" type="number" min={0} max={30} step="0.5" disabled={selectedDimLocked} readOnly={selectedDimLocked} placeholder={`ברירת מחדל (${defShelfLabel})`} value={cabShelfThickInput} onFocus={() => { editingCabFieldRef.current = "shelf_thick"; }} onChange={(e) => setCabShelfThickInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; if (selectedDimLocked) return; const raw = cabShelfThickInput.trim(); if (raw === "") { updateSelectedField({ shelf_thickness_cm: null }); return; } const p = Number(raw); const safe = Number.isFinite(p) && p >= 0 ? Math.min(30, p) : null; setCabShelfThickInput(safe != null ? String(safe) : ""); updateSelectedField({ shelf_thickness_cm: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className={`w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] tabular-nums ${selectedDimLocked ? "bg-[var(--otzar-surface-alt)] opacity-60 cursor-not-allowed" : "bg-[var(--otzar-bg)]"}`} />
                         </div>
                         <div>
                           <label htmlFor="map-sel-height" className="block text-[11px] font-medium mb-1">גובה ארון (ס״מ)</label>
-                          <input id="map-sel-height" type="number" min={30} max={500} step="any" placeholder={defHeightLabel} value={cabHeightInput} onFocus={() => { editingCabFieldRef.current = "height"; }} onChange={(e) => setCabHeightInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; const raw = cabHeightInput.trim(); if (raw === "") { updateSelectedField({ height_cm: null }); return; } const p = Number(raw); const safe = Number.isFinite(p) && p >= 20 ? Math.min(500, p) : null; setCabHeightInput(safe != null ? String(safe) : ""); updateSelectedField({ height_cm: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
+                          <input id="map-sel-height" type="number" min={30} max={500} step="any" disabled={selectedDimLocked} readOnly={selectedDimLocked} placeholder={defHeightLabel} value={cabHeightInput} onFocus={() => { editingCabFieldRef.current = "height"; }} onChange={(e) => setCabHeightInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; if (selectedDimLocked) return; const raw = cabHeightInput.trim(); if (raw === "") { updateSelectedField({ height_cm: null }); return; } const p = Number(raw); const safe = Number.isFinite(p) && p >= 20 ? Math.min(500, p) : null; setCabHeightInput(safe != null ? String(safe) : ""); updateSelectedField({ height_cm: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className={`w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] tabular-nums ${selectedDimLocked ? "bg-[var(--otzar-surface-alt)] opacity-60 cursor-not-allowed" : "bg-[var(--otzar-bg)]"}`} />
                         </div>
                         <div>
                           <label htmlFor="map-sel-dividers" className="block text-[11px] font-medium mb-1">מחיצות פנימיות</label>
-                          <input id="map-sel-dividers" type="number" min={0} max={20} value={cabDividersInput} onFocus={() => { editingCabFieldRef.current = "dividers"; }} onChange={(e) => setCabDividersInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; const p = Math.round(Number(cabDividersInput)); const safe = Number.isFinite(p) && p >= 0 ? Math.min(20, p) : 0; setCabDividersInput(String(safe)); updateSelectedField({ internal_dividers: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
+                          <input id="map-sel-dividers" type="number" min={0} max={20} disabled={selectedDimLocked} readOnly={selectedDimLocked} value={cabDividersInput} onFocus={() => { editingCabFieldRef.current = "dividers"; }} onChange={(e) => setCabDividersInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; if (selectedDimLocked) return; const p = Math.round(Number(cabDividersInput)); const safe = Number.isFinite(p) && p >= 0 ? Math.min(20, p) : 0; setCabDividersInput(String(safe)); updateSelectedField({ internal_dividers: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className={`w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] tabular-nums ${selectedDimLocked ? "bg-[var(--otzar-surface-alt)] opacity-60 cursor-not-allowed" : "bg-[var(--otzar-bg)]"}`} />
                         </div>
                       </div>
                       <div className="text-[11px] text-[var(--otzar-text-muted)] tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -1720,8 +1883,13 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                 {selectedMeasurements && (
                   <div className="pt-2.5 border-t border-[var(--otzar-border-muted)] space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[var(--otzar-text)]">מרחקים מדויקים בס״מ</span>
-                      <span className="text-[10px] text-[var(--otzar-text-muted)]">Enter / יציאה מהשדה</span>
+                      <span className="flex items-center gap-1 text-xs font-semibold text-[var(--otzar-text)]">
+                        <span>מרחקים מדויקים בס״מ</span>
+                        {selectedPosLocked && <Lock className="w-3 h-3 text-[var(--otzar-text-muted)]" />}
+                      </span>
+                      <span className="text-[10px] text-[var(--otzar-text-muted)]">
+                        {selectedPosLocked ? t("map.positionLocked") : "Enter / יציאה מהשדה"}
+                      </span>
                     </div>
                     {overlappingIds.has(selectedCab.id) && (
                       <div className="p-2 rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/30 dark:border-red-800 text-red-800 dark:text-red-300 text-[11px] flex items-center gap-1.5">
@@ -1738,7 +1906,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                       ] as const).map((f) => (
                         <div key={f.key}>
                           <label className="block text-[11px] font-medium mb-1">{f.label}</label>
-                          <input type="number" min={0} step="any" value={distInputs[f.key]} onFocus={() => { editingDistFieldRef.current = f.key; }} onChange={(e) => setDistInputs((p) => ({ ...p, [f.key]: e.target.value }))} onBlur={() => commitDistanceInput(f.key)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitDistanceInput(f.key); (e.target as HTMLInputElement).blur(); } }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums" />
+                          <input type="number" min={0} step="any" disabled={selectedPosLocked} readOnly={selectedPosLocked} value={distInputs[f.key]} onFocus={() => { editingDistFieldRef.current = f.key; }} onChange={(e) => setDistInputs((p) => ({ ...p, [f.key]: e.target.value }))} onBlur={() => commitDistanceInput(f.key)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitDistanceInput(f.key); (e.target as HTMLInputElement).blur(); } }} className={`w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] tabular-nums ${selectedPosLocked ? "bg-[var(--otzar-surface-alt)] opacity-60 cursor-not-allowed" : "bg-[var(--otzar-bg)]"}`} />
                         </div>
                       ))}
                     </div>
@@ -1747,25 +1915,25 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                         {selectedMeasurements.neighborLeft && (
                           <div>
                             <label className="block text-[11px] text-sky-700 dark:text-sky-300 font-medium mb-1">רווח משמאל (ארון {selectedMeasurements.neighborLeft.cabinetCode})</label>
-                            <input type="number" min={0} step="any" value={distInputs.nLeft} onFocus={() => { editingDistFieldRef.current = "nLeft"; }} onChange={(e) => setDistInputs((p) => ({ ...p, nLeft: e.target.value }))} onBlur={() => commitDistanceInput("nLeft")} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitDistanceInput("nLeft"); (e.target as HTMLInputElement).blur(); } }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-sky-300 dark:border-sky-800 bg-[var(--otzar-bg)] tabular-nums" />
+                            <input type="number" min={0} step="any" disabled={selectedPosLocked} readOnly={selectedPosLocked} value={distInputs.nLeft} onFocus={() => { editingDistFieldRef.current = "nLeft"; }} onChange={(e) => setDistInputs((p) => ({ ...p, nLeft: e.target.value }))} onBlur={() => commitDistanceInput("nLeft")} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitDistanceInput("nLeft"); (e.target as HTMLInputElement).blur(); } }} className={`w-full px-2.5 py-1 text-xs rounded-lg border border-sky-300 dark:border-sky-800 tabular-nums ${selectedPosLocked ? "bg-[var(--otzar-surface-alt)] opacity-60 cursor-not-allowed" : "bg-[var(--otzar-bg)]"}`} />
                           </div>
                         )}
                         {selectedMeasurements.neighborRight && (
                           <div>
                             <label className="block text-[11px] text-sky-700 dark:text-sky-300 font-medium mb-1">רווח מימין (ארון {selectedMeasurements.neighborRight.cabinetCode})</label>
-                            <input type="number" min={0} step="any" value={distInputs.nRight} onFocus={() => { editingDistFieldRef.current = "nRight"; }} onChange={(e) => setDistInputs((p) => ({ ...p, nRight: e.target.value }))} onBlur={() => commitDistanceInput("nRight")} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitDistanceInput("nRight"); (e.target as HTMLInputElement).blur(); } }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-sky-300 dark:border-sky-800 bg-[var(--otzar-bg)] tabular-nums" />
+                            <input type="number" min={0} step="any" disabled={selectedPosLocked} readOnly={selectedPosLocked} value={distInputs.nRight} onFocus={() => { editingDistFieldRef.current = "nRight"; }} onChange={(e) => setDistInputs((p) => ({ ...p, nRight: e.target.value }))} onBlur={() => commitDistanceInput("nRight")} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitDistanceInput("nRight"); (e.target as HTMLInputElement).blur(); } }} className={`w-full px-2.5 py-1 text-xs rounded-lg border border-sky-300 dark:border-sky-800 tabular-nums ${selectedPosLocked ? "bg-[var(--otzar-surface-alt)] opacity-60 cursor-not-allowed" : "bg-[var(--otzar-bg)]"}`} />
                           </div>
                         )}
                         {selectedMeasurements.neighborTop && (
                           <div>
                             <label className="block text-[11px] text-sky-700 dark:text-sky-300 font-medium mb-1">רווח מלמעלה (ארון {selectedMeasurements.neighborTop.cabinetCode})</label>
-                            <input type="number" min={0} step="any" value={distInputs.nTop} onFocus={() => { editingDistFieldRef.current = "nTop"; }} onChange={(e) => setDistInputs((p) => ({ ...p, nTop: e.target.value }))} onBlur={() => commitDistanceInput("nTop")} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitDistanceInput("nTop"); (e.target as HTMLInputElement).blur(); } }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-sky-300 dark:border-sky-800 bg-[var(--otzar-bg)] tabular-nums" />
+                            <input type="number" min={0} step="any" disabled={selectedPosLocked} readOnly={selectedPosLocked} value={distInputs.nTop} onFocus={() => { editingDistFieldRef.current = "nTop"; }} onChange={(e) => setDistInputs((p) => ({ ...p, nTop: e.target.value }))} onBlur={() => commitDistanceInput("nTop")} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitDistanceInput("nTop"); (e.target as HTMLInputElement).blur(); } }} className={`w-full px-2.5 py-1 text-xs rounded-lg border border-sky-300 dark:border-sky-800 tabular-nums ${selectedPosLocked ? "bg-[var(--otzar-surface-alt)] opacity-60 cursor-not-allowed" : "bg-[var(--otzar-bg)]"}`} />
                           </div>
                         )}
                         {selectedMeasurements.neighborBottom && (
                           <div>
                             <label className="block text-[11px] text-sky-700 dark:text-sky-300 font-medium mb-1">רווח מלמטה (ארון {selectedMeasurements.neighborBottom.cabinetCode})</label>
-                            <input type="number" min={0} step="any" value={distInputs.nBottom} onFocus={() => { editingDistFieldRef.current = "nBottom"; }} onChange={(e) => setDistInputs((p) => ({ ...p, nBottom: e.target.value }))} onBlur={() => commitDistanceInput("nBottom")} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitDistanceInput("nBottom"); (e.target as HTMLInputElement).blur(); } }} className="w-full px-2.5 py-1 text-xs rounded-lg border border-sky-300 dark:border-sky-800 bg-[var(--otzar-bg)] tabular-nums" />
+                            <input type="number" min={0} step="any" disabled={selectedPosLocked} readOnly={selectedPosLocked} value={distInputs.nBottom} onFocus={() => { editingDistFieldRef.current = "nBottom"; }} onChange={(e) => setDistInputs((p) => ({ ...p, nBottom: e.target.value }))} onBlur={() => commitDistanceInput("nBottom")} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitDistanceInput("nBottom"); (e.target as HTMLInputElement).blur(); } }} className={`w-full px-2.5 py-1 text-xs rounded-lg border border-sky-300 dark:border-sky-800 tabular-nums ${selectedPosLocked ? "bg-[var(--otzar-surface-alt)] opacity-60 cursor-not-allowed" : "bg-[var(--otzar-bg)]"}`} />
                           </div>
                         )}
                       </div>
@@ -1803,9 +1971,9 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
                     <span className="font-semibold">מדפים וקיבולת</span>
                     <button
                       type="button"
-                      disabled={runningShelfAction}
+                      disabled={runningShelfAction || selectedDimLocked}
                       onClick={handleAddShelfToSelected}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--otzar-border-muted)] hover:bg-[var(--otzar-surface-alt)] cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--otzar-border-muted)] hover:bg-[var(--otzar-surface-alt)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <Plus className="w-3 h-3" />
                       הוסף מדף

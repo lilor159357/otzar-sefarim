@@ -90,6 +90,10 @@ export const DEFAULT_STRINGS = {
     refreshAiItem: "רענן / החלף מפתח",
     reanalyzeWithAi: "ערוך מחדש ע״י בינה",
     saveBookSuccess: 'הספר "{title}" נשמר בהצלחה במאגר',
+    swapToRebbe: "רבי",
+    swapToRav: "הרב",
+    swapToRebbeTooltip: 'החלף לתואר "רבי"',
+    swapToRavTooltip: 'החלף לתואר "הרב"',
   },
   search: {
     pageTitle: "חיפוש ואיתור ספרים באוצר הספרים",
@@ -140,6 +144,12 @@ export const DEFAULT_STRINGS = {
     duplicateCabinet: "שכפל ארון",
     duplicateShelf: "שכפל / העבר מדף",
     smartOrganizerButton: "מסדר מדפים חכם",
+    locksSectionTitle: "נעילה והגנה",
+    lockPosition: "נעילת מיקום",
+    lockDimensions: "נעילת מידות",
+    positionLocked: "מיקום נעול",
+    dimensionsLocked: "מידות נעולות",
+    positionAndDimensionsLocked: "מיקום ומידות נעולים",
   },
   labels: {
     pageTitle: "הדפסת מדבקות ברקוד (PDF A4)",

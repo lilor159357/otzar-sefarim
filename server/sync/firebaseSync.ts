@@ -1522,6 +1522,8 @@ export class OtzarFirebaseSyncService {
                 shelf_thickness_cm: cab.shelf_thickness_cm != null ? Number(cab.shelf_thickness_cm) : null,
                 internal_dividers: cab.internal_dividers != null ? Math.max(0, Math.round(Number(cab.internal_dividers))) : 0,
                 rotation: Number(cab.rotation) || 0,
+                lock_position: cab.lock_position === true || Number(cab.lock_position) === 1 ? 1 : 0,
+                lock_dimensions: cab.lock_dimensions === true || Number(cab.lock_dimensions) === 1 ? 1 : 0,
                 updated_at: String(cab.updated_at || nowIso),
                 deleted_at: null,
                 source_device: this.deviceId,
@@ -1802,11 +1804,15 @@ export class OtzarFirebaseSyncService {
       const rShelfThick = hasShelfThick ? (data.shelf_thickness_cm != null && Number(data.shelf_thickness_cm) >= 0 ? Number(data.shelf_thickness_cm) : null) : (existing?.shelf_thickness_cm != null ? Number(existing.shelf_thickness_cm) : null);
       const hasDividers = "internal_dividers" in data;
       const rDividers = hasDividers ? (data.internal_dividers != null && Number(data.internal_dividers) >= 0 ? Math.min(20, Math.round(Number(data.internal_dividers))) : 0) : (existing?.internal_dividers != null ? Math.round(Number(existing.internal_dividers)) : 0);
+      const hasLockPos = "lock_position" in data;
+      const rLockPos = hasLockPos ? (data.lock_position === true || data.lock_position === "true" || Number(data.lock_position) === 1 ? 1 : 0) : (Number(existing?.lock_position) === 1 ? 1 : 0);
+      const hasLockDim = "lock_dimensions" in data;
+      const rLockDim = hasLockDim ? (data.lock_dimensions === true || data.lock_dimensions === "true" || Number(data.lock_dimensions) === 1 ? 1 : 0) : (Number(existing?.lock_dimensions) === 1 ? 1 : 0);
 
       if (existing) {
         this.db.run(
           `UPDATE cabinets
-           SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = COALESCE(?, width_cm), depth_cm = COALESCE(?, depth_cm), height_cm = ?, wall_thickness_cm = ?, shelf_thickness_cm = ?, internal_dividers = ?, rotation = ?, sync_id = ?, updated_at = ?, deleted_at = NULL
+           SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = COALESCE(?, width_cm), depth_cm = COALESCE(?, depth_cm), height_cm = ?, wall_thickness_cm = ?, shelf_thickness_cm = ?, internal_dividers = ?, rotation = ?, lock_position = ?, lock_dimensions = ?, sync_id = ?, updated_at = ?, deleted_at = NULL
            WHERE id = ?`,
           code,
           String(data.main_subject || ""),
@@ -1822,14 +1828,16 @@ export class OtzarFirebaseSyncService {
           rShelfThick,
           rDividers,
           Number(data.rotation) || 0,
+          rLockPos,
+          rLockDim,
           syncId,
           remoteUpdated,
           existing.id as number
         );
       } else {
         this.db.run(
-          `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, rotation, sync_id, updated_at, deleted_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+          `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, rotation, lock_position, lock_dimensions, sync_id, updated_at, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
           code,
           String(data.main_subject || ""),
           Math.max(1, Number(data.shelves_count) || 5),
@@ -1844,6 +1852,8 @@ export class OtzarFirebaseSyncService {
           rShelfThick,
           rDividers,
           Number(data.rotation) || 0,
+          rLockPos,
+          rLockDim,
           syncId,
           remoteUpdated
         );

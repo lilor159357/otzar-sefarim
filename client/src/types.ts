@@ -58,6 +58,8 @@ export interface CabinetRow {
   height_cm?: number | null;
   internal_dividers?: number | null;
   rotation: number;
+  lock_position?: number | boolean | null;
+  lock_dimensions?: number | boolean | null;
   books_count?: number;
   sync_id?: string;
   updated_at?: string;
