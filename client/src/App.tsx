@@ -571,39 +571,45 @@ export default function App() {
             </div>
           )}
 
-          {effectiveTab === "search" && (
-            <SearchModule
-              books={books}
-              cabinets={cabinets}
-              entrance={settings.map_entrance}
-              roomDimensions={roomDimensions}
-              volumeNotationRules={volumeNotationRules}
-              bookDisplayLayout={bookDisplayLayout}
-              loading={loading}
-              searchQuery={searchQuery}
-              onSearchChange={(q) => {
-                setSearchQuery(q);
-                void loadAll(q, statusFilter, categoryFilter, semanticMode);
-              }}
-              statusFilter={statusFilter}
-              onStatusFilterChange={(st) => {
-                setStatusFilter(st);
-                void loadAll(searchQuery, st, categoryFilter, semanticMode);
-              }}
-              categoryFilter={categoryFilter}
-              onCategoryFilterChange={(cat) => {
-                setCategoryFilter(cat);
-                void loadAll(searchQuery, statusFilter, cat, semanticMode);
-              }}
-              semanticMode={semanticMode}
-              onSemanticModeChange={(v) => {
-                setSemanticMode(v);
-                void loadAll(searchQuery, statusFilter, categoryFilter, v);
-              }}
-              semanticNotice={semanticNotice}
-              isAdmin={isAdmin}
-              onReload={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
-            />
+          {visitedTabs.has("search") && (
+            <div
+              key={`search-${sessionResetKey}`}
+              className={effectiveTab === "search" ? "flex-1 min-h-0 flex flex-col" : "hidden"}
+            >
+              <SearchModule
+                isActive={effectiveTab === "search"}
+                books={books}
+                cabinets={cabinets}
+                entrance={settings.map_entrance}
+                roomDimensions={roomDimensions}
+                volumeNotationRules={volumeNotationRules}
+                bookDisplayLayout={bookDisplayLayout}
+                loading={loading}
+                searchQuery={searchQuery}
+                onSearchChange={(q) => {
+                  setSearchQuery(q);
+                  void loadAll(q, statusFilter, categoryFilter, semanticMode);
+                }}
+                statusFilter={statusFilter}
+                onStatusFilterChange={(st) => {
+                  setStatusFilter(st);
+                  void loadAll(searchQuery, st, categoryFilter, semanticMode);
+                }}
+                categoryFilter={categoryFilter}
+                onCategoryFilterChange={(cat) => {
+                  setCategoryFilter(cat);
+                  void loadAll(searchQuery, statusFilter, cat, semanticMode);
+                }}
+                semanticMode={semanticMode}
+                onSemanticModeChange={(v) => {
+                  setSemanticMode(v);
+                  void loadAll(searchQuery, statusFilter, categoryFilter, v);
+                }}
+                semanticNotice={semanticNotice}
+                isAdmin={isAdmin}
+                onReload={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
+              />
+            </div>
           )}
 
           {isAdmin && effectiveTab === "admin" && (
@@ -1253,20 +1259,25 @@ export default function App() {
             />
           )}
 
-          {isAdmin && effectiveTab === "catalog" && (
-            <CatalogModule
-              isActive={effectiveTab === "catalog"}
-              refreshTick={catalogRefreshTick}
-              cabinets={cabinets}
-              nextBarcode={String(settings.next_barcode || "100007")}
-              barcodePrefix={String(settings.barcode_prefix || "")}
-              aiModel={String(settings.ai_model || "gemini-4-hydrogen")}
-              hasApiKey={Boolean(settings.ai_api_key || settings.has_api_key)}
-              volumeNotationRules={volumeNotationRules}
-              recycleBinCount={health?.counts.recycleBin ?? 0}
-              onOpenBookByBarcode={(bc, edit) => void handleOpenBookByBarcode(bc, Boolean(edit))}
-              onReload={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
-            />
+          {isAdmin && visitedTabs.has("catalog") && (
+            <div
+              key={`catalog-${sessionResetKey}`}
+              className={effectiveTab === "catalog" ? undefined : "hidden"}
+            >
+              <CatalogModule
+                isActive={effectiveTab === "catalog"}
+                refreshTick={catalogRefreshTick}
+                cabinets={cabinets}
+                nextBarcode={String(settings.next_barcode || "100007")}
+                barcodePrefix={String(settings.barcode_prefix || "")}
+                aiModel={String(settings.ai_model || "gemini-4-hydrogen")}
+                hasApiKey={Boolean(settings.ai_api_key || settings.has_api_key)}
+                volumeNotationRules={volumeNotationRules}
+                recycleBinCount={health?.counts.recycleBin ?? 0}
+                onOpenBookByBarcode={(bc, edit) => void handleOpenBookByBarcode(bc, Boolean(edit))}
+                onReload={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
+              />
+            </div>
           )}
 
           {isAdmin && effectiveTab === "labels" && (
