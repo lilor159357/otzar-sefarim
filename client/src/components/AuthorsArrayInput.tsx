@@ -97,15 +97,6 @@ export const AuthorsArrayInput: React.FC<AuthorsArrayInputProps> = ({
           const showAddHonorificButtons = !disabled && trimmedVal.length > 0 && !activeHonorific && !hasAuthorHonorificOrGenericPrefix(trimmedVal);
           return (
             <div key={idx} className="flex items-center gap-1.5">
-              <AutocompleteInput
-                field="author"
-                value={val}
-                onChange={(nextVal) => handleRowChange(idx, nextVal)}
-                placeholder={rows.length > 1 ? `מחבר ${idx + 1}...` : placeholder}
-                disabled={disabled}
-                className="flex-1"
-                inputClassName={inputClassName}
-              />
               {activeHonorific && (
                 <div className="flex items-center gap-1 shrink-0">
                   <button
@@ -150,6 +141,15 @@ export const AuthorsArrayInput: React.FC<AuthorsArrayInputProps> = ({
                   </button>
                 </div>
               )}
+              <AutocompleteInput
+                field="author"
+                value={val}
+                onChange={(nextVal) => handleRowChange(idx, nextVal)}
+                placeholder={rows.length > 1 ? `מחבר ${idx + 1}...` : placeholder}
+                disabled={disabled}
+                className="flex-1"
+                inputClassName={inputClassName}
+              />
               {rows.length > 1 && (
                 <button
                   type="button"

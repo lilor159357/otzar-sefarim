@@ -52,12 +52,18 @@ export interface NormalizationCluster {
   items: NormalizationClusterItem[];
 }
 
-function damerauLevenshtein(a: string, b: string): number {
+function parsePrecisionPct(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 88;
+  return Math.max(70, Math.min(100, Math.round(n)));
+}
+
+function damerauLevenshtein(a: string, b: string, maxDist = 2): number {
   const al = a.length;
   const bl = b.length;
   if (al === 0) return bl;
   if (bl === 0) return al;
-  if (Math.abs(al - bl) > 2) return 99;
+  if (Math.abs(al - bl) > maxDist) return 99;
   const dp: number[][] = Array.from({ length: al + 1 }, () => new Array(bl + 1).fill(0));
   for (let i = 0; i <= al; i++) dp[i][0] = i;
   for (let j = 0; j <= bl; j++) dp[0][j] = j;
@@ -161,11 +167,13 @@ function scanFieldValues(db: DbClient, field: NormalizationField): Map<string, n
 
 function buildClustersForField(
   db: DbClient,
-  field: NormalizationField
+  field: NormalizationField,
+  precisionPct = 88
 ): {
   clusters: NormalizationCluster[];
   allValues: NormalizationClusterItem[];
   ignoredCount: number;
+  precision: number;
 } {
   const counts = scanFieldValues(db, field);
   const allValues: NormalizationClusterItem[] = Array.from(counts.entries())
@@ -216,42 +224,49 @@ function buildClustersForField(
     }
   }
 
-  // Stage 2: tight Damerau-Levenshtein typo clustering
-  // Guardrail: for publisher/category, NEVER fuzzy-cluster short strings (<= 5 chars)
-  // For author, require core length >= 6 chars to avoid colliding short surnames.
-  const minFuzzyLen = field === "author" ? 6 : 6;
-  const usedSingletons = new Set<number>();
-  for (let i = 0; i < singletonPool.length; i++) {
-    if (usedSingletons.has(i)) continue;
-    const base = singletonPool[i];
-    const baseCmp =
-      field === "author"
-        ? normalizeHebrewText(cleanRabbinicTitles(base.item.value)).replace(/\s+/g, " ").trim()
-        : base.cmpKey;
-    if (baseCmp.length < minFuzzyLen) continue;
-
-    const matchedItems: NormalizationClusterItem[] = [base.item];
-    for (let j = i + 1; j < singletonPool.length; j++) {
-      if (usedSingletons.has(j)) continue;
-      const cand = singletonPool[j];
-      const candCmp =
+  // Stage 2: Damerau-Levenshtein typo clustering controlled by precisionPct (70..100).
+  // At 100%, Stage 2 is disabled so only exact normalized / honorific matches are grouped.
+  const safePrecision = parsePrecisionPct(precisionPct);
+  if (safePrecision < 100) {
+    const threshold = safePrecision / 100;
+    const maxDist = safePrecision >= 90 ? 1 : safePrecision >= 80 ? 2 : 3;
+    const minFuzzyLen = safePrecision < 80 ? 5 : 6;
+    const usedSingletons = new Set<number>();
+    for (let i = 0; i < singletonPool.length; i++) {
+      if (usedSingletons.has(i)) continue;
+      const base = singletonPool[i];
+      const baseCmp =
         field === "author"
-          ? normalizeHebrewText(cleanRabbinicTitles(cand.item.value)).replace(/\s+/g, " ").trim()
-          : cand.cmpKey;
-      if (candCmp.length < minFuzzyLen) continue;
-      if (Math.abs(baseCmp.length - candCmp.length) > 2) continue;
+          ? normalizeHebrewText(cleanRabbinicTitles(base.item.value)).replace(/\s+/g, " ").trim()
+          : base.cmpKey;
+      if (baseCmp.length < minFuzzyLen) continue;
 
-      const dist = damerauLevenshtein(baseCmp, candCmp);
-      const maxLen = Math.max(baseCmp.length, candCmp.length);
-      const sim = (maxLen - dist) / maxLen;
-      if ((dist === 1 && maxLen >= 6) || (dist <= 2 && sim >= 0.88)) {
-        matchedItems.push(cand.item);
-        usedSingletons.add(j);
+      const matchedItems: NormalizationClusterItem[] = [base.item];
+      for (let j = i + 1; j < singletonPool.length; j++) {
+        if (usedSingletons.has(j)) continue;
+        const cand = singletonPool[j];
+        const candCmp =
+          field === "author"
+            ? normalizeHebrewText(cleanRabbinicTitles(cand.item.value)).replace(/\s+/g, " ").trim()
+            : cand.cmpKey;
+        if (candCmp.length < minFuzzyLen) continue;
+        if (Math.abs(baseCmp.length - candCmp.length) > maxDist) continue;
+
+        const dist = damerauLevenshtein(baseCmp, candCmp, maxDist);
+        const maxLen = Math.max(baseCmp.length, candCmp.length);
+        const sim = (maxLen - dist) / maxLen;
+        const isMatch =
+          dist <= maxDist &&
+          (sim >= threshold || (safePrecision <= 88 && dist === 1 && maxLen >= 6));
+        if (isMatch) {
+          matchedItems.push(cand.item);
+          usedSingletons.add(j);
+        }
       }
-    }
-    if (matchedItems.length >= 2) {
-      usedSingletons.add(i);
-      rawClusters.push({ items: matchedItems, reason: "spelling_punctuation" });
+      if (matchedItems.length >= 2) {
+        usedSingletons.add(i);
+        rawClusters.push({ items: matchedItems, reason: "spelling_punctuation" });
+      }
     }
   }
 
@@ -287,7 +302,7 @@ function buildClustersForField(
     return b.totalBooks - a.totalBooks || a.suggestedTarget.localeCompare(b.suggestedTarget, "he");
   });
 
-  return { clusters, allValues, ignoredCount };
+  return { clusters, allValues, ignoredCount, precision: safePrecision };
 }
 
 export function registerNormalizationRoutes(
@@ -299,7 +314,8 @@ export function registerNormalizationRoutes(
     const rawField = String(req.query.field || "author").trim();
     const field: NormalizationField =
       rawField === "publisher" || rawField === "category" ? rawField : "author";
-    const result = buildClustersForField(db, field);
+    const precision = parsePrecisionPct(req.query.precision);
+    const result = buildClustersForField(db, field, precision);
     res.json({
       ok: true,
       field,

@@ -24,6 +24,9 @@ interface NormalizationCenterPanelProps {
   onCatalogUpdated?: () => Promise<void> | void;
 }
 
+const PRECISION_STORAGE_KEY = "otzar_norm_precision_v1";
+const DEFAULT_PRECISION = 88;
+
 const FIELD_TABS: Array<{ id: NormalizationField; label: string; singular: string }> = [
   { id: "author", label: "מחברים", singular: "מחבר" },
   { id: "publisher", label: "הוצאות לאור ומכונים", singular: "הוצאה / מכון" },
@@ -36,6 +39,13 @@ export const NormalizationCenterPanel: React.FC<NormalizationCenterPanelProps> =
   const [field, setField] = useState<NormalizationField>("author");
   const [viewMode, setViewMode] = useState<"clusters" | "all">("clusters");
   const [honorificOnly, setHonorificOnly] = useState(false);
+  const [precision, setPrecision] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(PRECISION_STORAGE_KEY));
+      if (Number.isFinite(saved) && saved >= 70 && saved <= 100) return Math.round(saved);
+    } catch {}
+    return DEFAULT_PRECISION;
+  });
   const [searchText, setSearchText] = useState("");
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -52,10 +62,12 @@ export const NormalizationCenterPanel: React.FC<NormalizationCenterPanelProps> =
   const [editingSingleValue, setEditingSingleValue] = useState<string | null>(null);
   const [singleTargetDraft, setSingleTargetDraft] = useState("");
 
-  const loadScan = useCallback(async (activeField: NormalizationField) => {
+  const loadScan = useCallback(async (activeField: NormalizationField, activePrecision = precision) => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/maintenance/normalization/scan?field=${encodeURIComponent(activeField)}`);
+      const res = await fetch(
+        `/api/maintenance/normalization/scan?field=${encodeURIComponent(activeField)}&precision=${encodeURIComponent(String(activePrecision))}`
+      );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setNotice({ kind: "err", text: data.error || "שגיאה בסריקת כפילויות" });
@@ -83,8 +95,17 @@ export const NormalizationCenterPanel: React.FC<NormalizationCenterPanelProps> =
   }, []);
 
   useEffect(() => {
-    void loadScan(field);
-  }, [field, loadScan]);
+    try {
+      localStorage.setItem(PRECISION_STORAGE_KEY, String(precision));
+    } catch {}
+  }, [precision]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void loadScan(field, precision);
+    }, 140);
+    return () => clearTimeout(timer);
+  }, [field, precision, loadScan]);
 
   const filteredClusters = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -243,7 +264,7 @@ export const NormalizationCenterPanel: React.FC<NormalizationCenterPanelProps> =
           <button
             type="button"
             disabled={loading}
-            onClick={() => void loadScan(field)}
+            onClick={() => void loadScan(field, precision)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] text-xs font-semibold hover:bg-[var(--otzar-surface)] cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
@@ -299,6 +320,54 @@ export const NormalizationCenterPanel: React.FC<NormalizationCenterPanelProps> =
               כל הערכים (<span className="tabular-nums">{allValues.length}</span>)
             </button>
           </div>
+        </div>
+      </div>
+
+      {/* Precision Slider Control */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)]/40">
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--otzar-text)]">
+            <label htmlFor="norm-precision-slider">רמת דיוק בזיהוי</label>
+            <span className="px-1.5 py-0.5 rounded bg-[var(--otzar-accent-soft)] text-[var(--otzar-accent)] font-bold tabular-nums">
+              {precision}%
+            </span>
+          </div>
+          <p className="text-[11px] text-[var(--otzar-text-muted)]">
+            {precision === 100
+              ? "התאמה מדויקת בלבד (פיסוק, ניקוד והבדלי תארים — ללא דמיון משוער)"
+              : precision >= 90
+                ? "קפדני — מזהה שגיאות כתיב קלות בלבד עם מינימום התאמות שווא"
+                : precision >= 84
+                  ? "מאוזן (ברירת מחדל: 88%) — מומלץ לרוב הספריות"
+                  : "מורחב — מאתר גם הבדלי כתיב רחבים יותר (כדאי לבדוק לפני מיזוג)"}
+          </p>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <div dir="ltr" className="flex items-center gap-2">
+            <span className="text-[11px] text-[var(--otzar-text-muted)] tabular-nums">70%</span>
+            <input
+              id="norm-precision-slider"
+              type="range"
+              min={70}
+              max={100}
+              step={2}
+              value={precision}
+              onChange={(e) => setPrecision(Number(e.target.value))}
+              aria-label="רמת דיוק בזיהוי"
+              className="w-36 sm:w-44 accent-[var(--otzar-accent)] cursor-pointer"
+            />
+            <span className="text-[11px] text-[var(--otzar-text-muted)] tabular-nums">100%</span>
+          </div>
+          {precision !== DEFAULT_PRECISION && (
+            <button
+              type="button"
+              onClick={() => setPrecision(DEFAULT_PRECISION)}
+              className="px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[11px] font-medium text-[var(--otzar-text-muted)] hover:text-[var(--otzar-text)] cursor-pointer"
+              title="אפס לברירת מחדל (88%)"
+            >
+              ברירת מחדל
+            </button>
+          )}
         </div>
       </div>
 

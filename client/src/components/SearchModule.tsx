@@ -38,6 +38,8 @@ import {
 
   Copy,
 
+  Trash2,
+
 } from "lucide-react";
 
 import type {
@@ -188,6 +190,40 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
   const [openInEditMode, setOpenInEditMode] = useState(false);
 
   const [openInCloneMode, setOpenInCloneMode] = useState(false);
+
+  const [confirmDeleteBook, setConfirmDeleteBook] = useState<BookRow | null>(null);
+
+  const [deletingBook, setDeletingBook] = useState(false);
+
+  const [deleteBookError, setDeleteBookError] = useState<string | null>(null);
+
+  const handleConfirmDeleteBook = async () => {
+    if (!confirmDeleteBook || deletingBook) return;
+    setDeletingBook(true);
+    setDeleteBookError(null);
+    try {
+      const res = await fetch("/api/books/" + encodeURIComponent(confirmDeleteBook.barcode), {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || "לא ניתן למחוק ספר זה");
+      }
+      const deletedTitle = confirmDeleteBook.title;
+      const deletedBarcode = confirmDeleteBook.barcode;
+      setConfirmDeleteBook(null);
+      setSelectedBarcodes((prev) => prev.filter((bc) => bc !== deletedBarcode));
+      if (selectedBarcode === deletedBarcode) {
+        setSelectedBarcode(null);
+      }
+      setSaveNotice(`הספר "${deletedTitle}" הועבר לסל המחזור.`);
+      await onReload();
+    } catch (err: any) {
+      setDeleteBookError(err?.message || "שגיאה במחיקת הספר");
+    } finally {
+      setDeletingBook(false);
+    }
+  };
 
 
 
@@ -2690,11 +2726,37 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
                                   className="p-1.5 rounded-md border border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)] hover:text-[var(--otzar-accent)] hover:bg-[var(--otzar-surface)] cursor-pointer"
 
-                                  title="ערוך או מחק ספר"
+                                  title="ערוך ספר"
 
                                 >
 
                                   <Pencil className="w-3.5 h-3.5" />
+
+                                </button>
+
+                                <button
+
+                                  type="button"
+
+                                  onClick={(e) => {
+
+                                    e.stopPropagation();
+
+                                    setDeleteBookError(null);
+
+                                    setConfirmDeleteBook(b);
+
+                                  }}
+
+                                  className="p-1.5 rounded-md border border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)] hover:text-red-600 hover:border-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+
+                                  title="מחק ספר (העבר לסל מחזור)"
+
+                                  aria-label="מחק ספר"
+
+                                >
+
+                                  <Trash2 className="w-3.5 h-3.5" />
 
                                 </button>
 
@@ -3754,6 +3816,108 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
           }}
 
         />
+
+      )}
+
+      {confirmDeleteBook && (
+
+        <div
+
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+
+          dir="rtl"
+
+          onClick={() => {
+
+            if (!deletingBook) setConfirmDeleteBook(null);
+
+          }}
+
+        >
+
+          <div
+
+            className="w-full max-w-md rounded-2xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] p-5 shadow-xl space-y-4"
+
+            onClick={(e) => e.stopPropagation()}
+
+          >
+
+            <div className="flex items-start gap-3">
+
+              <div className="p-2 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-600 shrink-0">
+
+                <Trash2 className="w-5 h-5" />
+
+              </div>
+
+              <div className="min-w-0 flex-1 space-y-1">
+
+                <h3 className="font-bold text-base text-[var(--otzar-text)]">מחיקת ספר לסל המחזור</h3>
+
+                <p className="text-xs text-[var(--otzar-text-muted)] leading-relaxed">
+
+                  האם להעביר את הספר <strong className="text-[var(--otzar-text)]">{confirmDeleteBook.title}</strong> (ברקוד{" "}
+
+                  <span className="tabular-nums font-semibold">#{confirmDeleteBook.barcode}</span>) לסל המחזור? ניתן יהיה לשחזר אותו במשך 30 יום.
+
+                </p>
+
+              </div>
+
+            </div>
+
+            {deleteBookError && (
+
+              <div className="p-2.5 rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 text-xs">
+
+                {deleteBookError}
+
+              </div>
+
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+
+              <button
+
+                type="button"
+
+                disabled={deletingBook}
+
+                onClick={() => setConfirmDeleteBook(null)}
+
+                className="px-3.5 py-2 rounded-lg border border-[var(--otzar-border-muted)] text-xs font-semibold text-[var(--otzar-text)] hover:bg-[var(--otzar-surface)] cursor-pointer disabled:opacity-50"
+
+              >
+
+                ביטול
+
+              </button>
+
+              <button
+
+                type="button"
+
+                disabled={deletingBook}
+
+                onClick={() => void handleConfirmDeleteBook()}
+
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+
+              >
+
+                <Trash2 className="w-3.5 h-3.5" />
+
+                {deletingBook ? "מוחק..." : "העבר לסל המחזור"}
+
+              </button>
+
+            </div>
+
+          </div>
+
+        </div>
 
       )}
 
