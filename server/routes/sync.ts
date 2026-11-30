@@ -109,7 +109,7 @@ export function registerSyncRoutes(app: Express, db: DbClient, syncService: Otza
 
   app.post("/api/sync/run", requireAdmin, async (_req, res) => {
     try {
-      const result = await syncService.syncNow();
+      const result = await syncService.syncNow({ fullReconcile: true });
       res.json({ ok: true, ...result, status: syncService.getStatus() });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || t("errors.syncRunFailed"), status: syncService.getStatus() });

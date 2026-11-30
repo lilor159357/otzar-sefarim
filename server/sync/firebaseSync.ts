@@ -21,9 +21,14 @@ import {
   orderBy,
   query,
   setDoc,
+  startAfter,
   where,
   writeBatch,
+  type DocumentData,
   type Firestore,
+  type QueryConstraint,
+  type QueryDocumentSnapshot,
+  type QuerySnapshot,
   type Unsubscribe,
 } from "firebase/firestore";
 import type { DbClient } from "../db/adapter.ts";
@@ -674,8 +679,10 @@ export class OtzarFirebaseSyncService {
       this.offline = false;
       this.lastError = null;
 
-      this.startRealtimeListeners();
       void this.syncUiStrings().catch(() => {});
+      // Immediate delta sync / reconciliation BEFORE attaching incremental listeners so cursors are aligned
+      await this.syncNow();
+      this.startRealtimeListeners();
       // Background periodic delta sync + outbox safety sweep every 45s
       this.periodicTimer = setInterval(() => {
         if (this.connected && !this.syncInFlight) {
@@ -683,9 +690,6 @@ export class OtzarFirebaseSyncService {
         }
       }, 45000);
       this.periodicTimer.unref?.();
-
-      // Immediate delta sync on connect
-      await this.syncNow();
       return { ok: true };
     } catch (err) {
       this.connected = false;
@@ -875,6 +879,7 @@ export class OtzarFirebaseSyncService {
           const changes = snap.docChanges().filter((c) => c.type === "added" || c.type === "modified");
           if (changes.length === 0) return;
           this.addSparkUsage({ reads: changes.length });
+          const windowSaturated = snap.docs.length >= 100;
           let maxUpdatedAt = getSyncStateVal(this.db, `cursor_${entity}`, "");
           let applied = 0;
           this.db.transaction(() => {
@@ -885,10 +890,15 @@ export class OtzarFirebaseSyncService {
               const u = String(data.updated_at || "");
               if (u && u > maxUpdatedAt) maxUpdatedAt = u;
             }
-            if (maxUpdatedAt) setSyncStateVal(this.db, `cursor_${entity}`, maxUpdatedAt);
+            if (!windowSaturated && maxUpdatedAt) {
+              setSyncStateVal(this.db, `cursor_${entity}`, maxUpdatedAt);
+            }
           });
           if (applied > 0) {
             setSyncStateVal(this.db, "last_sync_at", new Date().toISOString());
+          }
+          if (windowSaturated) {
+            void this.syncNow().catch(() => {});
           }
         },
         () => {
@@ -1371,7 +1381,7 @@ export class OtzarFirebaseSyncService {
     this.addSparkUsage({ writes: 1 });
   }
 
-  public async syncNow(): Promise<{ pushed: number; pulled: number }> {
+  public async syncNow(options?: { fullReconcile?: boolean }): Promise<{ pushed: number; pulled: number }> {
     if (this.syncInFlight) return this.syncInFlight;
     this.syncInFlight = (async () => {
       const cfg = this.loadConfig();
@@ -1389,7 +1399,19 @@ export class OtzarFirebaseSyncService {
           await this.pushLibraryMeta(false).catch(() => {});
         }
         const pushed = await this.pushOutboxAll();
-        const pulled = await this.pullDeltaAll();
+        const reconcileVer = getSyncStateVal(this.db, "full_reconcile_ver", "");
+        const lastReconcileAt = getSyncStateVal(this.db, "last_full_reconcile_at", "");
+        const lastReconcileMs = lastReconcileAt ? Date.parse(lastReconcileAt) : NaN;
+        const reconcileDue =
+          reconcileVer !== "1" ||
+          !Number.isFinite(lastReconcileMs) ||
+          Date.now() - lastReconcileMs >= 12 * 60 * 60 * 1000;
+        const shouldFullReconcile = Boolean(options?.fullReconcile || reconcileDue);
+        const pulled = await this.pullDeltaAll({ fullReconcile: shouldFullReconcile });
+        if (shouldFullReconcile) {
+          setSyncStateVal(this.db, "full_reconcile_ver", "1");
+          setSyncStateVal(this.db, "last_full_reconcile_at", new Date().toISOString());
+        }
         this.offline = false;
         this.lastError = null;
         setSyncStateVal(this.db, "last_sync_at", new Date().toISOString());
@@ -1642,9 +1664,10 @@ export class OtzarFirebaseSyncService {
     return totalPushed;
   }
 
-  private async pullDeltaAll(): Promise<number> {
+  private async pullDeltaAll(options?: { fullReconcile?: boolean }): Promise<number> {
     if (!this.firestore) return 0;
     let totalPulled = 0;
+    const fullReconcile = Boolean(options?.fullReconcile);
     const order: Array<{ col: string; entity: "cabinet" | "borrower" | "book" | "loan" }> = [
       { col: "cabinets", entity: "cabinet" },
       { col: "borrowers", entity: "borrower" },
@@ -1653,33 +1676,42 @@ export class OtzarFirebaseSyncService {
     ];
 
     for (const { col, entity } of order) {
-      let cursor = getSyncStateVal(this.db, `cursor_${entity}`, "");
-      for (let page = 0; page < 25; page++) {
-        const q = cursor
-          ? query(collection(this.firestore, col), where("updated_at", ">", cursor), orderBy("updated_at", "asc"), limit(200))
-          : query(collection(this.firestore, col), orderBy("updated_at", "asc"), limit(200));
+      const storedCursor = getSyncStateVal(this.db, `cursor_${entity}`, "");
+      const initialCursor = fullReconcile ? "" : storedCursor;
+      let maxCursor = storedCursor;
+      let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+      for (let page = 0; page < 100; page++) {
+        const constraints: QueryConstraint[] = [];
+        if (initialCursor) {
+          constraints.push(where("updated_at", ">", initialCursor));
+        }
+        constraints.push(orderBy("updated_at", "asc"));
+        if (lastDoc) {
+          constraints.push(startAfter(lastDoc));
+        }
+        constraints.push(limit(200));
+        const q = query(collection(this.firestore, col), ...constraints);
 
-        const snap = await getDocs(q);
+        const snap: QuerySnapshot<DocumentData> = await getDocs(q);
         if (snap.empty) break;
         this.addSparkUsage({ reads: snap.size });
 
-        let nextCursor = cursor;
         this.db.transaction(() => {
           for (const d of snap.docs) {
             const data = d.data();
             const u = String(data.updated_at || "");
-            if (u && u > nextCursor) nextCursor = u;
-            if (data.source_device === this.deviceId) continue;
+            if (u && u > maxCursor) maxCursor = u;
+            if (!fullReconcile && data.source_device === this.deviceId) continue;
             if (this.applyRemoteDoc(entity, d.id, data)) {
               totalPulled++;
             }
           }
-          if (nextCursor && nextCursor !== cursor) {
-            setSyncStateVal(this.db, `cursor_${entity}`, nextCursor);
-          }
         });
-        cursor = nextCursor;
+        lastDoc = snap.docs[snap.docs.length - 1] ?? null;
         if (snap.size < 200) break;
+      }
+      if (maxCursor && maxCursor !== storedCursor) {
+        setSyncStateVal(this.db, `cursor_${entity}`, maxCursor);
       }
     }
 
