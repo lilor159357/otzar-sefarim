@@ -1707,6 +1707,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                   setTitles(next);
                   setTitle(next[0] || "");
                 }}
+                volumeValue={volume}
+                subSeriesValue={subSeries}
+                setNameValue={setName}
                 placeholder="למשל: קצות החושן"
                 required
               />
@@ -3260,6 +3263,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
                           setRevTitles(next);
                           setRevTitle(next[0] || "");
                         }}
+                        volumeValue={revVolume}
+                        subSeriesValue={revSubSeries}
+                        setNameValue={revSetName}
                         placeholder="למשל: קצות החושן"
                         required={!activeReviewItem.is_shelf_set}
                       />

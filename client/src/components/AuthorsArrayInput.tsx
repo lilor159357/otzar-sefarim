@@ -1,6 +1,7 @@
 import React from "react";
 import { Plus, X, Check, RotateCcw } from "lucide-react";
 import { AutocompleteInput } from "./AutocompleteInput.tsx";
+import { hasAuthorHonorificOrGenericPrefix } from "../lib/torahUtils.ts";
 
 interface AuthorsArrayInputProps {
   label?: string;
@@ -62,31 +63,53 @@ export const AuthorsArrayInput: React.FC<AuthorsArrayInputProps> = ({
       )}
 
       <div className="space-y-1.5">
-        {rows.map((val, idx) => (
-          <div key={idx} className="flex items-center gap-1.5">
-            <AutocompleteInput
-              field="author"
-              value={val}
-              onChange={(nextVal) => handleRowChange(idx, nextVal)}
-              placeholder={rows.length > 1 ? `מחבר ${idx + 1}...` : placeholder}
-              disabled={disabled}
-              className="flex-1"
-              inputClassName={inputClassName}
-            />
-            {rows.length > 1 && (
-              <button
-                type="button"
+        {rows.map((val, idx) => {
+          const trimmedVal = val.trim();
+          const showHonorificButtons = !disabled && trimmedVal.length > 0 && !hasAuthorHonorificOrGenericPrefix(trimmedVal);
+          return (
+            <div key={idx} className="flex items-center gap-1.5">
+              <AutocompleteInput
+                field="author"
+                value={val}
+                onChange={(nextVal) => handleRowChange(idx, nextVal)}
+                placeholder={rows.length > 1 ? `מחבר ${idx + 1}...` : placeholder}
                 disabled={disabled}
-                onClick={() => handleRemoveRow(idx)}
-                title="הסר מחבר"
-                aria-label="הסר מחבר"
-                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer disabled:opacity-40 shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        ))}
+                className="flex-1"
+                inputClassName={inputClassName}
+              />
+              {showHonorificButtons && (
+                <div className="flex items-center gap-1 shrink-0" title="הוסף תואר בתחילת השם">
+                  <button
+                    type="button"
+                    onClick={() => handleRowChange(idx, `הרב ${trimmedVal}`)}
+                    className="px-2 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[var(--otzar-accent)] hover:text-[var(--otzar-accent)] transition-colors cursor-pointer"
+                  >
+                    הרב
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRowChange(idx, `רבי ${trimmedVal}`)}
+                    className="px-2 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[var(--otzar-accent)] hover:text-[var(--otzar-accent)] transition-colors cursor-pointer"
+                  >
+                    רבי
+                  </button>
+                </div>
+              )}
+              {rows.length > 1 && (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => handleRemoveRow(idx)}
+                  title="הסר מחבר"
+                  aria-label="הסר מחבר"
+                  className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer disabled:opacity-40 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">

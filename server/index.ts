@@ -32,6 +32,7 @@ import {
 import { registerCirculationRoutes } from "./routes/circulation.ts";
 import { registerCatalogAiRoutes } from "./routes/catalogAi.ts";
 import { registerLabelsAndAdminRoutes } from "./routes/labelsAndAdmin.ts";
+import { registerNormalizationRoutes } from "./routes/normalization.ts";
 import { registerSyncRoutes } from "./routes/sync.ts";
 import { registerStringsRoutes } from "./routes/strings.ts";
 import { DesktopStringsStore } from "./strings/stringsStore.ts";
@@ -1883,6 +1884,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
 
   // Stage 5: A4 Barcode PDF Labels, Backup/Export & Admin PIN Auth
   registerLabelsAndAdminRoutes(app, db, DATA_DIR, stringsStore.t);
+  registerNormalizationRoutes(app, db, () => syncService?.notifyLocalMutation());
 
   // Stage 6: Auto-Update & GitHub Sync
   const updaterHooks: UpdaterRestartHooks = {};

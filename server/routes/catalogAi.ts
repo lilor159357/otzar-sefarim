@@ -30,6 +30,7 @@ import { findAuthorityMatch } from "../search/torahAuthority.ts";
 import {
   compareSetBooks,
   computeMissingSetSlots,
+  dedupeRedundantTitles,
   inferDominantCoverageUnit,
   joinAuthorsDisplay,
   normalizeAuthorsList,
@@ -43,6 +44,7 @@ import {
   serializeCategoriesJson,
   serializeTitlesJson,
   shouldSuppressSingleVolumeLabel,
+  stripOverlappingVolumeFromTitle,
   type CoverageUnit,
 } from "../../shared/torah/volumeAndCoverage.ts";
 
@@ -62,6 +64,24 @@ function resolvePayloadAuthors(obj: { authors?: unknown; authors_json?: unknown;
     authorsJson: serializeAuthorsJson(authors),
     authorDisplay: joinAuthorsDisplay(authors),
   };
+}
+
+function cleanupAiExtractedTitles(item: ExtractedBookMetadata): void {
+  const vol = String(item.volume || "").trim();
+  const rawPrimary = String(item.title || "").trim();
+  const cleanedPrimary = vol ? stripOverlappingVolumeFromTitle(rawPrimary, vol).cleanedTitle : rawPrimary;
+  const rawList = Array.isArray(item.titles) ? item.titles : [];
+  const cleanedList = rawList.map((t) => (vol ? stripOverlappingVolumeFromTitle(String(t || ""), vol).cleanedTitle : String(t || "")));
+  const finalTitles = dedupeRedundantTitles(
+    [...(cleanedPrimary ? [cleanedPrimary] : []), ...cleanedList],
+    {
+      volume: vol,
+      sub_series: String(item.sub_series || "").trim(),
+      set_name: String(item.set_name || "").trim(),
+    }
+  );
+  item.title = finalTitles[0] || cleanedPrimary;
+  item.titles = finalTitles.length > 0 ? finalTitles : (item.title ? [item.title] : []);
 }
 
 function resolvePayloadTitles(obj: { titles?: unknown; titles_json?: unknown; title?: unknown }): {
@@ -937,6 +957,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             if (extracted.volume && shouldSuppressSingleVolumeLabel(extracted, [...(resolvedSetCtx?.existingBooksSnapshot || []), extracted])) {
               extracted.volume = "";
             }
+            cleanupAiExtractedTitles(extracted);
             const curRow = db.get<{ deleted_at: string | null }>("SELECT deleted_at FROM ai_catalog_queue WHERE id = ?", nextItem.id);
             if (!curRow?.deleted_at) {
               db.run(
@@ -2265,6 +2286,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         const pubMatch = findAuthorityMatch(db, "publisher", proposed.publisher);
         if (pubMatch && pubMatch.confidence === "high") proposed.publisher = pubMatch.match;
       }
+      cleanupAiExtractedTitles(proposed);
       res.json({
         ok: true,
         proposed,

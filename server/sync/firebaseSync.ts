@@ -1414,7 +1414,7 @@ export class OtzarFirebaseSyncService {
     const cfg = this.loadConfig();
     let totalPushed = 0;
 
-    for (let round = 0; round < 25; round++) {
+    for (let round = 0; round < 200; round++) {
       const rows = this.db.all<{
         id: number;
         entity_type: "book" | "cabinet" | "borrower" | "loan";

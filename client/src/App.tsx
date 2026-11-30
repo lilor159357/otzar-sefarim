@@ -35,6 +35,7 @@ import { CatalogModule } from "./components/CatalogModule.tsx";
 import { AiSettingsPanel } from "./components/AiSettingsPanel.tsx";
 import { FirebaseSyncPanel } from "./components/FirebaseSyncPanel.tsx";
 import { SetupTransferPanel } from "./components/SetupTransferPanel.tsx";
+import { NormalizationCenterPanel } from "./components/NormalizationCenterPanel.tsx";
 import { UpdaterPanel } from "./components/UpdaterPanel.tsx";
 import { StringsEditorPanel } from "./components/StringsEditorPanel.tsx";
 import { useStrings } from "./lib/stringsContext.tsx";
@@ -1143,7 +1144,11 @@ export default function App() {
 
                   {/* TAB 6: MAINTENANCE & RESET */}
                   {settingsTab === "maintenance" && (
-                    <div className="space-y-5 max-w-3xl">
+                    <div className="space-y-5 max-w-5xl">
+                      <NormalizationCenterPanel
+                        onCatalogUpdated={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
+                      />
+                      <div className="max-w-3xl space-y-5">
                       <SetupTransferPanel
                         section="reset"
                         onReload={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
@@ -1231,6 +1236,7 @@ export default function App() {
                             <span className="tabular-nums text-[var(--otzar-text)]">{health.certSummary.loadedCount} נטענו</span>
                           </div>
                         )}
+                      </div>
                       </div>
                     </div>
                   )}

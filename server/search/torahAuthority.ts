@@ -8,6 +8,8 @@ import {
   parseVolumeNotationRules,
   RABBINIC_HONORIFIC_TOKENS,
   cleanRabbinicTitles,
+  hasAuthorHonorificOrGenericPrefix,
+  pickPreferredUnifiedAuthorLabel,
   normalizeAuthorFilterKey,
   normalizeAuthorsList,
   parseAuthorsJson,
@@ -144,6 +146,35 @@ export function findAuthorityMatch(
 
   const normCandidate = normalizeHebrewText(cleanCandidate);
   const coreCandidate = normalizeHebrewText(cleanRabbinicTitles(cleanCandidate));
+  const candidateHasBasicHonorific = /^(?:הרב|רבי)\s+/.test(cleanCandidate);
+
+  if (field === "author" && coreCandidate) {
+    const coreMatches: Array<[string, number]> = [];
+    for (const row of rows) {
+      const known = String(row.val || "").trim();
+      if (!known) continue;
+      const coreKnown = normalizeHebrewText(cleanRabbinicTitles(known));
+      if (coreKnown === coreCandidate) {
+        coreMatches.push([known, row.c]);
+      }
+    }
+    if (coreMatches.length > 0) {
+      const preferred = pickPreferredUnifiedAuthorLabel(coreMatches);
+      const preferredHasHonorific = preferred ? hasAuthorHonorificOrGenericPrefix(preferred) : false;
+      if (candidateHasBasicHonorific && !preferredHasHonorific) {
+        return null;
+      }
+      if (!preferred || preferred === cleanCandidate) {
+        return null;
+      }
+      return {
+        match: preferred,
+        confidence: "high",
+        original: cleanCandidate,
+        score: 1.0,
+      };
+    }
+  }
 
   let bestMatch: string | null = null;
   let bestScore = 0;
@@ -156,6 +187,9 @@ export function findAuthorityMatch(
 
     const normKnown = normalizeHebrewText(known);
     const coreKnown = normalizeHebrewText(cleanRabbinicTitles(known));
+    if (field === "author" && candidateHasBasicHonorific && !hasAuthorHonorificOrGenericPrefix(known)) {
+      continue;
+    }
 
     // 1. Direct match on core name (without rabbinic titles)
     if (coreKnown && coreCandidate && coreKnown === coreCandidate) {

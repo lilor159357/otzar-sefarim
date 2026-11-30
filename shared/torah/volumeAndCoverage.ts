@@ -2686,3 +2686,280 @@ export function computeCabinetCapacityMetrics(
     usableShelfHeightCm,
   };
 }
+
+// =========================================================================
+// Honorific Recognition, Unified Author Label, Title Overlap & Volume Strip
+// =========================================================================
+
+const GENERIC_AUTHOR_LABELS = new Set<string>([
+  "מספר מחברים",
+  "מחברים שונים",
+  "כמה מחברים",
+  "קבוצת מחברים",
+  "מחברים רבים",
+  "ללא מחבר",
+  "לא ידוע",
+  "מחבר לא ידוע",
+  "אנונימי",
+  "אלמוני",
+  "בעילום שם",
+  "עורכים שונים",
+  "צוות מחברים",
+  "צוות עורכים",
+  "מלקטים שונים",
+]);
+
+const HONORIFIC_PREFIX_RE = /^(?:ר['׳]|הר['׳]|ר["״]ר|הר["״]ר|הרב|רבי|רב|מרן|רבנו|רבינו|הראי["״]?ה|הגאון|האדמו["״]?ר|אדמו["״]?ר|כ["״]?ק|הרה["״]?[גצחמק]|מוהר["״]?[ראי]?|הגר[א-ת]*["״]?[א-ת]+|ה?מהר[א-ת]*["״]?[א-ת]+|הר[מנשיל][א-ת]*["״]?[א-ת]+|החכם|הקדוש|הצדיק|הבעש["״]?ט|החת["״]?ם|החפץ חיים|הש["״]?ך|הט["״]?ז|המג["״]?א|המאירי|החינוך|הטור|החזון איש|הסטייפלר|רש["״]?י|רמב["״]?[םן]|רשב["״]?א|ריטב["״]?א|רא["״]?ש|רי["״]?ף)(?:\s|$)/;
+
+const BASIC_HONORIFIC_PREFIX_RE = /^(?:הרב|רבי)\s+/;
+
+const TRAILING_HONORIFIC_SUFFIX_RE = /(?:^|\s)(?:זצ["״]?ל|זצוק["״]?ל(?:להה)?|שליט["״]?א|ז["״]?ל|ע["״]?ה|הי["״]?ד|נ["״]?ע|זיע["״]?א|נ["״]?י|תנצב["״]?ה|ז["״]?ת|ע["״]?י|ה["״]?י)(?:[.,;:!?]*)$/;
+
+export function hasAuthorHonorificOrGenericPrefix(name: string): boolean {
+  const s = String(name || "").replace(/\s+/g, " ").trim();
+  if (!s) return false;
+  const normalizedGeneric = s
+    .replace(/["״׳']/g, "")
+    .replace(/[-_.,:;()\[\]]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (GENERIC_AUTHOR_LABELS.has(normalizedGeneric)) return true;
+  if (HONORIFIC_PREFIX_RE.test(s)) return true;
+  return false;
+}
+
+export function hasAuthorHonorificSuffix(name: string): boolean {
+  const s = String(name || "").replace(/\s+/g, " ").trim();
+  if (!s) return false;
+  return TRAILING_HONORIFIC_SUFFIX_RE.test(s);
+}
+
+export function pickPreferredUnifiedAuthorLabel(
+  variants: Map<string, number> | Array<[string, number]>
+): string {
+  const entries = Array.isArray(variants) ? variants : Array.from(variants.entries());
+  let bestLabel = "";
+  let bestTier = -1;
+  let bestCount = -1;
+  for (const [rawLabel, cnt] of entries) {
+    const label = String(rawLabel || "").trim();
+    if (!label) continue;
+    const cleanOfSuffix = !hasAuthorHonorificSuffix(label);
+    const hasBasicHonorific = BASIC_HONORIFIC_PREFIX_RE.test(label);
+    const hasOtherHonorific = !hasBasicHonorific && HONORIFIC_PREFIX_RE.test(label);
+    let tier = 0;
+    if (cleanOfSuffix && hasBasicHonorific) tier = 3;
+    else if (cleanOfSuffix && hasOtherHonorific) tier = 2;
+    else if (cleanOfSuffix) tier = 1;
+    if (
+      tier > bestTier ||
+      (tier === bestTier && cnt > bestCount) ||
+      (tier === bestTier && cnt === bestCount && bestLabel && label.length < bestLabel.length)
+    ) {
+      bestTier = tier;
+      bestCount = cnt;
+      bestLabel = label;
+    }
+  }
+  return bestLabel;
+}
+
+const HEBREW_ORDINAL_WORDS: Record<string, number> = {
+  ראשון: 1,
+  הראשון: 1,
+  שני: 2,
+  השני: 2,
+  שלישי: 3,
+  השלישי: 3,
+  רביעי: 4,
+  הרביעי: 4,
+  חמישי: 5,
+  החמישי: 5,
+  שישי: 6,
+  ששי: 6,
+  השישי: 6,
+  הששי: 6,
+  שביעי: 7,
+  השביעי: 7,
+  שמיני: 8,
+  השמיני: 8,
+  תשיעי: 9,
+  התשיעי: 9,
+  עשירי: 10,
+  העשירי: 10,
+};
+
+export function extractPartOrVolumeIndex(val: string | undefined | null): number | null {
+  const s = String(val || "").trim();
+  if (!s) return null;
+  const direct = extractVolumeNumberIndex(s, null);
+  if (direct != null) return direct;
+  const cleaned = s
+    .replace(/^(?:כרך|חלק|ספר|ח["״׳']|כ["״׳'])\s*/i, "")
+    .replace(/["'״׳()\[\]]/g, "")
+    .trim();
+  if (HEBREW_ORDINAL_WORDS[cleaned] != null) return HEBREW_ORDINAL_WORDS[cleaned];
+  const abbrMatch = s.match(/^(?:ח|כ)["״]([א-ת]{1,2})['׳]?$/);
+  if (abbrMatch) {
+    const g = hebrewGematriya(abbrMatch[1]);
+    if (g > 0 && g <= 60) return g;
+  }
+  return null;
+}
+
+export function stripOverlappingVolumeFromTitle(
+  title: string | undefined | null,
+  volume: string | undefined | null
+): { cleanedTitle: string; matchedSuffix: string | null } {
+  const rawTitle = String(title || "").replace(/\s+/g, " ").trim();
+  const rawVolume = String(volume || "").replace(/\s+/g, " ").trim();
+  if (!rawTitle || !rawVolume) return { cleanedTitle: rawTitle, matchedSuffix: null };
+
+  const volIdx = extractPartOrVolumeIndex(rawVolume);
+  const normVolFull = normalizeCanonInput(rawVolume);
+  const normVolBare = normalizeCanonInput(
+    rawVolume.replace(/^(?:חלק|כרך|ספר|ח["״׳']|כ["״׳'])\s*/i, "")
+  );
+
+  const explicitMatch = rawTitle.match(
+    /(?:[\s,\-–—·•:/]*\(?((?:חלק|כרך)\s+(?:ראשון|הראשון|שני|השני|שלישי|השלישי|רביעי|הרביעי|חמישי|החמישי|שישי|ששי|השישי|הששי|שביעי|השביעי|שמיני|השמיני|תשיעי|התשיעי|עשירי|העשירי|[א-ת]{1,3}["״׳']?|\d{1,3}|[IVXivx]{1,5})|(?:ח|כ)["״][א-ת]{1,2}['׳]?)\)?\s*)$/
+  );
+  if (explicitMatch && explicitMatch[1]) {
+    const suffixText = explicitMatch[1].trim();
+    const cutIdx = rawTitle.length - explicitMatch[0].length;
+    const prefix = rawTitle
+      .slice(0, cutIdx)
+      .replace(/[\s,\-–—·•:/(]+$/, "")
+      .trim();
+    if (prefix.length >= 2) {
+      const sufIdx = extractPartOrVolumeIndex(suffixText);
+      const normSuf = normalizeCanonInput(suffixText);
+      const normSufBare = normalizeCanonInput(
+        suffixText.replace(/^(?:חלק|כרך|ח["״׳']|כ["״׳'])\s*/i, "")
+      );
+      const overlaps =
+        (volIdx != null && sufIdx != null && volIdx === sufIdx) ||
+        (Boolean(normVolFull) &&
+          Boolean(normSuf) &&
+          (normVolFull === normSuf || (Boolean(normVolBare) && Boolean(normSufBare) && normVolBare === normSufBare)));
+      if (overlaps) {
+        return { cleanedTitle: prefix, matchedSuffix: suffixText };
+      }
+    }
+  }
+
+  const normTitleForSep = rawTitle.replace(/["״]/g, "\"").replace(/['׳]/g, "'");
+  const normVolForSep = rawVolume.replace(/["״]/g, "\"").replace(/['׳]/g, "'");
+  const escVol = escapeRegExpCanon(normVolForSep);
+  if (escVol) {
+    try {
+      const sepRe = new RegExp("(?:\\s*[\\-–—·•:/]|\\s*\\()\\s*(" + escVol + ")\\)?\\s*$");
+      const m = normTitleForSep.match(sepRe);
+      if (m && m[1]) {
+        const prefix = rawTitle
+          .slice(0, rawTitle.length - m[0].length)
+          .replace(/[\s,\-–—·•:/(]+$/, "")
+          .trim();
+        if (prefix.length >= 2 && torahSubSeriesRank(m[1]) === 999999) {
+          return { cleanedTitle: prefix, matchedSuffix: m[1].trim() };
+        }
+      }
+    } catch {}
+  }
+
+  return { cleanedTitle: rawTitle, matchedSuffix: null };
+}
+
+function normalizeTitleComparisonKey(s: string): string {
+  return String(s || "")
+    .replace(/[\u0591-\u05C7]/g, "")
+    .replace(/["״׳'`\u2018\u2019\u201C\u201D()\[\]\-–—·•:/,]/g, " ")
+    .replace(/^ספר\s+/, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function isPurelyVolumeOrMetaTail(
+  tail: string,
+  context?: { volume?: string; sub_series?: string; set_name?: string }
+): boolean {
+  const t = tail.replace(/["״׳'`()\[\]\-–—·•:/,]/g, " ").replace(/\s+/g, " ").trim();
+  if (!t) return true;
+  if (/^(?:חלק|כרך|ספר|מהדורה|הוצאה)\b/.test(t) && t.split(" ").length <= 3) return true;
+  if (extractPartOrVolumeIndex(t) != null) return true;
+  const cmpTail = normalizeTitleComparisonKey(t);
+  if (context?.volume && cmpTail === normalizeTitleComparisonKey(context.volume)) return true;
+  if (context?.sub_series && cmpTail === normalizeTitleComparisonKey(context.sub_series)) return true;
+  if (context?.set_name && cmpTail === normalizeTitleComparisonKey(context.set_name)) return true;
+  return false;
+}
+
+export function detectRedundantTitleOverlap(
+  rawTitles: unknown[],
+  context?: { volume?: string; sub_series?: string; set_name?: string }
+): { hasSuggestion: boolean; cleanedTitles: string[]; reason?: string } {
+  const baseList = normalizeTitlesList(rawTitles);
+  if (baseList.length <= 1) {
+    return { hasSuggestion: false, cleanedTitles: baseList };
+  }
+
+  const keys = baseList.map((t) => normalizeTitleComparisonKey(t));
+  const dropIndices = new Set<number>();
+
+  for (let i = 0; i < baseList.length; i++) {
+    if (dropIndices.has(i)) continue;
+    for (let j = i + 1; j < baseList.length; j++) {
+      if (dropIndices.has(j)) continue;
+      const ki = keys[i];
+      const kj = keys[j];
+      if (!ki || !kj) continue;
+
+      if (ki === kj) {
+        dropIndices.add(j);
+        continue;
+      }
+
+      const iContainsJ = ki.startsWith(kj + " ");
+      const jContainsI = kj.startsWith(ki + " ");
+      if (!iContainsJ && !jContainsI) continue;
+
+      const tail = iContainsJ ? ki.slice(kj.length).trim() : kj.slice(ki.length).trim();
+      if (!tail) continue;
+
+      if (/^(?:ו(?:ספר|חיבור|קונטרס|שו["״]?ת|פירוש|חידושי)|עם\s+(?:פירוש|ספר|ביאור|הגהות))\b/.test(tail)) {
+        continue;
+      }
+
+      if (isPurelyVolumeOrMetaTail(tail, context)) {
+        if (iContainsJ) {
+          dropIndices.add(i);
+          break;
+        } else {
+          dropIndices.add(j);
+          continue;
+        }
+      }
+
+      dropIndices.add(j);
+    }
+  }
+
+  if (dropIndices.size === 0) {
+    return { hasSuggestion: false, cleanedTitles: baseList };
+  }
+
+  const cleanedTitles = baseList.filter((_, idx) => !dropIndices.has(idx));
+  return {
+    hasSuggestion: true,
+    cleanedTitles: cleanedTitles.length > 0 ? cleanedTitles : [baseList[0]],
+    reason: "זוהו שמות ספרים חופפים מאותו חיבור ברשימת השמות",
+  };
+}
+
+export function dedupeRedundantTitles(
+  rawTitles: unknown[],
+  context?: { volume?: string; sub_series?: string; set_name?: string }
+): string[] {
+  return detectRedundantTitleOverlap(rawTitles, context).cleanedTitles;
+}

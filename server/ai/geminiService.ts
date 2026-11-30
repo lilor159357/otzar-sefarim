@@ -2,11 +2,13 @@ import crypto from "crypto";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import type { DbClient } from "../db/adapter.ts";
 import {
+  dedupeRedundantTitles,
   joinAuthorsDisplay,
   normalizeAuthorsList,
   normalizeCategoriesList,
   normalizeCoverageRange,
   normalizeTitlesList,
+  stripOverlappingVolumeFromTitle,
   resolveBookAuthors,
   resolveBookCategories,
   resolveBookTitles,
@@ -885,7 +887,7 @@ export async function analyzeBookCoverImage(
   }
 
   const systemPrompt =
-    "אתה ספרן תורני מומחה בישיבה. תפקידך לפענח צילומי שערי ספרים תורניים (כולל אותיות מרובעות, כתב רש״י וראשי תיבות תורניים כמו שו״ע, רמב״ם, משנ״ב, ש״ס, שו״ת). אם מצורפות מספר תמונות, כולן דפים שונים של אותו ספר (למשל שער ראשי, גב שער עם שנת הוצאה ומהדורה, כריכה, שדרה או תוכן עניינים) — מזג את הפרטים מכל התמונות לרשומה אחת מלאה ומדויקת. הפרד בין שם הסט הגדול (set_name), תת-הסדרה/חלק ראשי/מסכת בתוך הסט אם יש היררכיה (sub_series, כגון 'מסכת שבת' או 'אורח חיים'), סימון הכרך המדויק כפי שמופיע על הספר גם אם בכוכביות/ספרות רומיות/אותיות (volume, למשל 'חלק א׳', '**', 'II'), המספר הכללי של הכרך בסדרה הגדולה אם צוין (set_global_number, מספר שלם או 0 אם לא ידוע), וטווח הסימנים/דפים/פרקים שהכרך מכסה אם מופיע על השער או בתוכן (coverage_range, כגון 'סימנים א׳–קנ״ב' או 'דפים ב׳–ל״ו'). בנוסף החזר במערך authors את שמות המחברים/המפרשים העיקריים כפריטים נפרדים (פריט אחד לכל מחבר, למשל [\"רבי יוסף קארו\", \"רבי משה איסרליש\"]), ללא תארי סיום מיותרים (ללא זצ״ל, שליט״א, נ״י, ע״ה, תנצב״ה) וללא קידומות מנופחות (ללא הרה״ג, מוהר״ר, כ״ק אדמו״ר). כללי דיוק מחייבים לסטים ולמקראות גדולות: (1) אם לכרך יש שם תוכן מפורש (כגון בראשית, שמות, ויקרא, במדבר, דברים, יהושע, ישעיהו, תהלים, סדר מועד, מסכת ברכות, או שם פירוש/חטיבה) — אסור לקצר אותו לאות סתמית (א׳, ב׳) בלבד; חובה לשבץ את השם המפורש בשדה volume או sub_series (למשל sub_series: 'בראשית' או volume: 'בראשית / חלק א׳'). (2) חלץ תמיד גם גודל/פורמט ספר (format_size: כיס / רגיל / גדול / מוגדל), שנת הוצאה (pub_year) וטווח סימנים/דפים/פרשות (coverage_range) כשניתן לזהותם. (3) בידול מהדורות בסטים: כאשר זהו סט/ספר קלאסי ממהדורות מרובות (כגון מקראות גדולות, משנה ברורה, שולחן ערוך, תלמוד בבלי, רמב״ם, זוהר, טור) ומופיע על השער או השדרה שם מהדורה או הוצאה/מכון מובהק (כגון 'המאור', 'וזאת התורה', 'דרשו', 'וגשל', 'עוז והדר', 'פרידמן'), שלב את שם המהדורה/ההוצאה בסוגריים בתוך set_name (למשל 'מקראות גדולות (המאור)', 'משנה ברורה (דרשו)'). (4) עקביות מבנית בש״ס ובסטים מרובי תתי-סדרות: בש״ס/משנה כתוב תמיד את שם המסכת באופן אחיד ב-sub_series (כגון 'מסכת שבת', 'מסכת עירובין', ולא לערבב 'סדר מועד' או 'סדר מועד - מסכת מגילה'). אל תחזור על שם המסכת בתוך volume כאשר הוא כבר ב-sub_series (למשל כתוב volume: 'כרך ב׳' ולא 'מסכת יומא - כרך ב׳'). השתמש בגרש עברי אחיד (כרך א׳, חלק ב׳). (5) כלל כרך יחיד ללא דפים/סימנים: אם מסכת, חומש או יחידה בתוך סט (כגון מסכת תענית/ביצה בש״ס או חומש בודד במקראות גדולות) עומדת בכרך אחד בלבד ללא חלוקת דפים/סימנים (coverage_range ריק), השאר את volume ריק ('') ואל תכתוב 'כרך א׳', 'חלק א׳', 'חלק ב׳' או 'כרך מסכת...'; ציין sub_series ואת set_global_number למיקום בסדרה (כגון 1 לבראשית). (6) נרמל coverage_range לפורמט אחיד כגון 'סימנים א׳–ל״ד' או 'דפים ב׳–ל״ו'. החזר JSON מדויק בלבד בעברית." + buildExistingSetConsistencyPrompt(options?.existingSetContext);
+    "אתה ספרן תורני מומחה בישיבה. תפקידך לפענח צילומי שערי ספרים תורניים (כולל אותיות מרובעות, כתב רש״י וראשי תיבות תורניים כמו שו״ע, רמב״ם, משנ״ב, ש״ס, שו״ת). אם מצורפות מספר תמונות, כולן דפים שונים של אותו ספר (למשל שער ראשי, גב שער עם שנת הוצאה ומהדורה, כריכה, שדרה או תוכן עניינים) — מזג את הפרטים מכל התמונות לרשומה אחת מלאה ומדויקת. הפרד בין שם הסט הגדול (set_name), תת-הסדרה/חלק ראשי/מסכת בתוך הסט אם יש היררכיה (sub_series, כגון 'מסכת שבת' או 'אורח חיים'), סימון הכרך המדויק כפי שמופיע על הספר גם אם בכוכביות/ספרות רומיות/אותיות (volume, למשל 'חלק א׳', '**', 'II'), המספר הכללי של הכרך בסדרה הגדולה אם צוין (set_global_number, מספר שלם או 0 אם לא ידוע), וטווח הסימנים/דפים/פרקים שהכרך מכסה אם מופיע על השער או בתוכן (coverage_range, כגון 'סימנים א׳–קנ״ב' או 'דפים ב׳–ל״ו'). בנוסף החזר במערך authors את שמות המחברים/המפרשים העיקריים כפריטים נפרדים (פריט אחד לכל מחבר, למשל [\"רבי יוסף קארו\", \"רבי משה איסרליש\"]), יש לשמור על התארים הבסיסיים 'הרב' או 'רבי' כשהם מתאימים או מופיעים על השער (למשל 'הרב עובדיה יוסף', 'רבי משה פיינשטיין'), ולהשמיט רק תארי הפלגה מנופחים (ללא הרה״ג, מוהר״ר, כ״ק אדמו״ר) ותארי סיום מיותרים (ללא זצ״ל, שליט״א, נ״י, ע״ה, תנצב״ה). כללי שמות ספרים והפרדת כרכים: אל תכלול ציון חלק או כרך בסוף title כאשר הוא מופיע בשדה volume (למשל title: 'יביע אומר' ו-volume: 'חלק א׳'). במערך titles החזר יותר מכותרת אחת אך ורק אם בכרך כרוכים יחד חיבורים עצמאיים ומובחנים; אל תחזור על אותו ספר בגרסה מקוצרת ומורחבת או בתוספת חלק/תת-סדרה. כללי דיוק מחייבים לסטים ולמקראות גדולות: (1) אם לכרך יש שם תוכן מפורש (כגון בראשית, שמות, ויקרא, במדבר, דברים, יהושע, ישעיהו, תהלים, סדר מועד, מסכת ברכות, או שם פירוש/חטיבה) — אסור לקצר אותו לאות סתמית (א׳, ב׳) בלבד; חובה לשבץ את השם המפורש בשדה volume או sub_series (למשל sub_series: 'בראשית' או volume: 'בראשית / חלק א׳'). (2) חלץ תמיד גם גודל/פורמט ספר (format_size: כיס / רגיל / גדול / מוגדל), שנת הוצאה (pub_year) וטווח סימנים/דפים/פרשות (coverage_range) כשניתן לזהותם. (3) בידול מהדורות בסטים: כאשר זהו סט/ספר קלאסי ממהדורות מרובות (כגון מקראות גדולות, משנה ברורה, שולחן ערוך, תלמוד בבלי, רמב״ם, זוהר, טור) ומופיע על השער או השדרה שם מהדורה או הוצאה/מכון מובהק (כגון 'המאור', 'וזאת התורה', 'דרשו', 'וגשל', 'עוז והדר', 'פרידמן'), שלב את שם המהדורה/ההוצאה בסוגריים בתוך set_name (למשל 'מקראות גדולות (המאור)', 'משנה ברורה (דרשו)'). (4) עקביות מבנית בש״ס ובסטים מרובי תתי-סדרות: בש״ס/משנה כתוב תמיד את שם המסכת באופן אחיד ב-sub_series (כגון 'מסכת שבת', 'מסכת עירובין', ולא לערבב 'סדר מועד' או 'סדר מועד - מסכת מגילה'). אל תחזור על שם המסכת בתוך volume כאשר הוא כבר ב-sub_series (למשל כתוב volume: 'כרך ב׳' ולא 'מסכת יומא - כרך ב׳'). השתמש בגרש עברי אחיד (כרך א׳, חלק ב׳). (5) כלל כרך יחיד ללא דפים/סימנים: אם מסכת, חומש או יחידה בתוך סט (כגון מסכת תענית/ביצה בש״ס או חומש בודד במקראות גדולות) עומדת בכרך אחד בלבד ללא חלוקת דפים/סימנים (coverage_range ריק), השאר את volume ריק ('') ואל תכתוב 'כרך א׳', 'חלק א׳', 'חלק ב׳' או 'כרך מסכת...'; ציין sub_series ואת set_global_number למיקום בסדרה (כגון 1 לבראשית). (6) נרמל coverage_range לפורמט אחיד כגון 'סימנים א׳–ל״ד' או 'דפים ב׳–ל״ו'. החזר JSON מדויק בלבד בעברית." + buildExistingSetConsistencyPrompt(options?.existingSetContext);
 
   const baseUserPrompt =
     "פענח את דפי הספר המצולמים וחלץ: title, titles (אם מופיעים על השער יותר מחיבור או שם ספר אחד, הפרד כל חיבור כפריט משלו במערך titles), set_name, sub_series, set_global_number, volume, coverage_range, authors (מערך של מחברים נפרדים ללא תארי סיום), publisher, pub_year, edition, category, categories (מערך של 1-3 קטגוריות רלוונטיות כשמתאים), notes, ו-5 עד 10 tags. אם שדה לא מופיע באף תמונה השאר מחרוזת ריקה (או 0 עבור set_global_number, או [] עבור מערכים).";
@@ -927,7 +929,7 @@ export async function analyzeBookCoverImage(
               titles: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: "מערך שמות הספר/החיבורים אם הספר מאחד יותר מחיבור אחד (הראשי ראשון)",
+                description: "מערך שמות נפרדים אך ורק אם הכרך מאגד יותר מחיבור עצמאי אחד (הראשי ראשון; לא לחזור על אותו כותר עם תוספת חלק או תת-כותרת)",
               },
               set_name: { type: Type.STRING, description: "שם הסט או הסדרה הראשית אם הספר שייך לסט רב-כרכי, ריק אם ספר בודד" },
               sub_series: { type: Type.STRING, description: "תת-סדרה, מסכת או חטיבה בתוך הסט (כגון 'מסכת שבת' או 'אורח חיים'), ריק אם אין" },
@@ -937,7 +939,7 @@ export async function analyzeBookCoverImage(
               authors: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: "רשימת שמות המחברים או המפרשים כפריטים נפרדים (פריט לכל מחבר, ללא תארי סיום כגון זצ״ל/שליט״א וללא קידומות מנופחות)",
+                description: "רשימת שמות המחברים או המפרשים כפריטים נפרדים (יש לשמר תואר בסיסי הרב/רבי כשמתאים, ללא תארי סיום כגון זצ״ל/שליט״א וללא קידומות מנופחות כגון הרה״ג/מוהר״ר)",
               },
               author: { type: Type.STRING, description: "שם המחבר הראשי או המפרש" },
               publisher: { type: Type.STRING, description: "הוצאה לאור או מכון" },
@@ -976,11 +978,21 @@ export async function analyzeBookCoverImage(
       : []
   );
   const joinedAuthor = joinAuthorsDisplay(normalizedAuthors) || String(parsed.author || "").trim();
-  const normalizedTitles = normalizeTitlesList([
-    ...(parsed.title ? [String(parsed.title)] : []),
-    ...(Array.isArray(parsed.titles) ? parsed.titles : []),
-  ]);
-  const primaryTitle = normalizedTitles[0] || String(parsed.title || "").trim();
+  const parsedVolume = String(parsed.volume || "").trim();
+  const parsedSetName = String(parsed.set_name || "").trim();
+  const parsedSubSeries = String(parsed.sub_series || "").trim();
+  const rawPrimaryTitle = String(parsed.title || "").trim();
+  const strippedPrimaryTitle = parsedVolume
+    ? stripOverlappingVolumeFromTitle(rawPrimaryTitle, parsedVolume).cleanedTitle
+    : rawPrimaryTitle;
+  const rawOtherTitles = Array.isArray(parsed.titles)
+    ? parsed.titles.map((t) => (parsedVolume ? stripOverlappingVolumeFromTitle(String(t || ""), parsedVolume).cleanedTitle : String(t || "")))
+    : [];
+  const normalizedTitles = dedupeRedundantTitles(
+    [...(strippedPrimaryTitle ? [strippedPrimaryTitle] : []), ...rawOtherTitles],
+    { volume: parsedVolume, sub_series: parsedSubSeries, set_name: parsedSetName }
+  );
+  const primaryTitle = normalizedTitles[0] || strippedPrimaryTitle;
   const normalizedCategories = normalizeCategoriesList([
     ...(parsed.category ? [String(parsed.category)] : []),
     ...(Array.isArray(parsed.categories) ? parsed.categories : []),
@@ -990,13 +1002,13 @@ export async function analyzeBookCoverImage(
   return {
     title: primaryTitle,
     titles: normalizedTitles.length > 0 ? normalizedTitles : (primaryTitle ? [primaryTitle] : []),
-    set_name: String(parsed.set_name || "").trim(),
-    sub_series: String(parsed.sub_series || "").trim(),
+    set_name: parsedSetName,
+    sub_series: parsedSubSeries,
     set_global_number: Number.isFinite(rawGlobalNum) && rawGlobalNum > 0 ? Math.round(rawGlobalNum) : null,
     coverage_range: normalizeCoverageRange(String(parsed.coverage_range || "").trim(), options?.existingSetContext?.dominantCoverageUnit || "any"),
     author: joinedAuthor,
     authors: normalizedAuthors,
-    volume: String(parsed.volume || "").trim(),
+    volume: parsedVolume,
     publisher: String(parsed.publisher || "").trim(),
     pub_year: String(parsed.pub_year || "").trim(),
     edition: String(parsed.edition || "").trim(),
@@ -1100,7 +1112,7 @@ export async function analyzeShelfSetImages(
   const systemPrompt =
     titleParts.length === 0 && existingSetContext?.set_name
       ? `אתה ספרן תורני מומחה בישיבה. לפניך ${spineImageParts.length} תמונות של שדרות כרכים נוספים מהסט הקיים "${existingSetContext.set_name}" (מחבר: ${existingSetContext.author || "לא צוין"}, הוצאה: ${existingSetContext.publisher || "לא צוינה"}). פרטי הסט הכלליים כבר שמורים במאגר ואין תמונת שער מצורפת.\nתפקידך:\n1. השאר את פרטי הסט הכלליים כפי שסופקו (או השלם קטגוריה ותגיות אם חסר).\n2. זהה בעיון מתוך שדרות הספרים שעל המדף לפי הסדר מהמדף את רשימת כל הכרכים והחלקים המופיעים בתמונות אלו (volumes). לכל כרך ציין: volume (הסימון על השדרה גם אם *, **, II, א׳-1, ברכות), sub_series (אם יש תת-סדרה/מסכת, כגון 'מסכת שבת' או 'אורח חיים'), set_global_number (מספר סידורי כללי בסדרה אם מופיע על השדרה, אחרת 0), ו-coverage_range (טווח סימנים/דפים/פרקים אם נראה על השדרה). אם כרך מופיע פעמיים, ציין copiesCount: 2.\n3. איסור קיצור שמות תוכן מפורשים (מקראות גדולות/ש״ס): אם לכרכים יש שמות תוכן מפורשים (בראשית, שמות, ויקרא, במדבר, דברים, מסכת ברכות, שבת וכו׳), אסור לקצרם לאותיות סתמיות (א׳, ב׳) בלבד — חובה לשבץ את השם המפורש בשדה volume או sub_series (למשל sub_series: 'בראשית', volume: 'בראשית / חלק א׳'). לכל כרך השלם גם format_size (גדול/רגיל/כיס/מוגדל) ו-pub_year אם נראה.\n4. בידול מהדורות בסטים: בסטים קלאסיים מרובי מהדורות (משנה ברורה, מקראות גדולות, שו״ע, רמב״ם, ש״ס וכו׳) שלב את שם המהדורה/ההוצאה בסוגריים בתוך set_name (למשל 'משנה ברורה (דרשו)') כשניתן לזהותו.\n5. עקביות מבנית: שמור על מוסכמה אחידה ל-sub_series (כגון 'מסכת שבת' ולא ערבוב עם 'סדר מועד - מסכת ...') ואל תכפיל את שם תת-הסדרה בתוך volume. (6) השמטה גורפת לספר יחיד ללא חלוקת דפים/סימנים: אם מסכת או חומש (כגון מסכת תענית/מגילה/ביצה או חומש בראשית/שמות במקראות גדולות) מגיעה בכרך אחד בלבד ללא טווח דפים/סימנים (coverage_range ריק), השאר את volume ריק ("") — אל תכתוב "כרך א׳", "חלק א׳", "חלק ב׳" או "כרך מסכת...", והשתמש ב-sub_series + set_global_number למיון. (7) נרמל coverage_range לפורמט אחיד (כגון "סימנים א׳–ל״ד" או "דפים ב׳–ל״ו").` + buildExistingSetConsistencyPrompt(existingSetContext)
-      : `אתה ספרן תורני מומחה בישיבה. לפניך ${allParts.length} צילומים של סט ספרים: ${titleParts.length === 1 ? "התמונה הראשונה היא עמוד שער מייצג של הסט" : `${titleParts.length} התמונות הראשונות הן צילומי השער ופרטי המהדורה/ההוצאה של הסט (כגון עמוד שער ראשי, גב השער, דף הסכמות)`}, ושאר ${spineImageParts.length} התמונות הן צילום שדרות כרכי הסט העומדים על המדף בספרייה.\nתפקידך:\n1. מזג את המידע מכל תמונות השער והפרטים וחלץ את פרטי הסט הכלליים: שם הסט (set_name), רשימת שמות המחברים/המפרשים הנפרדים (authors — מערך שכל איבר בו הוא מחבר יחיד ללא זצ״ל/שליט״א וללא קידומות מנופחות), הוצאה/מכון (publisher), שנת הוצאה (pub_year), מהדורה (edition), קטגוריה ראשית (category), הערות (notes) ותגיות (tags).\n2. זהה בעיון מתוך שדרות הספרים שעל המדף את רשימת כל הכרכים המופיעים לפי סדר עמידתם על המדף (volumes). לכל כרך חלץ גם sub_series (תת-סדרה/מסכת אם קיימת), set_global_number (מספר כרך כללי אם מצוין על השדרה, אחרת 0), ו-coverage_range (טווח סימנים/דפים אם כתוב על השדרה). אם כרך מסוים מופיע פעמיים על המדף, ציין copiesCount: 2.\n3. איסור קיצור שמות תוכן מפורשים (מקראות גדולות/ש״ס): אם לכרכים יש שמות תוכן מפורשים (בראשית, שמות, ויקרא, במדבר, דברים, מסכת ברכות, שבת וכו׳), אסור לקצרם לאותיות סתמיות (א׳, ב׳) בלבד — חובה לשבץ את השם המפורש בשדה volume או sub_series (למשל sub_series: 'בראשית', volume: 'בראשית / חלק א׳'). לכל כרך השלם גם format_size (גדול/רגיל/כיס/מוגדל) ו-pub_year אם נראה.\n4. בידול מהדורות בסטים: בסטים קלאסיים מרובי מהדורות (משנה ברורה, מקראות גדולות, שו״ע, רמב״ם, ש״ס וכו׳) שלב את שם המהדורה/ההוצאה בסוגריים בתוך set_name (למשל 'משנה ברורה (דרשו)') כשניתן לזהותו.\n5. עקביות מבנית: שמור על מוסכמה אחידה ל-sub_series (כגון 'מסכת שבת' ולא ערבוב עם 'סדר מועד - מסכת ...') ואל תכפיל את שם תת-הסדרה בתוך volume. (6) השמטה גורפת לספר יחיד ללא חלוקת דפים/סימנים: אם מסכת או חומש (כגון מסכת תענית/מגילה/ביצה או חומש בראשית/שמות במקראות גדולות) מגיעה בכרך אחד בלבד ללא טווח דפים/סימנים (coverage_range ריק), השאר את volume ריק ("") — אל תכתוב "כרך א׳", "חלק א׳", "חלק ב׳" או "כרך מסכת...", והשתמש ב-sub_series + set_global_number למיון. (7) נרמל coverage_range לפורמט אחיד (כגון "סימנים א׳–ל״ד" או "דפים ב׳–ל״ו").` + buildExistingSetConsistencyPrompt(existingSetContext);
+      : `אתה ספרן תורני מומחה בישיבה. לפניך ${allParts.length} צילומים של סט ספרים: ${titleParts.length === 1 ? "התמונה הראשונה היא עמוד שער מייצג של הסט" : `${titleParts.length} התמונות הראשונות הן צילומי השער ופרטי המהדורה/ההוצאה של הסט (כגון עמוד שער ראשי, גב השער, דף הסכמות)`}, ושאר ${spineImageParts.length} התמונות הן צילום שדרות כרכי הסט העומדים על המדף בספרייה.\nתפקידך:\n1. מזג את המידע מכל תמונות השער והפרטים וחלץ את פרטי הסט הכלליים: שם הסט (set_name), רשימת שמות המחברים/המפרשים הנפרדים (authors — מערך שכל איבר בו הוא מחבר יחיד תוך שימור התואר הבסיסי "הרב" או "רבי" כשמתאים, וללא זצ״ל/שליט״א או קידומות מנופחות), הוצאה/מכון (publisher), שנת הוצאה (pub_year), מהדורה (edition), קטגוריה ראשית (category), הערות (notes) ותגיות (tags).\n2. זהה בעיון מתוך שדרות הספרים שעל המדף את רשימת כל הכרכים המופיעים לפי סדר עמידתם על המדף (volumes). לכל כרך חלץ גם sub_series (תת-סדרה/מסכת אם קיימת), set_global_number (מספר כרך כללי אם מצוין על השדרה, אחרת 0), ו-coverage_range (טווח סימנים/דפים אם כתוב על השדרה). אם כרך מסוים מופיע פעמיים על המדף, ציין copiesCount: 2.\n3. איסור קיצור שמות תוכן מפורשים (מקראות גדולות/ש״ס): אם לכרכים יש שמות תוכן מפורשים (בראשית, שמות, ויקרא, במדבר, דברים, מסכת ברכות, שבת וכו׳), אסור לקצרם לאותיות סתמיות (א׳, ב׳) בלבד — חובה לשבץ את השם המפורש בשדה volume או sub_series (למשל sub_series: 'בראשית', volume: 'בראשית / חלק א׳'). לכל כרך השלם גם format_size (גדול/רגיל/כיס/מוגדל) ו-pub_year אם נראה.\n4. בידול מהדורות בסטים: בסטים קלאסיים מרובי מהדורות (משנה ברורה, מקראות גדולות, שו״ע, רמב״ם, ש״ס וכו׳) שלב את שם המהדורה/ההוצאה בסוגריים בתוך set_name (למשל 'משנה ברורה (דרשו)') כשניתן לזהותו.\n5. עקביות מבנית: שמור על מוסכמה אחידה ל-sub_series (כגון 'מסכת שבת' ולא ערבוב עם 'סדר מועד - מסכת ...') ואל תכפיל את שם תת-הסדרה בתוך volume. (6) השמטה גורפת לספר יחיד ללא חלוקת דפים/סימנים: אם מסכת או חומש (כגון מסכת תענית/מגילה/ביצה או חומש בראשית/שמות במקראות גדולות) מגיעה בכרך אחד בלבד ללא טווח דפים/סימנים (coverage_range ריק), השאר את volume ריק ("") — אל תכתוב "כרך א׳", "חלק א׳", "חלק ב׳" או "כרך מסכת...", והשתמש ב-sub_series + set_global_number למיון. (7) נרמל coverage_range לפורמט אחיד (כגון "סימנים א׳–ל״ד" או "דפים ב׳–ל״ו").` + buildExistingSetConsistencyPrompt(existingSetContext);
   const baseShelfPrompt =
     titleParts.length === 0 && existingSetContext?.set_name
       ? `פענח את תמונות השדרות של הסט הקיים "${existingSetContext.set_name}" וחלץ את רשימת כל הכרכים והעותקים שעל המדף בפורמט JSON מדויק.`
@@ -1130,7 +1142,7 @@ export async function analyzeShelfSetImages(
               authors: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: "מערך שמות המחברים/המפרשים הנפרדים (פריט לכל מחבר, ללא זצ״ל/שליט״א וללא קידומות מנופחות)",
+                description: "מערך שמות המחברים/המפרשים הנפרדים (פריט לכל מחבר תוך שימור הרב/רבי כשמתאים, ללא זצ״ל/שליט״א וללא קידומות מנופחות)",
               },
               author: { type: Type.STRING, description: "שם המחבר או המפרש הראשי" },
               publisher: { type: Type.STRING, description: "הוצאה לאור או מכון" },
@@ -1354,7 +1366,7 @@ export async function reanalyzeApprovedBook(
   });
 
   const systemPrompt =
-    "אתה ספרן תורני מומחה בישיבה שמבצע טיוב ותיקון נתונים של ספר שכבר מאושר בקטלוג. לפניך הנתונים הקיימים של הספר, ובמידה וצורפו תמונות שמורות או חדשות של השער/שדרה — העזר בהן. הקפד במיוחד על חילוץ והפרדה של סט (set_name), תת-סדרה/מסכת (sub_series), מספר כרך כללי (set_global_number), סימון כרך מדויק (volume), טווח סימנים/דפים (coverage_range), ותיקון שגיאות כתיב/מהדורה/מחבר. כללי דיוק מחייבים לסטים ולמקראות גדולות: (1) אם לכרך יש שם תוכן מפורש (כגון בראשית, שמות, ויקרא, במדבר, דברים, יהושע, ישעיהו, תהלים, סדר מועד, מסכת ברכות, או שם פירוש/חטיבה) — אסור לקצר אותו לאות סתמית (א׳, ב׳) בלבד; חובה לשבץ את השם המפורש בשדה volume או sub_series (למשל sub_series: 'בראשית' או volume: 'בראשית / חלק א׳'). (2) חלץ תמיד גם גודל/פורמט ספר (format_size: כיס / רגיל / גדול / מוגדל), שנת הוצאה (pub_year) וטווח סימנים/דפים/פרשות (coverage_range) כשניתן לזהותם. (3) בידול מהדורות בסטים: כאשר זהו סט/ספר קלאסי ממהדורות מרובות (כגון מקראות גדולות, משנה ברורה, שולחן ערוך, תלמוד בבלי, רמב״ם, זוהר, טור) ומופיע על השער או השדרה שם מהדורה או הוצאה/מכון מובהק (כגון 'המאור', 'וזאת התורה', 'דרשו', 'וגשל', 'עוז והדר', 'פרידמן'), שלב את שם המהדורה/ההוצאה בסוגריים בתוך set_name (למשל 'מקראות גדולות (המאור)', 'משנה ברורה (דרשו)'). הקפד על עקביות sub_series ו-volume ללא כפילות שם המסכת ב-volume וללא ערבוב שמות סדרים; אם ליחידה בסט אין חלוקת דפים/סימנים (כרך בודד למסכת/חומש ללא טווח), השאר volume ריק (''), ודאג שפורמט coverage_range יהיה אחיד (סימנים/דפים X׳–Y׳), והחזר את המחברים כמערך authors נפרד (פריט אחד לכל מחבר, ללא זצ״ל/שליט״א וללא קידומות מנופחות). החזר JSON מדויק בלבד בעברית." + buildExistingSetConsistencyPrompt(options?.existingSetContext);
+    "אתה ספרן תורני מומחה בישיבה שמבצע טיוב ותיקון נתונים של ספר שכבר מאושר בקטלוג. לפניך הנתונים הקיימים של הספר, ובמידה וצורפו תמונות שמורות או חדשות של השער/שדרה — העזר בהן. הקפד במיוחד על חילוץ והפרדה של סט (set_name), תת-סדרה/מסכת (sub_series), מספר כרך כללי (set_global_number), סימון כרך מדויק (volume), טווח סימנים/דפים (coverage_range), ותיקון שגיאות כתיב/מהדורה/מחבר. כללי דיוק מחייבים לסטים ולמקראות גדולות: (1) אם לכרך יש שם תוכן מפורש (כגון בראשית, שמות, ויקרא, במדבר, דברים, יהושע, ישעיהו, תהלים, סדר מועד, מסכת ברכות, או שם פירוש/חטיבה) — אסור לקצר אותו לאות סתמית (א׳, ב׳) בלבד; חובה לשבץ את השם המפורש בשדה volume או sub_series (למשל sub_series: 'בראשית' או volume: 'בראשית / חלק א׳'). (2) חלץ תמיד גם גודל/פורמט ספר (format_size: כיס / רגיל / גדול / מוגדל), שנת הוצאה (pub_year) וטווח סימנים/דפים/פרשות (coverage_range) כשניתן לזהותם. (3) בידול מהדורות בסטים: כאשר זהו סט/ספר קלאסי ממהדורות מרובות (כגון מקראות גדולות, משנה ברורה, שולחן ערוך, תלמוד בבלי, רמב״ם, זוהר, טור) ומופיע על השער או השדרה שם מהדורה או הוצאה/מכון מובהק (כגון 'המאור', 'וזאת התורה', 'דרשו', 'וגשל', 'עוז והדר', 'פרידמן'), שלב את שם המהדורה/ההוצאה בסוגריים בתוך set_name (למשל 'מקראות גדולות (המאור)', 'משנה ברורה (דרשו)'). הקפד על עקביות sub_series ו-volume ללא כפילות שם המסכת ב-volume וללא ערבוב שמות סדרים; אם ליחידה בסט אין חלוקת דפים/סימנים (כרך בודד למסכת/חומש ללא טווח), השאר volume ריק (''), ודאג שפורמט coverage_range יהיה אחיד (סימנים/דפים X׳–Y׳), אל תכלול ציון חלק/כרך בסוף title כאשר הוא כבר מופיע ב-volume, והחזר ב-titles יותר מכותרת אחת רק אם הכרך מאגד חיבורים עצמאיים מובחנים. החזר את המחברים כמערך authors נפרד תוך שימור התואר הבסיסי 'הרב'/'רבי' כשמתאים (ללא זצ״ל/שליט״א וללא קידומות מנופחות). החזר JSON מדויק בלבד בעברית." + buildExistingSetConsistencyPrompt(options?.existingSetContext);
   const userPrompt = `נתוני הספר הנוכחיים בקטלוג:
 ${existingSnapshot}
 ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPrompt.trim()}` : "\nבצע בדיקה, דיוק והשלמה של כל שדות הספר (במיוחד כותר, סט, תת-סדרה, טווח סימנים/דפים, שנת הוצאה, מהדורה ותגיות)."}
@@ -1422,11 +1434,21 @@ ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPromp
       : []
   );
   const reJoinedAuthor = joinAuthorsDisplay(reAuthors) || String(parsed.author || "").trim();
-  const reTitles = normalizeTitlesList([
-    ...(parsed.title ? [String(parsed.title)] : []),
-    ...(Array.isArray(parsed.titles) ? parsed.titles : []),
-  ]);
-  const rePrimaryTitle = reTitles[0] || String(parsed.title || "").trim();
+  const reVolume = String(parsed.volume || "").trim();
+  const reSetName = String(parsed.set_name || "").trim();
+  const reSubSeries = String(parsed.sub_series || "").trim();
+  const reRawTitle = String(parsed.title || "").trim();
+  const reStrippedTitle = reVolume
+    ? stripOverlappingVolumeFromTitle(reRawTitle, reVolume).cleanedTitle
+    : reRawTitle;
+  const reOtherTitles = Array.isArray(parsed.titles)
+    ? parsed.titles.map((t) => (reVolume ? stripOverlappingVolumeFromTitle(String(t || ""), reVolume).cleanedTitle : String(t || "")))
+    : [];
+  const reTitles = dedupeRedundantTitles(
+    [...(reStrippedTitle ? [reStrippedTitle] : []), ...reOtherTitles],
+    { volume: reVolume, sub_series: reSubSeries, set_name: reSetName }
+  );
+  const rePrimaryTitle = reTitles[0] || reStrippedTitle;
   const reCategories = normalizeCategoriesList([
     ...(parsed.category ? [String(parsed.category)] : []),
     ...(Array.isArray(parsed.categories) ? parsed.categories : []),
@@ -1436,13 +1458,13 @@ ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPromp
   return {
     title: rePrimaryTitle,
     titles: reTitles.length > 0 ? reTitles : (rePrimaryTitle ? [rePrimaryTitle] : []),
-    set_name: String(parsed.set_name || "").trim(),
-    sub_series: String(parsed.sub_series || "").trim(),
+    set_name: reSetName,
+    sub_series: reSubSeries,
     set_global_number: Number.isFinite(rawGlobalNum) && rawGlobalNum > 0 ? Math.round(rawGlobalNum) : null,
     coverage_range: normalizeCoverageRange(String(parsed.coverage_range || "").trim(), options?.existingSetContext?.dominantCoverageUnit || "any"),
     author: reJoinedAuthor,
     authors: reAuthors,
-    volume: String(parsed.volume || "").trim(),
+    volume: reVolume,
     publisher: String(parsed.publisher || "").trim(),
     pub_year: String(parsed.pub_year || "").trim(),
     edition: String(parsed.edition || "").trim(),
@@ -1630,7 +1652,7 @@ export async function enrichBookWithGoogleSearch(
 החזר אך ורק אובייקט JSON תקין עם השדות:
 {
   "standard_title": "שם הספר התקני והמלא",
-  "authors": ["שם מחבר 1 ללא זצ״ל/שליט״א"],
+  "authors": ["שם מחבר 1 (עם תואר הרב/רבי כשמתאים, ללא זצ״ל/שליט״א)"],
   "author": "שם המחבר המקובל",
   "publisher": "הוצאה לאור מוכרת",
   "pub_year": "שנת הדפסה עברית או לועזית",

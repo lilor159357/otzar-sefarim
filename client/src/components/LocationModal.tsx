@@ -1397,6 +1397,9 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   }
                   values={titles}
                   onChange={setTitles}
+                  volumeValue={volume}
+                  subSeriesValue={subSeries}
+                  setNameValue={setName}
                   inputClassName="!bg-[var(--otzar-bg)] !border-[var(--otzar-border-muted)] font-semibold"
                 />
                 <div className="space-y-1.5">
