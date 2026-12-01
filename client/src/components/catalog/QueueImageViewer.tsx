@@ -1,0 +1,307 @@
+import React from "react";
+import { Maximize2, RotateCw, X, ZoomIn, ZoomOut } from "lucide-react";
+import type { AiQueueItem } from "../../types.ts";
+import { getAdminToken } from "../../lib/adminSession.ts";
+
+interface QueueImageViewerProps {
+  activeReviewItem: AiQueueItem;
+  activeImageIndex: number;
+  setActiveImageIndex: React.Dispatch<React.SetStateAction<number>>;
+  imgZoom: number;
+  setImgZoom: React.Dispatch<React.SetStateAction<number>>;
+  imgRotate: number;
+  setImgRotate: React.Dispatch<React.SetStateAction<number>>;
+  imgNaturalSize: { w: number; h: number } | null;
+  setImgNaturalSize: React.Dispatch<React.SetStateAction<{ w: number; h: number } | null>>;
+  imgBoxSize: { w: number; h: number };
+  imgFullscreen: boolean;
+  setImgFullscreen: React.Dispatch<React.SetStateAction<boolean>>;
+  isDraggingImg: boolean;
+  setIsDraggingImg: React.Dispatch<React.SetStateAction<boolean>>;
+  imgViewerRef: React.RefObject<HTMLDivElement | null>;
+  imgDragRef: React.MutableRefObject<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>;
+  rotatingOnDisk: boolean;
+  onRotateImageOnDisk: () => Promise<void>;
+}
+
+export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
+  activeReviewItem,
+  activeImageIndex,
+  setActiveImageIndex,
+  imgZoom,
+  setImgZoom,
+  imgRotate,
+  setImgRotate,
+  imgNaturalSize,
+  setImgNaturalSize,
+  imgBoxSize,
+  imgFullscreen,
+  setImgFullscreen,
+  isDraggingImg,
+  setIsDraggingImg,
+  imgViewerRef,
+  imgDragRef,
+  rotatingOnDisk,
+  onRotateImageOnDisk,
+}) => {
+  return (
+    <div className="lg:col-span-5 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3 space-y-2.5">
+      <div className="flex items-center justify-between text-xs">
+        <span className="font-semibold">
+          צילום שער הספר (#{activeReviewItem.id})
+          {(activeReviewItem.image_count ?? 1) > 1 ? ` · דף ${activeImageIndex + 1} מתוך ${activeReviewItem.image_count}` : ""}
+          {activeReviewItem.source_relay_id ? " · נשלח מהנייד" : ""}
+        </span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setImgZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+            className="p-1.5 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] cursor-pointer"
+            title="הקטן"
+          >
+            <ZoomOut className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setImgZoom(1)}
+            className="px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[11px] font-medium tabular-nums cursor-pointer"
+            title="איפוס זום ל-100%"
+          >
+            {Math.round(imgZoom * 100)}%
+          </button>
+          <button
+            type="button"
+            onClick={() => setImgZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
+            className="p-1.5 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] cursor-pointer"
+            title="הגדל"
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setImgRotate((r) => (r + 90) % 360)}
+            className="p-1.5 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] cursor-pointer"
+            title="סובב 90° בתצוגה"
+          >
+            <RotateCw className="w-3.5 h-3.5" />
+          </button>
+          {activeReviewItem.has_image && (
+            <button
+              type="button"
+              disabled={rotatingOnDisk}
+              onClick={onRotateImageOnDisk}
+              className="px-2 py-1 rounded border border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer text-[11px] font-bold"
+              title="סובב 90° לצמיתות ושמור בדיסק לקריאת AI ישרה"
+            >
+              {rotatingOnDisk ? "שומר..." : "סובב 90° ושמור"}
+            </button>
+          )}
+          {activeReviewItem.has_image && (
+            <button
+              type="button"
+              onClick={() => setImgFullscreen(true)}
+              className="p-1.5 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] cursor-pointer"
+              title="הגדל למסך מלא"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+      {(activeReviewItem.image_count ?? 1) > 1 && (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {Array.from({ length: activeReviewItem.image_count || 1 }, (_, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => setActiveImageIndex(i)}
+              className={`px-2.5 py-1 rounded text-xs font-medium border cursor-pointer ${
+                activeImageIndex === i
+                  ? "bg-[var(--otzar-accent)] border-[var(--otzar-accent)] text-white"
+                  : "bg-[var(--otzar-bg)] border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)]"
+              }`}
+            >
+              דף {i + 1}
+            </button>
+          ))}
+        </div>
+      )}
+      <div
+        ref={imgViewerRef}
+        role="application"
+        aria-label="תצוגת תמונת שער"
+        tabIndex={0}
+        dir="ltr"
+        onKeyDown={(e) => {
+          if (!imgViewerRef.current) return;
+          if (e.key === "ArrowLeft") imgViewerRef.current.scrollLeft -= 40;
+          else if (e.key === "ArrowRight") imgViewerRef.current.scrollLeft += 40;
+          else if (e.key === "ArrowUp") imgViewerRef.current.scrollTop -= 40;
+          else if (e.key === "ArrowDown") imgViewerRef.current.scrollTop += 40;
+        }}
+        onMouseDown={(e) => {
+          if (!imgViewerRef.current || imgZoom <= 1) return;
+          setIsDraggingImg(true);
+          imgDragRef.current = {
+            startX: e.clientX,
+            startY: e.clientY,
+            scrollLeft: imgViewerRef.current.scrollLeft,
+            scrollTop: imgViewerRef.current.scrollTop,
+          };
+        }}
+        onMouseMove={(e) => {
+          if (!isDraggingImg || !imgDragRef.current || !imgViewerRef.current) return;
+          e.preventDefault();
+          const dx = e.clientX - imgDragRef.current.startX;
+          const dy = e.clientY - imgDragRef.current.startY;
+          imgViewerRef.current.scrollLeft = imgDragRef.current.scrollLeft - dx;
+          imgViewerRef.current.scrollTop = imgDragRef.current.scrollTop - dy;
+        }}
+        onMouseUp={() => {
+          setIsDraggingImg(false);
+          imgDragRef.current = null;
+        }}
+        onMouseLeave={() => {
+          setIsDraggingImg(false);
+          imgDragRef.current = null;
+        }}
+        className={`h-[430px] overflow-auto rounded-lg border border-[var(--otzar-border-muted)] bg-black/5 select-none ${
+          imgZoom > 1 ? (isDraggingImg ? "cursor-grabbing" : "cursor-grab") : ""
+        }`}
+      >
+        {activeReviewItem.has_image ? (
+          (() => {
+            const natW = imgNaturalSize?.w || 800;
+            const natH = imgNaturalSize?.h || 1000;
+            const rotated = imgRotate % 180 !== 0;
+            const availW = Math.max(200, imgBoxSize.w - 20);
+            const availH = Math.max(200, imgBoxSize.h - 20);
+            const fitScale = Math.min(
+              availW / (rotated ? natH : natW),
+              availH / (rotated ? natW : natH)
+            );
+            const drawW = Math.max(40, Math.round(natW * fitScale * imgZoom));
+            const drawH = Math.max(40, Math.round(natH * fitScale * imgZoom));
+            const stageW = rotated ? drawH : drawW;
+            const stageH = rotated ? drawW : drawH;
+            return (
+              <div className="w-fit h-fit min-w-full min-h-full flex items-center justify-center p-2">
+                <div
+                  style={{ width: `${stageW}px`, height: `${stageH}px` }}
+                  className="relative shrink-0 flex items-center justify-center"
+                >
+                  <img
+                    src={`/api/ai-queue/image/${activeReviewItem.id}?index=${activeImageIndex}&adminToken=${encodeURIComponent(getAdminToken())}`}
+                    alt="שער הספר"
+                    draggable={false}
+                    onLoad={(e) => {
+                      const w = e.currentTarget.naturalWidth;
+                      const h = e.currentTarget.naturalHeight;
+                      if (w > 0 && h > 0) setImgNaturalSize({ w, h });
+                    }}
+                    style={{
+                      width: `${drawW}px`,
+                      height: `${drawH}px`,
+                      maxWidth: "none",
+                      maxHeight: "none",
+                      transform: `rotate(${imgRotate}deg)`,
+                      transition: "width 120ms ease, height 120ms ease, transform 150ms ease",
+                    }}
+                    className="shrink-0 object-contain select-none"
+                  />
+                </div>
+              </div>
+            );
+          })()
+        ) : (
+          <div className="w-full h-full flex items-center justify-center">
+            <span className="text-xs text-[var(--otzar-text-muted)]">תמונה לא זמינה</span>
+          </div>
+        )}
+      </div>
+      {imgFullscreen && activeReviewItem.has_image && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 flex flex-col p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <button
+            type="button"
+            aria-label="סגור"
+            tabIndex={-1}
+            onClick={() => setImgFullscreen(false)}
+            className="fixed inset-0 cursor-default bg-transparent"
+          />
+          <div className="relative z-10 flex items-center justify-between gap-3 pb-3 text-white text-xs">
+            <span className="font-bold">
+              צילום שער הספר (#{activeReviewItem.id})
+              {(activeReviewItem.image_count ?? 1) > 1 ? ` · דף ${activeImageIndex + 1} מתוך ${activeReviewItem.image_count}` : ""}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setImgZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                className="p-2 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                title="הקטן"
+              >
+                <ZoomOut className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setImgZoom(1)}
+                className="px-2.5 py-1.5 rounded bg-white/10 hover:bg-white/20 tabular-nums cursor-pointer"
+              >
+                {Math.round(imgZoom * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => setImgZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
+                className="p-2 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                title="הגדל"
+              >
+                <ZoomIn className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setImgRotate((r) => (r + 90) % 360)}
+                className="p-2 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                title="סובב 90°"
+              >
+                <RotateCw className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setImgFullscreen(false)}
+                className="p-2 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                title="סגור מסך מלא"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+          <div
+            dir="ltr"
+            className="relative z-10 flex-1 overflow-auto rounded-xl bg-black/40"
+          >
+            <div className="w-fit h-fit min-w-full min-h-full flex items-center justify-center p-6">
+              <img
+                src={`/api/ai-queue/image/${activeReviewItem.id}?index=${activeImageIndex}&adminToken=${encodeURIComponent(getAdminToken())}`}
+                alt="שער הספר בהגדלה"
+                style={{
+                  width: imgNaturalSize
+                    ? `${Math.round(imgNaturalSize.w * Math.min(900 / imgNaturalSize.w, 680 / imgNaturalSize.h) * imgZoom)}px`
+                    : undefined,
+                  maxWidth: imgNaturalSize ? "none" : "90vw",
+                  maxHeight: imgNaturalSize ? "none" : "80vh",
+                  transform: `rotate(${imgRotate}deg)`,
+                }}
+                className="object-contain select-none"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
