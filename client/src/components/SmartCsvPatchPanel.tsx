@@ -204,9 +204,38 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
     } catch {}
   }, []);
 
+  const refreshPendingSummary = useCallback(async () => {
+    try {
+      const pendingRes = await fetch("/api/maintenance/csv-patch/pending");
+      if (!pendingRes.ok) return;
+      const ps = (await pendingRes.json()) as PendingProposalsSummary;
+      const next: PendingProposalsSummary = {
+        count: Number(ps?.count || 0),
+        books: Array.isArray(ps?.books) ? ps.books : [],
+      };
+      setPendingSummary((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    } catch {}
+  }, []);
+
   useEffect(() => {
     void loadMetaAndUndo();
   }, [loadMetaAndUndo]);
+
+  useEffect(() => {
+    const onFocus = () => {
+      void refreshPendingSummary();
+    };
+    window.addEventListener("focus", onFocus);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshPendingSummary();
+      }
+    }, 5000);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.clearInterval(timer);
+    };
+  }, [refreshPendingSummary]);
 
   const fetchExportPreview = useCallback(async () => {
     if (

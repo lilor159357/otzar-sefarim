@@ -57,6 +57,14 @@ import {
   enqueueSyncOutbox,
   newSyncId,
 } from "../db/schema.ts";
+import { readPendingProposalsMap } from "../routes/csvPendingProposalsStore.ts";
+import {
+  applyRemotePendingProposals,
+  buildPendingProposalsFirestorePayload,
+  isPendingProposalsDirty,
+  markPendingProposalsClean,
+  shouldPushPendingProposals,
+} from "./pendingProposalsSync.ts";
 
 export interface FirebaseWebConfig {
   apiKey: string;
@@ -951,6 +959,30 @@ export class OtzarFirebaseSyncService {
       () => {}
     );
     this.unsubscribers.push(unsubMeta);
+
+    // 5. Real-time library_meta/ai_csv_pending listener (pending AI CSV proposals across Desktop PCs)
+    let isFirstPendingSnap = true;
+    const unsubPending = onSnapshot(
+      doc(fsClient, "library_meta", "ai_csv_pending"),
+      (snap) => {
+        if (isFirstPendingSnap) {
+          isFirstPendingSnap = false;
+          return;
+        }
+        if (!snap.exists()) return;
+        this.addSparkUsage({ reads: 1 });
+        const { applied } = applyRemotePendingProposals(
+          this.db,
+          this.deviceId,
+          snap.data() as Record<string, unknown>
+        );
+        if (applied) {
+          setSyncStateVal(this.db, "last_sync_at", new Date().toISOString());
+        }
+      },
+      () => {}
+    );
+    this.unsubscribers.push(unsubPending);
   }
 
   
@@ -1236,6 +1268,9 @@ export class OtzarFirebaseSyncService {
     });
 
     await this.pushLibraryMeta(true);
+    if (Object.keys(readPendingProposalsMap(this.db)).length > 0 || isPendingProposalsDirty(this.db)) {
+      await this.pushPendingProposals(true).catch(() => {});
+    }
     const res = await this.syncNow();
     setSyncStateVal(this.db, "initial_seed_done", "1");
     return { queued, ...res };
@@ -1375,6 +1410,40 @@ export class OtzarFirebaseSyncService {
     this.addSparkUsage({ writes: 1 });
   }
 
+  private async pullPendingProposals(): Promise<{
+    exists: boolean;
+    updated: boolean;
+    preservedLocalNeedsPush: boolean;
+  }> {
+    if (!this.firestore) {
+      return { exists: false, updated: false, preservedLocalNeedsPush: false };
+    }
+    const snap = await getDoc(doc(this.firestore, "library_meta", "ai_csv_pending"));
+    this.addSparkUsage({ reads: 1 });
+    if (!snap.exists()) {
+      return { exists: false, updated: false, preservedLocalNeedsPush: false };
+    }
+    const res = applyRemotePendingProposals(
+      this.db,
+      this.deviceId,
+      snap.data() as Record<string, unknown>
+    );
+    return {
+      exists: true,
+      updated: res.applied,
+      preservedLocalNeedsPush: res.preservedLocalNeedsPush,
+    };
+  }
+
+  public async pushPendingProposals(markDirty = false): Promise<void> {
+    const { ts, payload } = buildPendingProposalsFirestorePayload(this.db, this.deviceId, markDirty);
+    if (!this.firestore) return;
+    // Write full document (without merge) so dismissed/resolved barcodes are removed from the remote map
+    await setDoc(doc(this.firestore, "library_meta", "ai_csv_pending"), payload);
+    markPendingProposalsClean(this.db, ts);
+    this.addSparkUsage({ writes: 1 });
+  }
+
   public async syncNow(options?: { fullReconcile?: boolean }): Promise<{ pushed: number; pulled: number }> {
     if (this.syncInFlight) return this.syncInFlight;
     this.syncInFlight = (async () => {
@@ -1391,6 +1460,14 @@ export class OtzarFirebaseSyncService {
         const metaDirty = getSyncStateVal(this.db, "meta_settings_dirty", "0") === "1";
         if (!metaPull.exists || metaDirty) {
           await this.pushLibraryMeta(false).catch(() => {});
+        }
+        const pendingPull = await this.pullPendingProposals().catch(() => ({
+          exists: true,
+          updated: false,
+          preservedLocalNeedsPush: false,
+        }));
+        if (pendingPull.preservedLocalNeedsPush || shouldPushPendingProposals(this.db, pendingPull.exists)) {
+          await this.pushPendingProposals(false).catch(() => {});
         }
         const pushed = await this.pushOutboxAll();
         const reconcileVer = getSyncStateVal(this.db, "full_reconcile_ver", "");

@@ -3,6 +3,23 @@ import { enqueueSyncOutbox } from "../db/schema.ts";
 import { resolveBookAiCsvStatus, type AiCsvStatus } from "../../shared/aiCsvStatus.ts";
 
 export const AI_CSV_PENDING_PROPOSALS_KEY = "ai_csv_pending_proposals";
+export const AI_CSV_PENDING_UPDATED_AT_KEY = "ai_csv_pending_updated_at";
+export const AI_CSV_PENDING_DIRTY_KEY = "ai_csv_pending_dirty";
+
+export function markPendingProposalsDirty(db: DbClient, updatedAtIso?: string): string {
+  const ts = String(updatedAtIso || "").trim() || new Date().toISOString();
+  db.run(
+    "INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    AI_CSV_PENDING_UPDATED_AT_KEY,
+    ts
+  );
+  db.run(
+    "INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    AI_CSV_PENDING_DIRTY_KEY,
+    "1"
+  );
+  return ts;
+}
 
 export interface PendingProposalEntry {
   savedAt: string;
@@ -19,38 +36,45 @@ export interface PendingProposalBookSummary {
   fields: string[];
 }
 
+export function sanitizePendingProposalsMap(raw: unknown): PendingProposalsMap {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const clean: PendingProposalsMap = {};
+  for (const [bc, entry] of Object.entries(raw as Record<string, any>)) {
+    const barcode = String(bc || "").trim();
+    if (!barcode || !entry || typeof entry !== "object") continue;
+    const rawCells = entry.cells;
+    if (!rawCells || typeof rawCells !== "object" || Array.isArray(rawCells)) continue;
+    const cells: Record<string, string> = {};
+    for (const [col, val] of Object.entries(rawCells as Record<string, unknown>)) {
+      const colKey = String(col || "").trim();
+      if (!colKey || colKey === "barcode") continue;
+      cells[colKey] = String(val ?? "");
+    }
+    if (Object.keys(cells).length > 0) {
+      clean[barcode] = {
+        savedAt: String(entry.savedAt || ""),
+        cells,
+      };
+    }
+  }
+  return clean;
+}
+
 export function readPendingProposalsMap(db: DbClient): PendingProposalsMap {
   const raw = db.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", AI_CSV_PENDING_PROPOSALS_KEY)?.value;
   if (!raw) return {};
   try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const clean: PendingProposalsMap = {};
-    for (const [bc, entry] of Object.entries(parsed as Record<string, any>)) {
-      const barcode = String(bc || "").trim();
-      if (!barcode || !entry || typeof entry !== "object") continue;
-      const rawCells = entry.cells;
-      if (!rawCells || typeof rawCells !== "object" || Array.isArray(rawCells)) continue;
-      const cells: Record<string, string> = {};
-      for (const [col, val] of Object.entries(rawCells as Record<string, unknown>)) {
-        const colKey = String(col || "").trim();
-        if (!colKey || colKey === "barcode") continue;
-        cells[colKey] = String(val ?? "");
-      }
-      if (Object.keys(cells).length > 0) {
-        clean[barcode] = {
-          savedAt: String(entry.savedAt || ""),
-          cells,
-        };
-      }
-    }
-    return clean;
+    return sanitizePendingProposalsMap(JSON.parse(raw));
   } catch {
     return {};
   }
 }
 
-export function writePendingProposalsMap(db: DbClient, map: PendingProposalsMap): void {
+export function writePendingProposalsMap(
+  db: DbClient,
+  map: PendingProposalsMap,
+  options?: { skipDirty?: boolean; updatedAt?: string }
+): void {
   const clean: PendingProposalsMap = {};
   for (const [bc, entry] of Object.entries(map || {})) {
     const barcode = String(bc || "").trim();
@@ -65,6 +89,9 @@ export function writePendingProposalsMap(db: DbClient, map: PendingProposalsMap)
     AI_CSV_PENDING_PROPOSALS_KEY,
     JSON.stringify(clean)
   );
+  if (!options?.skipDirty) {
+    markPendingProposalsDirty(db, options?.updatedAt);
+  }
 }
 
 export function removePendingProposalsForBarcodes(db: DbClient, barcodes: string[]): boolean {
