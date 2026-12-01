@@ -290,6 +290,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
   const [publisherFilter, setPublisherFilter] = useState<string>("all");
 
   const [formatFilter, setFormatFilter] = useState<string>("all");
+  const [aiCheckedFilter, setAiCheckedFilter] = useState<"all" | "unchecked" | "checked">("all");
 
   const [ignoredMissingKeys, setIgnoredMissingKeys] = useState<Set<string>>(new Set());
 
@@ -485,6 +486,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     if (publisherFilter !== "all") n++;
 
     if (formatFilter !== "all") n++;
+    if (aiCheckedFilter !== "all") n++;
 
     return n;
 
@@ -509,6 +511,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     publisherFilter,
 
     formatFilter,
+    aiCheckedFilter,
 
   ]);
 
@@ -535,6 +538,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     setPublisherFilter("all");
 
     setFormatFilter("all");
+    setAiCheckedFilter("all");
 
   };
 
@@ -616,6 +620,12 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
       list = list.filter((b) => (b.format_size || "").trim() === formatFilter);
 
+    }
+
+    if (aiCheckedFilter === "unchecked") {
+      list = list.filter((b) => !b.ai_csv_checked_at);
+    } else if (aiCheckedFilter === "checked") {
+      list = list.filter((b) => Boolean(b.ai_csv_checked_at));
     }
 
 
@@ -765,6 +775,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     publisherFilter,
 
     formatFilter,
+    aiCheckedFilter,
 
     sortBy,
 
@@ -869,6 +880,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
   const [bulkTagsMode, setBulkTagsMode] = useState<"merge" | "replace">("merge");
 
   const [bulkNotes, setBulkNotes] = useState("");
+  const [bulkAiCsvAction, setBulkAiCsvAction] = useState<"mark" | "clear">("mark");
 
 
 
@@ -1129,7 +1141,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     setBulkTagsMode("merge");
 
     setBulkNotes("");
-
+    setBulkAiCsvAction("mark");
     setShowBulkModal(true);
 
   };
@@ -1213,6 +1225,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     }
 
     if (bulkEnabled.notes) fields.notes = bulkNotes.trim();
+    if (bulkEnabled.ai_csv_checked_at) fields.ai_csv_checked_at = bulkAiCsvAction === "mark" ? "now" : null;
 
 
 
@@ -2184,6 +2197,20 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
             </div>
 
+            {/* AI CSV Check Status */}
+            <div className="space-y-1.5 border-t border-[var(--otzar-border-muted)] pt-2.5">
+              <label htmlFor="search-filter-ai-csv" className="block font-semibold text-[var(--otzar-text-muted)]">בדיקת AI CSV</label>
+              <select
+                id="search-filter-ai-csv"
+                value={aiCheckedFilter}
+                onChange={(e) => setAiCheckedFilter(e.target.value as "all" | "unchecked" | "checked")}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
+              >
+                <option value="all">הכול</option>
+                <option value="unchecked">טרם נבדק</option>
+                <option value="checked">נבדק</option>
+              </select>
+            </div>
           </aside>
 
         )}
@@ -3735,6 +3762,28 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
                 </div>
 
+              
+                {/* ai_csv_checked_at */}
+                <div className={`md:col-span-2 p-2.5 rounded-lg border ${bulkEnabled.ai_csv_checked_at ? "border-[var(--otzar-accent)] bg-[var(--otzar-surface)]/40" : "border-[var(--otzar-border-muted)] opacity-75"}`}>
+                  <label className="flex items-center gap-2 font-semibold mb-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(bulkEnabled.ai_csv_checked_at)}
+                      onChange={(e) => setBulkEnabled((p) => ({ ...p, ai_csv_checked_at: e.target.checked }))}
+                      className="rounded accent-[var(--otzar-accent)]"
+                    />
+                    <span>בדיקת AI CSV (עדכון או איפוס סטטוס בדיקה)</span>
+                  </label>
+                  <select
+                    disabled={!bulkEnabled.ai_csv_checked_at}
+                    value={bulkAiCsvAction}
+                    onChange={(e) => setBulkAiCsvAction(e.target.value as "mark" | "clear")}
+                    className="w-full px-2.5 py-1.5 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] disabled:opacity-50"
+                  >
+                    <option value="mark">סמן כנבדק עכשיו (חותמת זמן עדכנית)</option>
+                    <option value="clear">אפס ל"טרם נבדק"</option>
+                  </select>
+                </div>
               </div>
 
 

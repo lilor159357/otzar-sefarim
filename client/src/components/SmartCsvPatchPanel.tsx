@@ -82,6 +82,43 @@ interface CsvPatchUndoStatus {
   undoneAt: string | null;
 }
 
+interface SmartExportPlanSummary {
+  totalMatchingBooks: number;
+  totalMatchingUnits: number;
+  exportCount: number;
+  exportedUnitsCount: number;
+  exportedSetsCount: number;
+  remainingBooksCount: number;
+  batchSize: number | null;
+  overflowTolerance: number;
+  overflowUsed: number;
+  overflowSetName: string | null;
+  giantSetExceeded: boolean;
+  giantSetName: string | null;
+  firstBarcode: string | null;
+  lastBarcode: string | null;
+}
+
+interface LastExportBatchItem {
+  barcode: string;
+  title: string;
+  setName: string;
+  isChecked: boolean;
+}
+
+interface LastExportBatchStatus {
+  available: boolean;
+  exportedAt: string | null;
+  scope: string | null;
+  checkedFilter: string | null;
+  batchSize: number | null;
+  overflowTolerance: number;
+  totalBarcodes: number;
+  uncheckedCount: number;
+  checkedCount: number;
+  items: LastExportBatchItem[];
+}
+
 export interface SmartCsvPatchPanelProps {
   initialFilteredBarcodes?: string[] | null;
   focusNonce?: number;
@@ -121,9 +158,28 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
   );
   const [exportCabinetId, setExportCabinetId] = useState<string>("");
   const [exportSetName, setExportSetName] = useState<string>("");
+  const [exportCheckedFilter, setExportCheckedFilter] = useState<"unchecked_only" | "all">("unchecked_only");
+  const [exportBatchSize, setExportBatchSize] = useState<number | null>(null);
+  const [exportOverflowTolerance, setExportOverflowTolerance] = useState<number>(30);
+  const [exportPreview, setExportPreview] = useState<SmartExportPlanSummary | null>(null);
+  const [exportPreviewLoading, setExportPreviewLoading] = useState(false);
   const [exportCols, setExportCols] = useState<Record<string, boolean>>({});
   const [exporting, setExporting] = useState(false);
   const [promptCopied, setPromptCopied] = useState(false);
+
+  // Clean batch marking state
+  const [lastExportBatch, setLastExportBatch] = useState<LastExportBatchStatus | null>(null);
+  const [cleanBatchMode, setCleanBatchMode] = useState<"all" | "up_to_barcode">("all");
+  const [cleanUpToBarcode, setCleanUpToBarcode] = useState<string>("");
+  const [cleanConfirm, setCleanConfirm] = useState<{
+    sliceCount: number;
+    toMarkCount: number;
+    alreadyCheckedCount: number;
+    mode: "all" | "up_to_barcode";
+    upToBarcode?: string;
+  } | null>(null);
+  const [markingClean, setMarkingClean] = useState(false);
+  const [postApplyPrompt, setPostApplyPrompt] = useState(false);
 
   // Import & Preview state
   const [csvText, setCsvText] = useState("");
@@ -147,9 +203,10 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
 
   const loadMetaAndUndo = useCallback(async () => {
     try {
-      const [metaRes, undoRes] = await Promise.all([
+      const [metaRes, undoRes, batchRes] = await Promise.all([
         fetch("/api/export/smart-meta"),
         fetch("/api/maintenance/csv-patch/undo-status"),
+        fetch("/api/maintenance/csv-patch/last-export-batch"),
       ]);
       if (metaRes.ok) {
         const m = await metaRes.json();
@@ -168,12 +225,58 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
         const u = await undoRes.json();
         setUndoStatus(u);
       }
+      if (batchRes.ok) {
+        const b = (await batchRes.json()) as LastExportBatchStatus;
+        setLastExportBatch(b);
+        setCleanUpToBarcode((prev) => {
+          if (prev && b.items?.some((it) => it.barcode === prev)) return prev;
+          return b.items?.[0]?.barcode || "";
+        });
+      }
     } catch {}
   }, []);
 
   useEffect(() => {
     void loadMetaAndUndo();
   }, [loadMetaAndUndo]);
+
+  const fetchExportPreview = useCallback(async () => {
+    if (
+      (exportScope === "cabinet" && !exportCabinetId) ||
+      (exportScope === "set" && !exportSetName) ||
+      (exportScope === "filtered" && (!initialFilteredBarcodes || initialFilteredBarcodes.length === 0))
+    ) {
+      setExportPreview(null);
+      return;
+    }
+    setExportPreviewLoading(true);
+    try {
+      const res = await fetch("/api/export/books-smart-preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scope: exportScope,
+          barcodes: exportScope === "filtered" ? initialFilteredBarcodes || [] : undefined,
+          cabinetId: exportScope === "cabinet" && exportCabinetId ? Number(exportCabinetId) : undefined,
+          setName: exportScope === "set" ? exportSetName : undefined,
+          checkedFilter: exportCheckedFilter,
+          batchSize: exportBatchSize,
+          overflowTolerance: exportOverflowTolerance,
+        }),
+      });
+      if (res.ok) {
+        const p = (await res.json()) as SmartExportPlanSummary;
+        setExportPreview(p);
+      }
+    } catch {
+    } finally {
+      setExportPreviewLoading(false);
+    }
+  }, [exportScope, exportCabinetId, exportSetName, initialFilteredBarcodes, exportCheckedFilter, exportBatchSize, exportOverflowTolerance]);
+
+  useEffect(() => {
+    void fetchExportPreview();
+  }, [fetchExportPreview]);
 
   useEffect(() => {
     if (focusNonce > 0) {
@@ -214,6 +317,9 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
           cabinetId: exportScope === "cabinet" && exportCabinetId ? Number(exportCabinetId) : undefined,
           setName: exportScope === "set" ? exportSetName : undefined,
           columns: chosenCols,
+          checkedFilter: exportCheckedFilter,
+          batchSize: exportBatchSize,
+          overflowTolerance: exportOverflowTolerance,
         }),
       });
       if (!res.ok) {
@@ -231,6 +337,9 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
       a.remove();
       URL.revokeObjectURL(url);
       setNotice({ kind: "ok", text: `יוצאו בהצלחה ${rowCount} ספרים עם ${chosenCols.length} עמודות לקובץ otzar-ai-export.csv` });
+      setCleanConfirm(null);
+      setPostApplyPrompt(false);
+      await Promise.all([loadMetaAndUndo(), fetchExportPreview()]);
     } catch (err: any) {
       setNotice({ kind: "err", text: err?.message || "שגיאה בייצוא ה-CSV" });
     } finally {
@@ -414,12 +523,14 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
 
       setNotice({
         kind: "ok",
-        text: `עודכנו בהצלחה ${data.updatedBooksCount} ספרים (גיבוי מקומי נשמר לפני ההחלה והשינויים בתור לסנכרון ענן)`,
+        text: `עודכנו בהצלחה ${data.updatedBooksCount} ספרים וסומנו כנבדקים ב-AI CSV (גיבוי מקומי נשמר לפני ההחלה והשינויים בתור לסנכרון ענן)`,
       });
       setPreview(null);
       setCsvText("");
       setCsvFileName("");
-      await Promise.all([loadMetaAndUndo(), onCatalogUpdated?.()]);
+      setCleanConfirm(null);
+      setPostApplyPrompt(true);
+      await Promise.all([loadMetaAndUndo(), fetchExportPreview(), onCatalogUpdated?.()]);
     } catch (err: any) {
       setNotice({ kind: "err", text: err?.message || "שגיאה בהחלת עדכוני ה-CSV" });
     } finally {
@@ -439,11 +550,68 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
         kind: "ok",
         text: `שוחזרו ${data.restoredCount} ספרים מהגיבוי שלפני ייבוא ה-CSV האחרון (עם חותמת זמן עדכנית לסנכרון ענן)`,
       });
-      await Promise.all([loadMetaAndUndo(), onCatalogUpdated?.()]);
+      await Promise.all([loadMetaAndUndo(), fetchExportPreview(), onCatalogUpdated?.()]);
     } catch (err: any) {
       setNotice({ kind: "err", text: err?.message || t("errors.csvPatchNoBackupFound") });
     } finally {
       setUndoing(false);
+    }
+  };
+
+  const handlePrepareMarkClean = async () => {
+    if (!lastExportBatch?.available) return;
+    setNotice(null);
+    try {
+      const res = await fetch("/api/maintenance/csv-patch/mark-clean-batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: cleanBatchMode,
+          upToBarcode: cleanBatchMode === "up_to_barcode" ? cleanUpToBarcode : undefined,
+          dryRun: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "שגיאה בחישוב הספרים לסימון");
+      setCleanConfirm({
+        sliceCount: Number(data.sliceCount || 0),
+        toMarkCount: Number(data.toMarkCount || 0),
+        alreadyCheckedCount: Number(data.alreadyCheckedCount || 0),
+        mode: cleanBatchMode,
+        upToBarcode: cleanBatchMode === "up_to_barcode" ? cleanUpToBarcode : undefined,
+      });
+    } catch (err: any) {
+      setNotice({ kind: "err", text: err?.message || "שגיאה בחישוב הספרים לסימון" });
+    }
+  };
+
+  const handleConfirmMarkClean = async () => {
+    if (!cleanConfirm) return;
+    setMarkingClean(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/maintenance/csv-patch/mark-clean-batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: cleanConfirm.mode,
+          upToBarcode: cleanConfirm.upToBarcode,
+          dryRun: false,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "שגיאה בסימון ספרים נקיים");
+      setCleanConfirm(null);
+      setPostApplyPrompt(false);
+      setNotice({
+        kind: "ok",
+        text: `סומנו כנבדקים ${data.markedCount} ספרים נקיים מתוך חבילת הייצוא האחרונה (ועודכנו לסנכרון ענן)`,
+      });
+      await Promise.all([loadMetaAndUndo(), fetchExportPreview(), onCatalogUpdated?.()]);
+    } catch (err: any) {
+      setNotice({ kind: "err", text: err?.message || "שגיאה בסימון ספרים נקיים" });
+    } finally {
+      setMarkingClean(false);
     }
   };
 
@@ -625,6 +793,74 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
           )}
         </div>
 
+        {/* Checked Filter + Batch Size & Set Overflow Tolerance */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs pt-1">
+          <div className="space-y-1.5">
+            <span className="block font-semibold text-[var(--otzar-text-muted)]">סינון לפי בדיקת AI CSV</span>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: "unchecked_only", label: "רק ספרים שטרם נבדקו ב-AI CSV" },
+                  { id: "all", label: "הכול (כולל שכבר נבדקו)" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setExportCheckedFilter(opt.id)}
+                  className={`px-2.5 py-1.5 rounded-lg border font-medium cursor-pointer ${
+                    exportCheckedFilter === opt.id
+                      ? "bg-[var(--otzar-accent)] border-[var(--otzar-accent)] text-white"
+                      : "bg-[var(--otzar-bg)] border-[var(--otzar-border-muted)] hover:border-[var(--otzar-accent)]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="block font-semibold text-[var(--otzar-text-muted)]">גודל מנה וחריגה מאושרת להשלמת סט</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { value: null, label: "הכול" },
+                  { value: 100, label: "100" },
+                  { value: 150, label: "150" },
+                  { value: 200, label: "200" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={String(opt.value)}
+                  type="button"
+                  onClick={() => setExportBatchSize(opt.value)}
+                  className={`px-2.5 py-1.5 rounded-lg border font-medium tabular-nums cursor-pointer ${
+                    exportBatchSize === opt.value
+                      ? "bg-[var(--otzar-accent)] border-[var(--otzar-accent)] text-white"
+                      : "bg-[var(--otzar-bg)] border-[var(--otzar-border-muted)] hover:border-[var(--otzar-accent)]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+
+              <label className="inline-flex items-center gap-1.5 mr-1 text-[11px] text-[var(--otzar-text-muted)]">
+                <span>חריגה לסט: +</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  disabled={exportBatchSize === null}
+                  value={exportOverflowTolerance}
+                  onChange={(e) => setExportOverflowTolerance(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-16 px-2 py-1 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text)] text-center tabular-nums disabled:opacity-40"
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+
         {/* Columns checklist */}
         <div className="space-y-2 text-xs">
           <div className="font-semibold text-[var(--otzar-text-muted)]">
@@ -664,13 +900,57 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
           </div>
         </div>
 
+        {/* Live Pre-Download Preview */}
+        {exportPreview && (
+          <div className="p-2.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs space-y-1 tabular-nums">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                {exportPreviewLoading ? (
+                  <span className="text-[var(--otzar-text-muted)]">מחשב כמות לייצוא...</span>
+                ) : exportPreview.exportCount === 0 ? (
+                  <span className="text-[var(--otzar-text-muted)] font-medium">לא נמצאו ספרים לייצוא לפי הסינון הנבחר.</span>
+                ) : (
+                  <span>
+                    ייוצאו כעת <strong className="text-[var(--otzar-accent)]">{exportPreview.exportCount}</strong> ספרים
+                    {exportPreview.batchSize != null && exportPreview.totalMatchingBooks > exportPreview.exportCount && (
+                      <> מתוך {exportPreview.totalMatchingBooks} תואמים ({exportPreview.remainingBooksCount} יישארו למנות הבאות)</>
+                    )}
+                    {exportPreview.exportedSetsCount > 0 && (
+                      <> · כולל {exportPreview.exportedSetsCount} סטים שלמים</>
+                    )}
+                  </span>
+                )}
+              </div>
+              {exportPreview.firstBarcode && exportPreview.lastBarcode && (
+                <span className="text-[11px] font-mono text-[var(--otzar-text-muted)]" dir="ltr">
+                  {exportPreview.firstBarcode} … {exportPreview.lastBarcode}
+                </span>
+              )}
+            </div>
+            {exportPreview.overflowUsed > 0 && !exportPreview.giantSetExceeded && (
+              <div className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                חריגה מאושרת של +{exportPreview.overflowUsed} ספרים להשלמת הסט האחרון{exportPreview.overflowSetName ? ` ("${exportPreview.overflowSetName}")` : ""} בשלמותו.
+              </div>
+            )}
+            {exportPreview.giantSetExceeded && (
+              <div className="flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-300 font-medium">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  שים לב: הסט הראשון{exportPreview.giantSetName ? ` ("${exportPreview.giantSetName}")` : ""} כולל {exportPreview.exportCount} ספרים — גדול מתקרת המנה והחריגה, ולכן ייוצא בשלמותו במנה זו.
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center gap-2.5 pt-1">
           <button
             type="button"
             disabled={
               exporting ||
               (exportScope === "cabinet" && !exportCabinetId) ||
-              (exportScope === "set" && !exportSetName)
+              (exportScope === "set" && !exportSetName) ||
+              (exportPreview !== null && exportPreview.exportCount === 0)
             }
             onClick={() => void handleSmartExport()}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[var(--otzar-accent)] hover:bg-[var(--otzar-accent-hover)] cursor-pointer disabled:opacity-50"
@@ -698,6 +978,122 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
 
       {/* 2. SAFE CSV PATCH IMPORT & DIFF PREVIEW */}
       <section className="p-4 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] space-y-4">
+        {/* Helper: Mark clean books from last export batch (all or up to specific barcode) */}
+        {lastExportBatch?.available && (
+          <div
+            className={`p-3 rounded-lg border text-xs space-y-2.5 ${
+              postApplyPrompt && lastExportBatch.uncheckedCount > 0
+                ? "border-emerald-400 dark:border-emerald-700 bg-emerald-50/70 dark:bg-emerald-950/20"
+                : "border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="font-semibold text-[var(--otzar-text)]">
+                  סמן כנבדקים גם ספרים נקיים מחבילת הייצוא האחרונה
+                </div>
+                <div className="text-[11px] text-[var(--otzar-text-muted)] tabular-nums">
+                  חבילה אחרונה ({lastExportBatch.exportedAt ? new Date(lastExportBatch.exportedAt).toLocaleString("he-IL") : ""}):{" "}
+                  <strong>{lastExportBatch.totalBarcodes}</strong> ספרים · נבדקו:{" "}
+                  <strong>{lastExportBatch.checkedCount}</strong> · טרם נבדקו:{" "}
+                  <strong className="text-[var(--otzar-accent)]">{lastExportBatch.uncheckedCount}</strong>
+                </div>
+              </div>
+            </div>
+
+            {lastExportBatch.uncheckedCount > 0 ? (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="cleanBatchMode"
+                      checked={cleanBatchMode === "all"}
+                      onChange={() => {
+                        setCleanBatchMode("all");
+                        setCleanConfirm(null);
+                      }}
+                      className="accent-[var(--otzar-accent)]"
+                    />
+                    <span>כל החבילה</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="cleanBatchMode"
+                      checked={cleanBatchMode === "up_to_barcode"}
+                      onChange={() => {
+                        setCleanBatchMode("up_to_barcode");
+                        setCleanConfirm(null);
+                      }}
+                      className="accent-[var(--otzar-accent)]"
+                    />
+                    <span>עד ברקוד מסוים (לפי סדר החבילה)</span>
+                  </label>
+
+                  {cleanBatchMode === "up_to_barcode" && (
+                    <select
+                      value={cleanUpToBarcode}
+                      onChange={(e) => {
+                        setCleanUpToBarcode(e.target.value);
+                        setCleanConfirm(null);
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] max-w-xs tabular-nums"
+                    >
+                      {lastExportBatch.items.map((item, idx) => (
+                        <option key={item.barcode} value={item.barcode}>
+                          #{idx + 1} · {item.barcode} · {item.title || "ללא כותר"}{item.isChecked ? " (נבדק)" : " (טרם נבדק)"}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  {!cleanConfirm && (
+                    <button
+                      type="button"
+                      onClick={() => void handlePrepareMarkClean()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold text-white bg-[var(--otzar-accent)] hover:bg-[var(--otzar-accent-hover)] cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>סמן כנבדקים מחבילת הייצוא</span>
+                    </button>
+                  )}
+                </div>
+
+                {cleanConfirm && (
+                  <div className="flex flex-wrap items-center gap-2 p-2 rounded-lg border border-[var(--otzar-accent)]/40 bg-[var(--otzar-surface-alt)] tabular-nums">
+                    <span>
+                      {cleanConfirm.toMarkCount > 0
+                        ? `יסומנו כנבדקים ${cleanConfirm.toMarkCount} ספרים שטרם נבדקו (מתוך ${cleanConfirm.sliceCount} בחיתוך).`
+                        : `כל ${cleanConfirm.sliceCount} הספרים בחיתוך כבר מסומנים כנבדקים.`}
+                    </span>
+                    {cleanConfirm.toMarkCount > 0 && (
+                      <button
+                        type="button"
+                        disabled={markingClean}
+                        onClick={() => void handleConfirmMarkClean()}
+                        className="px-3 py-1 rounded-md bg-emerald-600 text-white font-semibold hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
+                      >
+                        {markingClean ? "מסמן..." : "אשר סימון"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setCleanConfirm(null)}
+                      className="px-2.5 py-1 rounded-md border border-[var(--otzar-border-muted)] cursor-pointer"
+                    >
+                      ביטול
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
+                כל הספרים בחבילת הייצוא האחרונה כבר מסומנים כנבדקים.
+              </div>
+            )}
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-semibold text-sm">2. ייבוא עדכוני CSV (Patch לפי ברקוד בלבד)</h3>

@@ -1600,6 +1600,7 @@ export class OtzarFirebaseSyncService {
               label_printed: Number(bk.label_printed) ? 1 : 0,
               created_at: String(bk.created_at || nowIso),
               updated_at: String(bk.updated_at || nowIso),
+              ai_csv_checked_at: bk.ai_csv_checked_at ? String(bk.ai_csv_checked_at) : null,
               deleted_at: null,
               source_device: this.deviceId,
             };
@@ -1997,6 +1998,10 @@ export class OtzarFirebaseSyncService {
 
       if (existing) {
         const oldBarcode = String(existing.barcode);
+        const hasRemoteAiCsvCheckedAt = Object.prototype.hasOwnProperty.call(data, "ai_csv_checked_at") && data.ai_csv_checked_at !== undefined;
+        const nextAiCsvCheckedAt = hasRemoteAiCsvCheckedAt
+          ? (data.ai_csv_checked_at ? String(data.ai_csv_checked_at) : null)
+          : (existing.ai_csv_checked_at ? String(existing.ai_csv_checked_at) : null);
         if (oldBarcode !== targetBarcode) {
           this.db.exec("PRAGMA defer_foreign_keys = ON;");
           this.db.run("UPDATE loans SET book_barcode = ? WHERE book_barcode = ?", targetBarcode, oldBarcode);
@@ -2005,7 +2010,7 @@ export class OtzarFirebaseSyncService {
           `UPDATE books
            SET barcode = ?, title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?,
                tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?,
-               format_size = ?, thickness_mm = ?, pages_count = ?, barcode_status = ?, updated_at = ?, deleted_at = NULL
+               format_size = ?, thickness_mm = ?, pages_count = ?, barcode_status = ?, ai_csv_checked_at = ?, updated_at = ?, deleted_at = NULL
                ${embBlob !== undefined ? ", embedding = ?" : ""}
            WHERE sync_id = ?`,
           targetBarcode,
@@ -2034,6 +2039,7 @@ export class OtzarFirebaseSyncService {
           data.thickness_mm != null ? Number(data.thickness_mm) : null,
           data.pages_count != null ? Number(data.pages_count) : null,
           barcodeStatus,
+          nextAiCsvCheckedAt,
           remoteUpdated,
           ...(embBlob !== undefined ? [embBlob] : []),
           syncId
@@ -2043,8 +2049,8 @@ export class OtzarFirebaseSyncService {
           `INSERT INTO books
            (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, embedding,
             cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count,
-            barcode_status, sync_id, updated_at, deleted_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+            barcode_status, ai_csv_checked_at, sync_id, updated_at, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
           targetBarcode,
           rTitlePrimary,
           rTitlesJson,
@@ -2073,6 +2079,7 @@ export class OtzarFirebaseSyncService {
           data.thickness_mm != null ? Number(data.thickness_mm) : null,
           data.pages_count != null ? Number(data.pages_count) : null,
           barcodeStatus,
+          data.ai_csv_checked_at ? String(data.ai_csv_checked_at) : null,
           syncId,
           remoteUpdated
         );

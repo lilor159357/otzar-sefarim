@@ -236,6 +236,8 @@ export function initSchemaAndSeed(db: DbClient): void {
   ensureColumn(db, "books", "sync_id", "TEXT");
   ensureColumn(db, "books", "updated_at", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "books", "deleted_at", "TEXT");
+  ensureColumn(db, "books", "ai_csv_checked_at", "TEXT");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_books_ai_csv_checked ON books(ai_csv_checked_at)");
 
   ensureColumn(db, "cabinets", "width_cm", "REAL");
   ensureColumn(db, "cabinets", "depth_cm", "REAL");

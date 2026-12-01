@@ -1643,6 +1643,13 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
             ? (fields.pages_count !== null && fields.pages_count !== "" && Number(fields.pages_count) > 0 ? Math.round(Number(fields.pages_count)) : null)
             : (existing.pages_count != null ? Number(existing.pages_count) : null);
         const nextNotes = "notes" in fields ? String(fields.notes ?? "").trim() : String(existing.notes || "");
+        const nextAiCsvCheckedAt = "ai_csv_checked_at" in fields
+          ? (fields.ai_csv_checked_at === "now"
+              ? now
+              : fields.ai_csv_checked_at
+              ? String(fields.ai_csv_checked_at).trim()
+              : null)
+          : (existing.ai_csv_checked_at ? String(existing.ai_csv_checked_at) : null);
         const nextCabinetId =
           "cabinet_id" in fields
             ? (fields.cabinet_id !== null && fields.cabinet_id !== "" && Number(fields.cabinet_id) > 0 ? Number(fields.cabinet_id) : null)
@@ -1689,7 +1696,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
 
         db.run(
           `UPDATE books
-           SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, pages_count = ?, updated_at = ?
+           SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, pages_count = ?, ai_csv_checked_at = ?, updated_at = ?
            WHERE barcode = ?`,
           nextTitle || String(existing.title || ""),
           nextTitlesJson,
@@ -1714,6 +1721,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
           nextFormatSize,
           nextThickness,
           nextPages,
+          nextAiCsvCheckedAt,
           now,
           bc
         );

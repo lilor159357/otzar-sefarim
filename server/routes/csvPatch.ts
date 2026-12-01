@@ -14,6 +14,7 @@ import {
   normalizeCategoriesList,
   normalizeCoverageRange,
   normalizeTitlesList,
+  normalizeSetOverrideKey,
   resolveBookAuthors,
   resolveBookCategories,
   resolveBookTitles,
@@ -156,6 +157,9 @@ const READONLY_IGNORED_HEADERS = new Set<string>([
   "deleted_at",
   "label_printed",
   "sync_id",
+  "ai_csv_checked_at",
+  "נבדק ב-ai csv",
+  "תאריך בדיקת ai csv",
   "id",
 ]);
 
@@ -250,41 +254,76 @@ function escapeCsvCell(v: unknown): string {
   return `"${s}"`;
 }
 
-export function buildSmartExportCsv(
-  db: DbClient,
-  options: {
-    scope?: "all" | "filtered" | "cabinet" | "set";
-    barcodes?: string[];
-    cabinetId?: number | null;
-    setName?: string;
-    columns?: string[];
-  }
-): { csv: string; rowCount: number; columns: string[] } {
-  const validCols = new Set(CSV_PATCH_COLUMNS.map((c) => c.key));
-  const requestedCols = Array.isArray(options.columns) && options.columns.length > 0
-    ? options.columns.map((c) => String(c).trim()).filter((c) => c !== "barcode" && validCols.has(c))
-    : CSV_PATCH_COLUMNS.filter((c) => c.defaultExport && c.key !== "barcode").map((c) => c.key);
-  const finalCols = ["barcode", ...Array.from(new Set(requestedCols))];
+function normalizeSetGroupKey(setName: unknown): string {
+  return normalizeSetOverrideKey(String(setName || "")).toLowerCase();
+}
 
+function compareBarcodesNatural(a: unknown, b: unknown): number {
+  return String(a || "").localeCompare(String(b || ""), "en", { numeric: true });
+}
+
+export interface SmartExportOptions {
+  scope?: "all" | "filtered" | "cabinet" | "set";
+  barcodes?: string[];
+  cabinetId?: number | null;
+  setName?: string;
+  columns?: string[];
+  checkedFilter?: "unchecked_only" | "all";
+  batchSize?: number | null;
+  overflowTolerance?: number;
+}
+
+export interface SmartExportPlanSummary {
+  totalMatchingBooks: number;
+  totalMatchingUnits: number;
+  exportCount: number;
+  exportedUnitsCount: number;
+  exportedSetsCount: number;
+  remainingBooksCount: number;
+  batchSize: number | null;
+  overflowTolerance: number;
+  overflowUsed: number;
+  overflowSetName: string | null;
+  giantSetExceeded: boolean;
+  giantSetName: string | null;
+  firstBarcode: string | null;
+  lastBarcode: string | null;
+}
+
+interface ExportUnit {
+  isSet: boolean;
+  displaySetName: string;
+  minBarcode: string;
+  books: Record<string, any>[];
+}
+
+export function planSmartExportRows(
+  db: DbClient,
+  options: SmartExportOptions = {}
+): { rows: Record<string, any>[]; preview: SmartExportPlanSummary; scope: "all" | "filtered" | "cabinet" | "set"; checkedFilter: "unchecked_only" | "all" } {
   let sql = `SELECT b.*, c.code AS cabinet_code
     FROM books b
     LEFT JOIN cabinets c ON b.cabinet_id = c.id AND c.deleted_at IS NULL
     WHERE b.deleted_at IS NULL`;
   const params: unknown[] = [];
 
-  const scope = options.scope || "all";
+  const scope: "all" | "filtered" | "cabinet" | "set" =
+    options.scope === "filtered" || options.scope === "cabinet" || options.scope === "set" ? options.scope : "all";
+  const checkedFilter: "unchecked_only" | "all" =
+    options.checkedFilter === "all" ? "all" : "unchecked_only";
+
   if (scope === "cabinet" && options.cabinetId) {
     sql += " AND b.cabinet_id = ?";
     params.push(Number(options.cabinetId));
-  } else if (scope === "set" && options.setName && options.setName.trim()) {
-    sql += " AND LOWER(b.set_name) = LOWER(?)";
-    params.push(options.setName.trim());
   }
 
   sql += " ORDER BY b.barcode ASC";
   let rows = db.all<Record<string, any>>(sql, ...params);
 
-  if (scope === "filtered") {
+  if (scope === "set") {
+    const targetSetKey = normalizeSetGroupKey(options.setName);
+    rows = targetSetKey ? rows.filter((r) => normalizeSetGroupKey(r.set_name) === targetSetKey) : [];
+  } else if (scope === "filtered") {
     const allowedSet = new Set(
       (Array.isArray(options.barcodes) ? options.barcodes : [])
         .map((x) => String(x || "").trim())
@@ -292,6 +331,139 @@ export function buildSmartExportCsv(
     );
     rows = rows.filter((r) => allowedSet.has(String(r.barcode || "").trim()));
   }
+
+  if (checkedFilter === "unchecked_only") {
+    rows = rows.filter((r) => !r.ai_csv_checked_at || !String(r.ai_csv_checked_at).trim());
+  }
+
+  // Group books into atomic set units (normalized via shared/torah) and single-book units
+  const setGroups = new Map<string, Record<string, any>[]>();
+  const units: ExportUnit[] = [];
+
+  for (const r of rows) {
+    const setKey = normalizeSetGroupKey(r.set_name);
+    if (setKey) {
+      const list = setGroups.get(setKey) || [];
+      list.push(r);
+      setGroups.set(setKey, list);
+    } else {
+      const bc = String(r.barcode || "").trim();
+      units.push({
+        isSet: false,
+        displaySetName: "",
+        minBarcode: bc,
+        books: [r],
+      });
+    }
+  }
+
+  for (const booksInSet of setGroups.values()) {
+    booksInSet.sort((a, b) => {
+      const ga = a.set_global_number != null && Number(a.set_global_number) > 0 ? Number(a.set_global_number) : Number.MAX_SAFE_INTEGER;
+      const gb = b.set_global_number != null && Number(b.set_global_number) > 0 ? Number(b.set_global_number) : Number.MAX_SAFE_INTEGER;
+      if (ga !== gb) return ga - gb;
+      return compareBarcodesNatural(a.barcode, b.barcode);
+    });
+    let minBc = String(booksInSet[0]?.barcode || "").trim();
+    for (const bk of booksInSet) {
+      const bc = String(bk.barcode || "").trim();
+      if (compareBarcodesNatural(bc, minBc) < 0) minBc = bc;
+    }
+    const displaySetName = String(booksInSet.find((bk) => String(bk.set_name || "").trim())?.set_name || "").trim();
+    units.push({
+      isSet: true,
+      displaySetName,
+      minBarcode: minBc,
+      books: booksInSet,
+    });
+  }
+
+  units.sort((a, b) => compareBarcodesNatural(a.minBarcode, b.minBarcode));
+
+  const rawBatch = options.batchSize != null ? Number(options.batchSize) : null;
+  const batchSize = rawBatch != null && Number.isFinite(rawBatch) && rawBatch > 0 ? Math.round(rawBatch) : null;
+  const rawTol = options.overflowTolerance != null ? Number(options.overflowTolerance) : 30;
+  const overflowTolerance = Number.isFinite(rawTol) ? Math.max(0, Math.round(rawTol)) : 30;
+
+  let selectedUnits: ExportUnit[] = [];
+  let overflowUsed = 0;
+  let overflowSetName: string | null = null;
+  let giantSetExceeded = false;
+
+  if (!batchSize) {
+    selectedUnits = units;
+  } else {
+    const maxCap = batchSize + overflowTolerance;
+    let count = 0;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      const uLen = u.books.length;
+      if (i === 0 && uLen > maxCap) {
+        selectedUnits.push(u);
+        count += uLen;
+        giantSetExceeded = true;
+        overflowUsed = uLen - batchSize;
+        overflowSetName = u.displaySetName || null;
+        break;
+      }
+      if (count + uLen <= batchSize) {
+        selectedUnits.push(u);
+        count += uLen;
+        if (count === batchSize) break;
+      } else if (count + uLen <= maxCap) {
+        selectedUnits.push(u);
+        count += uLen;
+        overflowUsed = count - batchSize;
+        overflowSetName = u.displaySetName || null;
+        break;
+      } else {
+        break;
+      }
+    }
+  }
+
+  const selectedRows = selectedUnits.flatMap((u) => u.books);
+  const preview: SmartExportPlanSummary = {
+    totalMatchingBooks: rows.length,
+    totalMatchingUnits: units.length,
+    exportCount: selectedRows.length,
+    exportedUnitsCount: selectedUnits.length,
+    exportedSetsCount: selectedUnits.filter((u) => u.isSet).length,
+    remainingBooksCount: Math.max(0, rows.length - selectedRows.length),
+    batchSize,
+    overflowTolerance,
+    overflowUsed,
+    overflowSetName,
+    giantSetExceeded,
+    giantSetName: giantSetExceeded ? (selectedUnits[0]?.displaySetName || null) : null,
+    firstBarcode: selectedRows.length > 0 ? String(selectedRows[0].barcode || "").trim() : null,
+    lastBarcode: selectedRows.length > 0 ? String(selectedRows[selectedRows.length - 1].barcode || "").trim() : null,
+  };
+
+  return { rows: selectedRows, preview, scope, checkedFilter };
+}
+
+export function buildSmartExportCsv(
+  db: DbClient,
+  options: SmartExportOptions = {}
+): {
+  csv: string;
+  rowCount: number;
+  columns: string[];
+  barcodes: string[];
+  preview: SmartExportPlanSummary;
+  scope: "all" | "filtered" | "cabinet" | "set";
+  checkedFilter: "unchecked_only" | "all";
+} {
+  const validCols = new Set(CSV_PATCH_COLUMNS.map((c) => c.key));
+  const requestedCols = Array.isArray(options.columns) && options.columns.length > 0
+    ? options.columns.map((c) => String(c).trim()).filter((c) => c !== "barcode" && validCols.has(c))
+    : CSV_PATCH_COLUMNS.filter((c) => c.defaultExport && c.key !== "barcode").map((c) => c.key);
+  const finalCols = ["barcode", ...Array.from(new Set(requestedCols))];
+
+  const plan = planSmartExportRows(db, options);
+  const rows = plan.rows;
+  const barcodes = rows.map((r) => String(r.barcode || "").trim()).filter(Boolean);
 
   const lines: string[] = [finalCols.map(escapeCsvCell).join(",")];
   for (const r of rows) {
@@ -330,9 +502,12 @@ export function buildSmartExportCsv(
     csv: "\uFEFF" + lines.join("\r\n"),
     rowCount: rows.length,
     columns: finalCols,
+    barcodes,
+    preview: plan.preview,
+    scope: plan.scope,
+    checkedFilter: plan.checkedFilter,
   };
 }
-
 export interface CellWarning {
   code: "multi_to_single_collapse" | "placeholder_not_specified" | "replacement_char" | "mangled_foreign_script" | "broken_tag_fragment" | "invalid_value";
   message: string;
@@ -925,7 +1100,7 @@ export function applyCsvPatch(
           tags = ?, format_size = ?, notes = ?,
           cabinet_id = ?, shelf_number = ?, status = ?, barcode_status = ?,
           thickness_mm = ?, pages_count = ?,
-          normalized_search = ?, updated_at = ?
+          normalized_search = ?, ai_csv_checked_at = ?, updated_at = ?
          WHERE barcode = ?`,
         nextTitle,
         nextTitlesJson,
@@ -951,6 +1126,7 @@ export function applyCsvPatch(
         nextThickness,
         nextPages,
         norm,
+        appliedAt,
         appliedAt,
         item.barcode
       );
@@ -1137,7 +1313,7 @@ export async function undoLastCsvPatch(
           publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?,
           tags = ?, format_size = ?, thickness_mm = ?, pages_count = ?,
           notes = ?, cabinet_id = ?, shelf_number = ?, status = ?, barcode_status = ?,
-          normalized_search = ?, updated_at = ?
+          normalized_search = ?, ai_csv_checked_at = ?, updated_at = ?
          WHERE barcode = ?`,
         String(prev.title || ""),
         String(prev.titles_json || "[]"),
@@ -1163,6 +1339,7 @@ export async function undoLastCsvPatch(
         String(prev.status || "available"),
         String(prev.barcode_status || "assigned"),
         norm,
+        prev.ai_csv_checked_at ? String(prev.ai_csv_checked_at) : null,
         restoredAt,
         bc
       );
@@ -1190,6 +1367,226 @@ export async function undoLastCsvPatch(
   };
 }
 
+export interface LastAiCsvExportBatchRecord {
+  barcodes: string[];
+  exportedAt: string;
+  scope: "all" | "filtered" | "cabinet" | "set";
+  checkedFilter: "unchecked_only" | "all";
+  batchSize: number | null;
+  overflowTolerance: number;
+}
+
+export function getLastAiCsvExportBatchStatus(db: DbClient): {
+  available: boolean;
+  exportedAt: string | null;
+  scope: string | null;
+  checkedFilter: string | null;
+  batchSize: number | null;
+  overflowTolerance: number;
+  totalBarcodes: number;
+  uncheckedCount: number;
+  checkedCount: number;
+  items: Array<{ barcode: string; title: string; setName: string; isChecked: boolean }>;
+} {
+  const raw = db.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", "last_ai_csv_export_batch")?.value;
+  if (!raw) {
+    return {
+      available: false,
+      exportedAt: null,
+      scope: null,
+      checkedFilter: null,
+      batchSize: null,
+      overflowTolerance: 30,
+      totalBarcodes: 0,
+      uncheckedCount: 0,
+      checkedCount: 0,
+      items: [],
+    };
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<LastAiCsvExportBatchRecord>;
+    const barcodes = Array.isArray(parsed.barcodes)
+      ? parsed.barcodes.map((x) => String(x || "").trim()).filter(Boolean)
+      : [];
+    if (barcodes.length === 0) {
+      return {
+        available: false,
+        exportedAt: parsed.exportedAt ? String(parsed.exportedAt) : null,
+        scope: parsed.scope ? String(parsed.scope) : null,
+        checkedFilter: parsed.checkedFilter ? String(parsed.checkedFilter) : null,
+        batchSize: parsed.batchSize != null ? Number(parsed.batchSize) : null,
+        overflowTolerance: parsed.overflowTolerance != null ? Number(parsed.overflowTolerance) : 30,
+        totalBarcodes: 0,
+        uncheckedCount: 0,
+        checkedCount: 0,
+        items: [],
+      };
+    }
+
+    const placeholders = barcodes.map(() => "?").join(",");
+    const activeRows = db.all<{ barcode: string; title: string; set_name: string; ai_csv_checked_at: string | null }>(
+      `SELECT barcode, title, set_name, ai_csv_checked_at FROM books WHERE deleted_at IS NULL AND barcode IN (${placeholders})`,
+      ...barcodes
+    );
+    const rowMap = new Map<string, { title: string; setName: string; isChecked: boolean }>();
+    for (const r of activeRows) {
+      rowMap.set(String(r.barcode).trim(), {
+        title: String(r.title || ""),
+        setName: String(r.set_name || ""),
+        isChecked: Boolean(r.ai_csv_checked_at && String(r.ai_csv_checked_at).trim()),
+      });
+    }
+
+    const items: Array<{ barcode: string; title: string; setName: string; isChecked: boolean }> = [];
+    let uncheckedCount = 0;
+    let checkedCount = 0;
+    for (const bc of barcodes) {
+      const info = rowMap.get(bc);
+      if (!info) continue;
+      items.push({ barcode: bc, ...info });
+      if (info.isChecked) checkedCount++;
+      else uncheckedCount++;
+    }
+
+    return {
+      available: items.length > 0,
+      exportedAt: parsed.exportedAt ? String(parsed.exportedAt) : null,
+      scope: parsed.scope ? String(parsed.scope) : null,
+      checkedFilter: parsed.checkedFilter ? String(parsed.checkedFilter) : null,
+      batchSize: parsed.batchSize != null ? Number(parsed.batchSize) : null,
+      overflowTolerance: parsed.overflowTolerance != null ? Number(parsed.overflowTolerance) : 30,
+      totalBarcodes: items.length,
+      uncheckedCount,
+      checkedCount,
+      items,
+    };
+  } catch {
+    return {
+      available: false,
+      exportedAt: null,
+      scope: null,
+      checkedFilter: null,
+      batchSize: null,
+      overflowTolerance: 30,
+      totalBarcodes: 0,
+      uncheckedCount: 0,
+      checkedCount: 0,
+      items: [],
+    };
+  }
+}
+
+export function markCleanBooksFromLastExportBatch(
+  db: DbClient,
+  options: { mode: "all" | "up_to_barcode"; upToBarcode?: string; dryRun?: boolean; onCatalogMutated?: () => void }
+): {
+  ok: boolean;
+  dryRun: boolean;
+  sliceCount: number;
+  toMarkCount: number;
+  markedCount: number;
+  alreadyCheckedCount: number;
+  checkedAt: string | null;
+} {
+  const raw = db.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", "last_ai_csv_export_batch")?.value;
+  if (!raw) {
+    throw new Error("לא נמצאה חבילת ייצוא אחרונה לסימון");
+  }
+  let parsed: Partial<LastAiCsvExportBatchRecord>;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("נתוני חבילת הייצוא האחרונה אינם תקינים");
+  }
+  const orderedBarcodes = Array.isArray(parsed.barcodes)
+    ? parsed.barcodes.map((x) => String(x || "").trim()).filter(Boolean)
+    : [];
+  if (orderedBarcodes.length === 0) {
+    throw new Error("לא נמצאו ברקודים בחבילת הייצוא האחרונה");
+  }
+
+  let targetSlice: string[];
+  if (options.mode === "up_to_barcode") {
+    const bc = String(options.upToBarcode || "").trim();
+    if (!bc) {
+      throw new Error("יש לבחור ברקוד מתוך חבילת הייצוא האחרונה");
+    }
+    const idx = orderedBarcodes.indexOf(bc);
+    if (idx < 0) {
+      throw new Error("הברקוד שנבחר אינו שייך לחבילת הייצוא האחרונה");
+    }
+    // Slice strictly by array index position in the exported batch (inclusive)
+    targetSlice = orderedBarcodes.slice(0, idx + 1);
+  } else {
+    targetSlice = orderedBarcodes;
+  }
+
+  const placeholders = targetSlice.map(() => "?").join(",");
+  const activeRows = db.all<{ barcode: string; sync_id: string | null; ai_csv_checked_at: string | null }>(
+    `SELECT barcode, sync_id, ai_csv_checked_at FROM books WHERE deleted_at IS NULL AND barcode IN (${placeholders})`,
+    ...targetSlice
+  );
+  const activeByBarcode = new Map(activeRows.map((r) => [String(r.barcode).trim(), r]));
+
+  const toMarkRows: Array<{ barcode: string; sync_id: string | null }> = [];
+  let alreadyCheckedCount = 0;
+  for (const bc of targetSlice) {
+    const row = activeByBarcode.get(bc);
+    if (!row) continue;
+    if (row.ai_csv_checked_at && String(row.ai_csv_checked_at).trim()) {
+      alreadyCheckedCount++;
+    } else {
+      toMarkRows.push({ barcode: bc, sync_id: row.sync_id ? String(row.sync_id) : null });
+    }
+  }
+
+  if (options.dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      sliceCount: toMarkRows.length + alreadyCheckedCount,
+      toMarkCount: toMarkRows.length,
+      markedCount: 0,
+      alreadyCheckedCount,
+      checkedAt: null,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  let markedCount = 0;
+  if (toMarkRows.length > 0) {
+    db.transaction(() => {
+      for (const item of toMarkRows) {
+        const upd = db.run(
+          "UPDATE books SET ai_csv_checked_at = ?, updated_at = ? WHERE barcode = ? AND deleted_at IS NULL AND ai_csv_checked_at IS NULL",
+          nowIso,
+          nowIso,
+          item.barcode
+        );
+        if (upd.changes > 0) {
+          markedCount++;
+          if (item.sync_id) {
+            enqueueSyncOutbox(db, "book", item.sync_id, "upsert", { barcode: item.barcode });
+          }
+        }
+      }
+    });
+    if (markedCount > 0) {
+      options.onCatalogMutated?.();
+    }
+  }
+
+  return {
+    ok: true,
+    dryRun: false,
+    sliceCount: toMarkRows.length + alreadyCheckedCount,
+    toMarkCount: toMarkRows.length,
+    markedCount,
+    alreadyCheckedCount,
+    checkedAt: nowIso,
+  };
+}
+
 export function registerCsvPatchRoutes(
   app: Express,
   db: DbClient,
@@ -1201,13 +1598,22 @@ export function registerCsvPatchRoutes(
     const cabinets = db.all<{ id: number; code: string; main_subject: string }>(
       "SELECT id, code, main_subject FROM cabinets WHERE deleted_at IS NULL ORDER BY code ASC"
     );
-    const sets = db.all<{ set_name: string; count: number }>(
-      `SELECT set_name, COUNT(*) AS count
-       FROM books
-       WHERE deleted_at IS NULL AND TRIM(COALESCE(set_name, )) != 
-       GROUP BY LOWER(set_name)
-       ORDER BY set_name ASC`
+    const setRows = db.all<{ set_name: string }>(
+      "SELECT set_name FROM books WHERE deleted_at IS NULL AND TRIM(COALESCE(set_name, '')) != ''"
     );
+    const groupedSets = new Map<string, { set_name: string; count: number }>();
+    for (const r of setRows) {
+      const rawName = String(r.set_name || "").trim();
+      const key = normalizeSetGroupKey(rawName);
+      if (!key) continue;
+      const existing = groupedSets.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        groupedSets.set(key, { set_name: rawName, count: 1 });
+      }
+    }
+    const sets = Array.from(groupedSets.values()).sort((a, b) => a.set_name.localeCompare(b.set_name, "he"));
     res.json({
       columns: CSV_PATCH_COLUMNS,
       cabinets,
@@ -1215,22 +1621,80 @@ export function registerCsvPatchRoutes(
     });
   });
 
+  app.post("/api/export/books-smart-preview", requireAdmin, (req, res) => {
+    try {
+      const { scope, barcodes, cabinetId, setName, checkedFilter, batchSize, overflowTolerance } = req.body || {};
+      const plan = planSmartExportRows(db, {
+        scope: scope === "filtered" || scope === "cabinet" || scope === "set" ? scope : "all",
+        barcodes: Array.isArray(barcodes) ? barcodes : undefined,
+        cabinetId: cabinetId ? Number(cabinetId) : null,
+        setName: typeof setName === "string" ? setName : undefined,
+        checkedFilter: checkedFilter === "all" ? "all" : "unchecked_only",
+        batchSize: batchSize != null && Number(batchSize) > 0 ? Number(batchSize) : null,
+        overflowTolerance: overflowTolerance != null ? Number(overflowTolerance) : 30,
+      });
+      res.json(plan.preview);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || "שגיאה בחישוב תצוגה מקדימה לייצוא" });
+    }
+  });
+
   app.post("/api/export/books-smart.csv", requireAdmin, (req, res) => {
     try {
-      const { scope, barcodes, cabinetId, setName, columns } = req.body || {};
+      const { scope, barcodes, cabinetId, setName, columns, checkedFilter, batchSize, overflowTolerance } = req.body || {};
       const result = buildSmartExportCsv(db, {
         scope: scope === "filtered" || scope === "cabinet" || scope === "set" ? scope : "all",
         barcodes: Array.isArray(barcodes) ? barcodes : undefined,
         cabinetId: cabinetId ? Number(cabinetId) : null,
         setName: typeof setName === "string" ? setName : undefined,
         columns: Array.isArray(columns) ? columns : undefined,
+        checkedFilter: checkedFilter === "all" ? "all" : "unchecked_only",
+        batchSize: batchSize != null && Number(batchSize) > 0 ? Number(batchSize) : null,
+        overflowTolerance: overflowTolerance != null ? Number(overflowTolerance) : 30,
       });
+
+      // Save local export batch record only when at least 1 book is exported (never pushed to Firestore)
+      if (result.barcodes.length > 0) {
+        const batchRecord: LastAiCsvExportBatchRecord = {
+          barcodes: result.barcodes,
+          exportedAt: new Date().toISOString(),
+          scope: result.scope,
+          checkedFilter: result.checkedFilter,
+          batchSize: result.preview.batchSize,
+          overflowTolerance: result.preview.overflowTolerance,
+        };
+        db.run(
+          "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+          "last_ai_csv_export_batch",
+          JSON.stringify(batchRecord)
+        );
+      }
+
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader("Content-Disposition", 'attachment; filename="otzar-ai-export.csv"');
       res.setHeader("X-Export-Row-Count", String(result.rowCount));
       res.send(result.csv);
     } catch (err: any) {
       res.status(400).json({ error: err?.message || "שגיאה בייצוא קובץ ה-CSV" });
+    }
+  });
+
+  app.get("/api/maintenance/csv-patch/last-export-batch", requireAdmin, (_req, res) => {
+    res.json(getLastAiCsvExportBatchStatus(db));
+  });
+
+  app.post("/api/maintenance/csv-patch/mark-clean-batch", requireAdmin, (req, res) => {
+    try {
+      const { mode, upToBarcode, dryRun } = req.body || {};
+      const result = markCleanBooksFromLastExportBatch(db, {
+        mode: mode === "up_to_barcode" ? "up_to_barcode" : "all",
+        upToBarcode: typeof upToBarcode === "string" ? upToBarcode : undefined,
+        dryRun: Boolean(dryRun),
+        onCatalogMutated,
+      });
+      res.json(result);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || "שגיאה בסימון ספרים נקיים מחבילת הייצוא" });
     }
   });
 
