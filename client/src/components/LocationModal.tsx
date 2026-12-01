@@ -43,6 +43,7 @@ import { LibraryMap2D } from "./LibraryMap2D.tsx";
 import { AutocompleteInput } from "./AutocompleteInput.tsx";
 import { AuthorsArrayInput } from "./AuthorsArrayInput.tsx";
 import { TitlesArrayInput } from "./TitlesArrayInput.tsx";
+import { BookAiCsvStatusBadge } from "./BookAiCsvStatusBadge.tsx";
 import { CategoriesArrayInput } from "./CategoriesArrayInput.tsx";
 import {
   groupSetBySubSeries,
@@ -1002,6 +1003,13 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   <span className="tabular-nums">{book.pages_count} עמ׳</span>
                 </>
               ) : null}
+              {!isCloneMode && (
+                <BookAiCsvStatusBadge
+                  book={book}
+                  isAdmin={isAdmin}
+                  onStatusUpdated={onBookUpdated}
+                />
+              )}
             </div>
             {(() => {
               const headerDisplay = formatBookDisplayParts(book, setBooks, bookDisplayLayout, { mode: "desktop" });

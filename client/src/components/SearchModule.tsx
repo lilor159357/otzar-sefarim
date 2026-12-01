@@ -68,6 +68,7 @@ import { AuthorsArrayInput } from "./AuthorsArrayInput.tsx";
 import { CategoriesArrayInput } from "./CategoriesArrayInput.tsx";
 
 import { useStrings } from "../lib/stringsContext.tsx";
+import { resolveBookAiCsvStatus } from "../../../shared/aiCsvStatus.ts";
 
 import {
 
@@ -290,7 +291,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
   const [publisherFilter, setPublisherFilter] = useState<string>("all");
 
   const [formatFilter, setFormatFilter] = useState<string>("all");
-  const [aiCheckedFilter, setAiCheckedFilter] = useState<"all" | "unchecked" | "checked">("all");
+  const [aiCheckedFilter, setAiCheckedFilter] = useState<"all" | "unchecked" | "pending" | "checked">("all");
 
   const [ignoredMissingKeys, setIgnoredMissingKeys] = useState<Set<string>>(new Set());
 
@@ -622,10 +623,8 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
     }
 
-    if (aiCheckedFilter === "unchecked") {
-      list = list.filter((b) => !b.ai_csv_checked_at);
-    } else if (aiCheckedFilter === "checked") {
-      list = list.filter((b) => Boolean(b.ai_csv_checked_at));
+    if (aiCheckedFilter !== "all") {
+      list = list.filter((b) => resolveBookAiCsvStatus(b) === aiCheckedFilter);
     }
 
 
@@ -880,7 +879,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
   const [bulkTagsMode, setBulkTagsMode] = useState<"merge" | "replace">("merge");
 
   const [bulkNotes, setBulkNotes] = useState("");
-  const [bulkAiCsvAction, setBulkAiCsvAction] = useState<"mark" | "clear">("mark");
+  const [bulkAiCsvAction, setBulkAiCsvAction] = useState<"mark" | "pending" | "clear">("mark");
 
 
 
@@ -1225,7 +1224,11 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     }
 
     if (bulkEnabled.notes) fields.notes = bulkNotes.trim();
-    if (bulkEnabled.ai_csv_checked_at) fields.ai_csv_checked_at = bulkAiCsvAction === "mark" ? "now" : null;
+    if (bulkEnabled.ai_csv_checked_at) {
+      fields.ai_csv_status =
+        bulkAiCsvAction === "mark" ? "checked" : bulkAiCsvAction === "pending" ? "pending" : "unchecked";
+      fields.ai_csv_checked_at = bulkAiCsvAction === "mark" ? "now" : null;
+    }
 
 
 
@@ -2203,11 +2206,12 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
               <select
                 id="search-filter-ai-csv"
                 value={aiCheckedFilter}
-                onChange={(e) => setAiCheckedFilter(e.target.value as "all" | "unchecked" | "checked")}
+                onChange={(e) => setAiCheckedFilter(e.target.value as "all" | "unchecked" | "pending" | "checked")}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
               >
                 <option value="all">הכול</option>
                 <option value="unchecked">טרם נבדק</option>
+                <option value="pending">נבדק ולא אושר</option>
                 <option value="checked">נבדק</option>
               </select>
             </div>
@@ -3777,10 +3781,11 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
                   <select
                     disabled={!bulkEnabled.ai_csv_checked_at}
                     value={bulkAiCsvAction}
-                    onChange={(e) => setBulkAiCsvAction(e.target.value as "mark" | "clear")}
+                    onChange={(e) => setBulkAiCsvAction(e.target.value as "mark" | "pending" | "clear")}
                     className="w-full px-2.5 py-1.5 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] disabled:opacity-50"
                   >
                     <option value="mark">סמן כנבדק עכשיו (חותמת זמן עדכנית)</option>
+                    <option value="pending">העבר ל"נבדק ולא אושר" (ממתין)</option>
                     <option value="clear">אפס ל"טרם נבדק"</option>
                   </select>
                 </div>

@@ -102,6 +102,7 @@ export interface BookRow {
   created_at: string;
   sync_id?: string;
   updated_at?: string;
+  ai_csv_status?: "unchecked" | "pending" | "checked" | null;
   ai_csv_checked_at?: string | null;
   matchHint?: string;
 }

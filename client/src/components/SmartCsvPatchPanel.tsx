@@ -2,75 +2,24 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   FileSpreadsheet,
   Lock,
   RefreshCw,
   RotateCcw,
-  ShieldAlert,
-  ShieldCheck,
   Unlock,
   Upload,
 } from "lucide-react";
 import { useStrings } from "../lib/stringsContext.tsx";
-
-interface CsvColumnDef {
-  key: string;
-  label: string;
-  group: "key" | "catalog" | "set" | "operational";
-  defaultExport: boolean;
-  lockedOperational: boolean;
-  multiPipe?: boolean;
-}
-
-interface CellWarning {
-  code: string;
-  message: string;
-}
-
-interface DiffCellPreview {
-  column: string;
-  before: string;
-  after: string;
-  isClearingToEmpty: boolean;
-  warnings: CellWarning[];
-}
-
-interface DiffBookPreview {
-  barcode: string;
-  bookTitle: string;
-  cells: Record<string, DiffCellPreview>;
-}
-
-interface ColumnStatsPreview {
-  key: string;
-  label: string;
-  locked: boolean;
-  changedRowsCount: number;
-  nonEmptyChangeCount: number;
-  protectedEmptyCount: number;
-  warningCount: number;
-}
-
-interface CsvPatchPreviewResult {
-  summary: {
-    totalCsvRows: number;
-    matchedBooksCount: number;
-    booksWithChangesCount: number;
-    unchangedCount: number;
-    notFoundCount: number;
-    notFoundBarcodes: string[];
-    duplicateSkippedRowsCount: number;
-    duplicateBarcodes: string[];
-    emptyBarcodeRowsCount: number;
-    ignoredHeaders: string[];
-    lockedColumnsPresent: string[];
-    allowOperationalFields: boolean;
-  };
-  columns: ColumnStatsPreview[];
-  rows: DiffBookPreview[];
-}
+import {
+  CsvPatchDiffTable,
+  type CsvColumnDef,
+  type CsvPatchPreviewResult,
+  type PreviewSource,
+} from "./CsvPatchDiffTable.tsx";
+import type { AiCsvStatus } from "../../../shared/aiCsvStatus.ts";
 
 interface CsvPatchUndoStatus {
   available: boolean;
@@ -104,6 +53,7 @@ interface LastExportBatchItem {
   title: string;
   setName: string;
   isChecked: boolean;
+  aiCsvStatus?: AiCsvStatus;
 }
 
 interface LastExportBatchStatus {
@@ -115,8 +65,14 @@ interface LastExportBatchStatus {
   overflowTolerance: number;
   totalBarcodes: number;
   uncheckedCount: number;
+  pendingCount?: number;
   checkedCount: number;
   items: LastExportBatchItem[];
+}
+
+interface PendingProposalsSummary {
+  count: number;
+  books: Array<{ barcode: string; title: string; setName: string; savedAt: string; fields: string[] }>;
 }
 
 export interface SmartCsvPatchPanelProps {
@@ -188,10 +144,14 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
   const [allowOperationalFields, setAllowOperationalFields] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [preview, setPreview] = useState<CsvPatchPreviewResult | null>(null);
+  const [previewSource, setPreviewSource] = useState<PreviewSource>("csv");
+  const [pendingSummary, setPendingSummary] = useState<PendingProposalsSummary>({ count: 0, books: [] });
   const [selectedCols, setSelectedCols] = useState<Record<string, boolean>>({});
   const [protectEmptyByCol, setProtectEmptyByCol] = useState<Record<string, boolean>>({});
-  const [selectedBarcodes, setSelectedBarcodes] = useState<Record<string, boolean>>({});
+  const [selectedCells, setSelectedCells] = useState<Record<string, Record<string, boolean>>>({});
+  const [pendingRejectOverride, setPendingRejectOverride] = useState<Record<string, boolean>>({});
   const [diffFilterText, setDiffFilterText] = useState("");
+  const [diffFieldFilter, setDiffFieldFilter] = useState<string>("all");
   const [onlyWarningsFilter, setOnlyWarningsFilter] = useState(false);
   const [showMissingBarcodes, setShowMissingBarcodes] = useState(false);
 
@@ -203,10 +163,11 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
 
   const loadMetaAndUndo = useCallback(async () => {
     try {
-      const [metaRes, undoRes, batchRes] = await Promise.all([
+      const [metaRes, undoRes, batchRes, pendingRes] = await Promise.all([
         fetch("/api/export/smart-meta"),
         fetch("/api/maintenance/csv-patch/undo-status"),
         fetch("/api/maintenance/csv-patch/last-export-batch"),
+        fetch("/api/maintenance/csv-patch/pending"),
       ]);
       if (metaRes.ok) {
         const m = await metaRes.json();
@@ -231,6 +192,13 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
         setCleanUpToBarcode((prev) => {
           if (prev && b.items?.some((it) => it.barcode === prev)) return prev;
           return b.items?.[0]?.barcode || "";
+        });
+      }
+      if (pendingRes.ok) {
+        const ps = (await pendingRes.json()) as PendingProposalsSummary;
+        setPendingSummary({
+          count: Number(ps?.count || 0),
+          books: Array.isArray(ps?.books) ? ps.books : [],
         });
       }
     } catch {}
@@ -357,6 +325,34 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
     }
   };
 
+  const initPreviewSelectionState = useCallback((p: CsvPatchPreviewResult, source: PreviewSource) => {
+    const initCols: Record<string, boolean> = {};
+    const initProtect: Record<string, boolean> = {};
+    for (const c of p.columns) {
+      initCols[c.key] = !c.locked && c.changedRowsCount > 0;
+      initProtect[c.key] = true; // Safe default: ON
+    }
+    const initCells: Record<string, Record<string, boolean>> = {};
+    for (const r of p.rows) {
+      const bookCells: Record<string, boolean> = {};
+      for (const [col, cell] of Object.entries(r.cells)) {
+        const colOk = Boolean(initCols[col]);
+        const isInvalid = cell.warnings.some((w) => w.code === "invalid_value");
+        bookCells[col] = colOk && !cell.isClearingToEmpty && !isInvalid;
+      }
+      initCells[r.barcode] = bookCells;
+    }
+    setPreview(p);
+    setPreviewSource(source);
+    setSelectedCols(initCols);
+    setProtectEmptyByCol(initProtect);
+    setSelectedCells(initCells);
+    setPendingRejectOverride({});
+    setDiffFieldFilter("all");
+    setDiffFilterText("");
+    setOnlyWarningsFilter(false);
+  }, []);
+
   const runPreview = useCallback(
     async (textToPreview: string, unlockOperational: boolean) => {
       if (!textToPreview.trim()) {
@@ -376,28 +372,7 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || t("errors.csvPatchEmpty"));
-
-        const p = data as CsvPatchPreviewResult;
-        setPreview(p);
-
-        const initCols: Record<string, boolean> = {};
-        const initProtect: Record<string, boolean> = {};
-        for (const c of p.columns) {
-          initCols[c.key] = !c.locked && c.changedRowsCount > 0;
-          initProtect[c.key] = true; // Safe default: ON
-        }
-        setSelectedCols(initCols);
-        setProtectEmptyByCol(initProtect);
-
-        const initRows: Record<string, boolean> = {};
-        for (const r of p.rows) {
-          // Auto-select rows that have at least one non-protected change
-          const hasEffective = Object.entries(r.cells).some(
-            ([col, cell]) => !initCols[col] ? false : !cell.isClearingToEmpty
-          );
-          initRows[r.barcode] = hasEffective;
-        }
-        setSelectedBarcodes(initRows);
+        initPreviewSelectionState(data as CsvPatchPreviewResult, "csv");
       } catch (err: any) {
         setPreview(null);
         setNotice({ kind: "err", text: err?.message || t("errors.csvPatchEmpty") });
@@ -405,7 +380,33 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
         setPreviewing(false);
       }
     },
-    [t]
+    [t, initPreviewSelectionState]
+  );
+
+  const handleLoadPendingPreview = useCallback(
+    async (unlockOperational: boolean = allowOperationalFields) => {
+      setPreviewing(true);
+      setNotice(null);
+      try {
+        const res = await fetch("/api/maintenance/csv-patch/pending/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            allowOperationalFields: unlockOperational,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "שגיאה בטעינת הספרים הממתינים לאישור");
+        const p = data as CsvPatchPreviewResult & { pendingBarcodesCount?: number };
+        initPreviewSelectionState(p, "pending");
+      } catch (err: any) {
+        setPreview(null);
+        setNotice({ kind: "err", text: err?.message || "שגיאה בטעינת הספרים הממתינים לאישור" });
+      } finally {
+        setPreviewing(false);
+      }
+    },
+    [allowOperationalFields, initPreviewSelectionState]
   );
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -418,102 +419,217 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
-  // Compute effective cell updates given current toggles (selectedCols & protectEmptyByCol)
-  const effectiveRowStates = useMemo(() => {
-    if (!preview) return [];
-    const q = diffFilterText.trim().toLowerCase();
-    return preview.rows
-      .map((row) => {
-        const visibleCells: DiffCellPreview[] = [];
-        let effectiveCellCount = 0;
-        let warningCount = 0;
-        let invalidCount = 0;
-        for (const colStat of preview.columns) {
-          const cell = row.cells[colStat.key];
-          if (!cell) continue;
-          const colActive = Boolean(selectedCols[colStat.key]) && !colStat.locked;
-          const protect = protectEmptyByCol[colStat.key] !== false;
-          const skippedByProtect = cell.isClearingToEmpty && protect;
-          if (colActive) {
-            visibleCells.push(cell);
-            if (!skippedByProtect) {
-              effectiveCellCount++;
-              warningCount += cell.warnings.length;
-              if (cell.warnings.some((w) => w.code === "invalid_value")) invalidCount++;
-            }
-          }
-        }
-        return {
-          row,
-          visibleCells,
-          effectiveCellCount,
-          warningCount,
-          invalidCount,
-        };
-      })
-      .filter((item) => item.visibleCells.length > 0)
-      .filter((item) => {
-        if (onlyWarningsFilter && item.warningCount === 0) return false;
-        if (!q) return true;
-        return (
-          item.row.barcode.toLowerCase().includes(q) ||
-          item.row.bookTitle.toLowerCase().includes(q)
-        );
-      });
-  }, [preview, selectedCols, protectEmptyByCol, diffFilterText, onlyWarningsFilter]);
-
-  const effectiveSelectedSummary = useMemo(() => {
-    if (!preview) return { books: 0, cells: 0, warnings: 0, invalids: 0 };
-    let books = 0;
-    let cells = 0;
-    let warnings = 0;
-    let invalids = 0;
-    for (const row of preview.rows) {
-      if (!selectedBarcodes[row.barcode]) continue;
-      let rowCells = 0;
-      for (const colStat of preview.columns) {
-        if (colStat.locked || !selectedCols[colStat.key]) continue;
-        const cell = row.cells[colStat.key];
-        if (!cell) continue;
-        const protect = protectEmptyByCol[colStat.key] !== false;
-        if (cell.isClearingToEmpty && protect) continue;
-        rowCells++;
-        warnings += cell.warnings.length;
-        if (cell.warnings.some((w) => w.code === "invalid_value")) invalids++;
-      }
-      if (rowCells > 0) {
-        books++;
-        cells += rowCells;
-      }
-    }
-    return { books, cells, warnings, invalids };
-  }, [preview, selectedBarcodes, selectedCols, protectEmptyByCol]);
-
   const colLabelMap = useMemo(() => {
     const m = new Map<string, string>();
     for (const c of metaCols) m.set(c.key, c.label);
     return m;
   }, [metaCols]);
 
+  const handleToggleColumn = useCallback(
+    (colKey: string) => {
+      if (!preview) return;
+      const isCurrentlyActive = Boolean(selectedCols[colKey]);
+      const protect = protectEmptyByCol[colKey] !== false;
+
+      if (!isCurrentlyActive) {
+        setSelectedCols((prev) => ({ ...prev, [colKey]: true }));
+        setSelectedCells((prev) => {
+          const next = { ...prev };
+          for (const row of preview.rows) {
+            const cell = row.cells[colKey];
+            if (!cell) continue;
+            if (cell.isClearingToEmpty && protect) continue;
+            if (cell.warnings.some((w) => w.code === "invalid_value")) continue;
+            next[row.barcode] = { ...(next[row.barcode] || {}), [colKey]: true };
+          }
+          return next;
+        });
+        return;
+      }
+
+      let available = 0;
+      let checked = 0;
+      for (const row of preview.rows) {
+        const cell = row.cells[colKey];
+        if (!cell) continue;
+        if (cell.isClearingToEmpty && protect) continue;
+        if (cell.warnings.some((w) => w.code === "invalid_value")) continue;
+        available++;
+        if (selectedCells[row.barcode]?.[colKey]) checked++;
+      }
+
+      if (available === 0 || checked === available) {
+        setSelectedCols((prev) => ({ ...prev, [colKey]: false }));
+        setSelectedCells((prev) => {
+          const next = { ...prev };
+          for (const row of preview.rows) {
+            if (next[row.barcode]?.[colKey]) {
+              next[row.barcode] = { ...next[row.barcode], [colKey]: false };
+            }
+          }
+          return next;
+        });
+      } else {
+        setSelectedCells((prev) => {
+          const next = { ...prev };
+          for (const row of preview.rows) {
+            const cell = row.cells[colKey];
+            if (!cell) continue;
+            if (cell.isClearingToEmpty && protect) continue;
+            if (cell.warnings.some((w) => w.code === "invalid_value")) continue;
+            next[row.barcode] = { ...(next[row.barcode] || {}), [colKey]: true };
+          }
+          return next;
+        });
+      }
+    },
+    [preview, selectedCols, protectEmptyByCol, selectedCells]
+  );
+
+  const handleHideColumn = useCallback(
+    (colKey: string) => {
+      setSelectedCols((prev) => ({ ...prev, [colKey]: false }));
+      if (!preview) return;
+      setSelectedCells((prev) => {
+        const next = { ...prev };
+        for (const row of preview.rows) {
+          if (next[row.barcode]?.[colKey]) {
+            next[row.barcode] = { ...next[row.barcode], [colKey]: false };
+          }
+        }
+        return next;
+      });
+    },
+    [preview]
+  );
+
+  const handleToggleProtectEmpty = useCallback(
+    (colKey: string, nextVal: boolean) => {
+      setProtectEmptyByCol((prev) => ({ ...prev, [colKey]: nextVal }));
+      if (nextVal && preview) {
+        setSelectedCells((prev) => {
+          const next = { ...prev };
+          for (const row of preview.rows) {
+            const cell = row.cells[colKey];
+            if (cell?.isClearingToEmpty && next[row.barcode]?.[colKey]) {
+              next[row.barcode] = { ...next[row.barcode], [colKey]: false };
+            }
+          }
+          return next;
+        });
+      }
+    },
+    [preview]
+  );
+
+  const handleToggleBook = useCallback(
+    (barcode: string, visibleAvailableCols: string[]) => {
+      if (visibleAvailableCols.length === 0) return;
+      setSelectedCells((prev) => {
+        const curBook = prev[barcode] || {};
+        const checkedCount = visibleAvailableCols.filter((c) => Boolean(curBook[c])).length;
+        const nextState = checkedCount < visibleAvailableCols.length;
+        const updatedBook = { ...curBook };
+        for (const c of visibleAvailableCols) {
+          updatedBook[c] = nextState;
+        }
+        return { ...prev, [barcode]: updatedBook };
+      });
+    },
+    []
+  );
+
+  const handleToggleCell = useCallback((barcode: string, colKey: string) => {
+    setSelectedCells((prev) => {
+      const curBook = prev[barcode] || {};
+      return {
+        ...prev,
+        [barcode]: { ...curBook, [colKey]: !curBook[colKey] },
+      };
+    });
+  }, []);
+
+  const handleBulkSelectVisible = useCallback(
+    (selectAll: boolean, visibleRows: Array<{ barcode: string; availableCols: string[] }>) => {
+      setSelectedCells((prev) => {
+        const next = { ...prev };
+        for (const item of visibleRows) {
+          const updatedBook = { ...(next[item.barcode] || {}) };
+          for (const c of item.availableCols) {
+            updatedBook[c] = selectAll;
+          }
+          next[item.barcode] = updatedBook;
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleDismissPendingBook = async (barcode: string) => {
+    try {
+      const res = await fetch("/api/maintenance/csv-patch/pending/dismiss", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ barcodes: [barcode], nextStatus: "unchecked" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "שגיאה בהסרה מרשימת ההמתנה");
+      await Promise.all([loadMetaAndUndo(), onCatalogUpdated?.()]);
+      await handleLoadPendingPreview(allowOperationalFields);
+    } catch (err: any) {
+      setNotice({ kind: "err", text: err?.message || "שגיאה בהסרה מרשימת ההמתנה" });
+    }
+  };
+
   const handleApplyPatch = async () => {
-    if (!preview || effectiveSelectedSummary.books === 0) return;
+    if (!preview) return;
+    const selectedCellsByBarcode: Record<string, string[]> = {};
+    const pendingReviewByBarcode: Record<string, boolean> = {};
+    let hasAnyAction = false;
+
+    for (const row of preview.rows) {
+      const approvedCols: string[] = [];
+      let availableCount = 0;
+      for (const colStat of preview.columns) {
+        if (colStat.locked || !selectedCols[colStat.key]) continue;
+        const cell = row.cells[colStat.key];
+        if (!cell) continue;
+        const protect = protectEmptyByCol[colStat.key] !== false;
+        if (cell.isClearingToEmpty && protect) continue;
+        if (cell.warnings.some((w) => w.code === "invalid_value")) continue;
+        availableCount++;
+        if (selectedCells[row.barcode]?.[colStat.key]) {
+          approvedCols.push(colStat.key);
+        }
+      }
+      const rejectedCount = availableCount - approvedCols.length;
+      const defaultPending = approvedCols.length === 0 && rejectedCount > 0;
+      const markPending =
+        rejectedCount > 0 &&
+        (row.barcode in pendingRejectOverride ? Boolean(pendingRejectOverride[row.barcode]) : defaultPending);
+
+      selectedCellsByBarcode[row.barcode] = approvedCols;
+      pendingReviewByBarcode[row.barcode] = markPending;
+      if (approvedCols.length > 0 || markPending) {
+        hasAnyAction = true;
+      }
+    }
+
+    if (!hasAnyAction) return;
+
     setApplying(true);
     setNotice(null);
     try {
-      const chosenBarcodes = Object.entries(selectedBarcodes)
-        .filter(([, v]) => Boolean(v))
-        .map(([k]) => k);
-      const chosenCols = Object.entries(selectedCols)
-        .filter(([, v]) => Boolean(v))
-        .map(([k]) => k);
-
-      const res = await fetch("/api/maintenance/csv-patch/apply", {
+      const endpoint =
+        previewSource === "pending" ? "/api/maintenance/csv-patch/pending/apply" : "/api/maintenance/csv-patch/apply";
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          csvText,
-          selectedBarcodes: chosenBarcodes,
-          selectedColumns: chosenCols,
+          ...(previewSource === "csv" ? { csvText } : {}),
+          selectedCellsByBarcode,
+          pendingReviewByBarcode,
           protectEmptyByColumn: protectEmptyByCol,
           allowOperationalFields,
         }),
@@ -521,15 +637,22 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "שגיאה בהחלת העדכונים");
 
+      const updatedCount = Number(data.updatedBooksCount || 0);
+      const pendingCount = Number(data.pendingMarkedCount || 0);
+      const parts: string[] = [];
+      if (updatedCount > 0) parts.push(`עודכנו בהצלחה ${updatedCount} ספרים`);
+      if (pendingCount > 0) parts.push(`${pendingCount} ספרים נשמרו במצב "נבדק ולא אושר" לחזרה בהמשך`);
       setNotice({
         kind: "ok",
-        text: `עודכנו בהצלחה ${data.updatedBooksCount} ספרים וסומנו כנבדקים ב-AI CSV (גיבוי מקומי נשמר לפני ההחלה והשינויים בתור לסנכרון ענן)`,
+        text: `${parts.join(" · ")} (גיבוי מקומי נשמר לפני ההחלה והשינויים בתור לסנכרון ענן)`,
       });
       setPreview(null);
       setCsvText("");
       setCsvFileName("");
       setCleanConfirm(null);
-      setPostApplyPrompt(true);
+      if (previewSource === "csv" && updatedCount > 0) {
+        setPostApplyPrompt(true);
+      }
       await Promise.all([loadMetaAndUndo(), fetchExportPreview(), onCatalogUpdated?.()]);
     } catch (err: any) {
       setNotice({ kind: "err", text: err?.message || "שגיאה בהחלת עדכוני ה-CSV" });
@@ -995,7 +1118,14 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
                 <div className="text-[11px] text-[var(--otzar-text-muted)] tabular-nums">
                   חבילה אחרונה ({lastExportBatch.exportedAt ? new Date(lastExportBatch.exportedAt).toLocaleString("he-IL") : ""}):{" "}
                   <strong>{lastExportBatch.totalBarcodes}</strong> ספרים · נבדקו:{" "}
-                  <strong>{lastExportBatch.checkedCount}</strong> · טרם נבדקו:{" "}
+                  <strong>{lastExportBatch.checkedCount}</strong>
+                  {(lastExportBatch.pendingCount || 0) > 0 && (
+                    <>
+                      {" "}· ממתינים לאישור:{" "}
+                      <strong className="text-amber-700 dark:text-amber-300">{lastExportBatch.pendingCount}</strong>
+                    </>
+                  )}
+                  {" "}· טרם נבדקו:{" "}
                   <strong className="text-[var(--otzar-accent)]">{lastExportBatch.uncheckedCount}</strong>
                 </div>
               </div>
@@ -1042,7 +1172,12 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
                     >
                       {lastExportBatch.items.map((item, idx) => (
                         <option key={item.barcode} value={item.barcode}>
-                          #{idx + 1} · {item.barcode} · {item.title || "ללא כותר"}{item.isChecked ? " (נבדק)" : " (טרם נבדק)"}
+                          #{idx + 1} · {item.barcode} · {item.title || "ללא כותר"}
+                          {item.aiCsvStatus === "pending"
+                            ? " (נבדק ולא אושר)"
+                            : item.isChecked
+                            ? " (נבדק)"
+                            : " (טרם נבדק)"}
                         </option>
                       ))}
                     </select>
@@ -1102,13 +1237,29 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowPasteBox((v) => !v)}
-            className="text-xs font-medium text-[var(--otzar-accent)] hover:underline cursor-pointer"
-          >
-            {showPasteBox ? "הסתר תיבת הדבקה" : "או הדבק טקסט CSV קצר ישירות"}
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={previewing || pendingSummary.count === 0}
+              onClick={() => void handleLoadPendingPreview(allowOperationalFields)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                pendingSummary.count > 0
+                  ? "border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 hover:bg-amber-100/70"
+                  : "border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text-muted)]"
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>ממתינים לאישור ({pendingSummary.count})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowPasteBox((v) => !v)}
+              className="text-xs font-medium text-[var(--otzar-accent)] hover:underline cursor-pointer"
+            >
+              {showPasteBox ? "הסתר תיבת הדבקה" : "או הדבק טקסט CSV קצר ישירות"}
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -1135,7 +1286,9 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
               onChange={(e) => {
                 const next = e.target.checked;
                 setAllowOperationalFields(next);
-                if (csvText.trim()) {
+                if (previewSource === "pending" && preview) {
+                  void handleLoadPendingPreview(next);
+                } else if (csvText.trim()) {
                   void runPreview(csvText, next);
                 }
               }}
@@ -1185,341 +1338,65 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
 
         {/* DIFF PREVIEW WORKSPACE */}
         {preview && (
-          <div className="space-y-4 pt-2 border-t border-[var(--otzar-border-muted)]">
-            {/* Top Summary Counters */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs tabular-nums">
-              <div className="p-2.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
-                <div className="text-[var(--otzar-text-muted)]">שורות שנקראו</div>
-                <div className="text-base font-bold">{preview.summary.totalCsvRows}</div>
-              </div>
-              <div className="p-2.5 rounded-lg border border-[var(--otzar-accent)]/40 bg-[var(--otzar-bg)]">
-                <div className="text-[var(--otzar-text-muted)]">ישתנו בפועל (מסומן)</div>
-                <div className="text-base font-bold text-[var(--otzar-accent)]">
-                  {effectiveSelectedSummary.books} ספרים · {effectiveSelectedSummary.cells} שדות
-                </div>
-              </div>
-              <div className="p-2.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
-                <div className="text-[var(--otzar-text-muted)]">ללא שינוי</div>
-                <div className="text-base font-bold">{preview.summary.unchangedCount}</div>
-              </div>
-              <div className="p-2.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
-                <div className="text-[var(--otzar-text-muted)]">לא נמצאו במאגר</div>
-                <div className="text-base font-bold">
-                  {preview.summary.notFoundCount}
-                  {preview.summary.notFoundCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowMissingBarcodes((v) => !v)}
-                      className="mr-2 text-[11px] font-normal text-[var(--otzar-accent)] hover:underline cursor-pointer"
-                    >
-                      {showMissingBarcodes ? "הסתר" : "הצג"}
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div
-                className={`p-2.5 rounded-lg border ${
-                  preview.summary.duplicateSkippedRowsCount > 0
-                    ? "border-amber-400 bg-amber-50/70 dark:bg-amber-950/20"
-                    : "border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-                }`}
-              >
-                <div className="text-[var(--otzar-text-muted)]">כפולים שדולגו</div>
-                <div className="text-base font-bold">
-                  {preview.summary.duplicateSkippedRowsCount} שורות
-                </div>
-              </div>
-            </div>
-
-            {preview.summary.duplicateBarcodes.length > 0 && (
-              <div className="p-2.5 rounded-lg border border-amber-300 bg-amber-50/80 dark:bg-amber-950/20 text-xs flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <div>
-                  <strong>ברקודים כפולים בקובץ ה-CSV (דולגו לשמירה על שלמות הנתונים):</strong>{" "}
-                  <span className="font-mono" dir="ltr">
-                    {preview.summary.duplicateBarcodes.join(", ")}
+          <div className="space-y-3">
+            {previewSource === "pending" && (
+              <div className="p-2.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50/80 dark:bg-amber-950/25 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+                  <Clock className="w-4 h-4 shrink-0" />
+                  <span>
+                    מציג הצעות שמורות במצב <strong>"נבדק ולא אושר"</strong> מול הנתונים העדכניים בקטלוג — ללא הרצת בדיקת AI חדשה.
                   </span>
                 </div>
-              </div>
-            )}
-
-            {showMissingBarcodes && preview.summary.notFoundBarcodes.length > 0 && (
-              <div className="p-2.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs">
-                <strong>ברקודים מה-CSV שלא קיימים בקטלוג (דולגו):</strong>{" "}
-                <span className="font-mono" dir="ltr">
-                  {preview.summary.notFoundBarcodes.join(", ")}
-                </span>
-              </div>
-            )}
-
-            {preview.summary.lockedColumnsPresent.length > 0 && (
-              <div className="p-2.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs flex items-center gap-2 text-[var(--otzar-text-muted)]">
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  עמודות תפעוליות נעולות כברירת מחדל (לא ישונו):{" "}
-                  <strong className="text-[var(--otzar-text)]">
-                    {preview.summary.lockedColumnsPresent.map((k) => colLabelMap.get(k) || k).join(", ")}
-                  </strong>
-                </span>
-              </div>
-            )}
-
-            {/* Per-Column Controls + Protect Empty Toggle */}
-            <div className="space-y-2">
-              <div className="text-xs font-semibold text-[var(--otzar-text-muted)]">
-                שליטה לפי עמודות (כולל הגנת תאים ריקים לכל עמודה בנפרד)
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
-                {preview.columns
-                  .filter((c) => c.changedRowsCount > 0 || c.locked)
-                  .map((col) => {
-                    const protectOn = protectEmptyByCol[col.key] !== false;
-                    const active = Boolean(selectedCols[col.key]) && !col.locked;
-                    return (
-                      <div
-                        key={col.key}
-                        className={`p-2.5 rounded-lg border flex flex-wrap items-center justify-between gap-2 ${
-                          col.locked
-                            ? "border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]/50 opacity-70"
-                            : active
-                            ? "border-[var(--otzar-border)] bg-[var(--otzar-bg)]"
-                            : "border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]/60 opacity-75"
-                        }`}
-                      >
-                        <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
-                          <input
-                            type="checkbox"
-                            disabled={col.locked}
-                            checked={active}
-                            onChange={(e) =>
-                              setSelectedCols((prev) => ({ ...prev, [col.key]: e.target.checked }))
-                            }
-                            className="accent-[var(--otzar-accent)]"
-                          />
-                          <span>{col.label}</span>
-                          <span className="text-[11px] font-normal text-[var(--otzar-text-muted)] tabular-nums">
-                            ({col.changedRowsCount} שינויים)
-                          </span>
-                          {col.warningCount > 0 && (
-                            <span className="inline-flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-300 tabular-nums">
-                              <AlertTriangle className="w-3 h-3" />
-                              {col.warningCount}
-                            </span>
-                          )}
-                        </label>
-
-                        {!col.locked && (
-                          <label className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={protectOn}
-                              onChange={(e) =>
-                                setProtectEmptyByCol((prev) => ({
-                                  ...prev,
-                                  [col.key]: e.target.checked,
-                                }))
-                              }
-                              className="accent-[var(--otzar-accent)]"
-                            />
-                            <ShieldCheck
-                              className={`w-3.5 h-3.5 ${
-                                protectOn ? "text-emerald-600" : "text-red-500"
-                              }`}
-                            />
-                            <span>אל תמחק בערך ריק</span>
-                            {col.protectedEmptyCount > 0 && (
-                              <span
-                                className={`tabular-nums font-medium ${
-                                  protectOn
-                                    ? "text-emerald-700 dark:text-emerald-300"
-                                    : "text-red-600 dark:text-red-400"
-                                }`}
-                              >
-                                · {protectOn ? `מוגנים ממחיקה: ${col.protectedEmptyCount}` : `יימחקו: ${col.protectedEmptyCount}`}
-                              </span>
-                            )}
-                          </label>
-                        )}
-                      </div>
-                    );
-                  })}
-              </div>
-            </div>
-
-            {/* Diff Table Filter & Bulk Select */}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    const next = { ...selectedBarcodes };
-                    for (const item of effectiveRowStates) next[item.row.barcode] = true;
-                    setSelectedBarcodes(next);
-                  }}
-                  className="px-2.5 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] cursor-pointer"
+                  onClick={() => setPreview(null)}
+                  className="text-[11px] underline text-[var(--otzar-text-muted)] hover:text-[var(--otzar-text)] cursor-pointer"
                 >
-                  סמן הכל המוצגים
+                  סגור רשימת ממתינים
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = { ...selectedBarcodes };
-                    for (const item of effectiveRowStates) next[item.row.barcode] = false;
-                    setSelectedBarcodes(next);
-                  }}
-                  className="px-2.5 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] cursor-pointer"
-                >
-                  נקה בחירה
-                </button>
-                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={onlyWarningsFilter}
-                    onChange={(e) => setOnlyWarningsFilter(e.target.checked)}
-                    className="accent-[var(--otzar-accent)]"
-                  />
-                  <span>הצג אזהרות Sanity בלבד</span>
-                </label>
               </div>
+            )}
 
-              <input
-                type="text"
-                value={diffFilterText}
-                onChange={(e) => setDiffFilterText(e.target.value)}
-                placeholder="סנן לפי ברקוד או שם ספר..."
-                className="px-2.5 py-1 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] w-56"
-              />
-            </div>
-
-            {/* Before <- After Diff Table */}
-            <div className="max-h-[420px] overflow-auto rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
-              {effectiveRowStates.length === 0 ? (
-                <div className="p-6 text-center text-xs text-[var(--otzar-text-muted)]">
-                  אין שינויים להצגה לפי הסינון והעמודות הנבחרות.
-                </div>
-              ) : (
-                <table className="w-full text-xs text-right border-collapse">
-                  <thead className="sticky top-0 bg-[var(--otzar-surface)] border-b border-[var(--otzar-border-muted)] z-10">
-                    <tr>
-                      <th className="py-2 px-3 w-8"></th>
-                      <th className="py-2 px-3">ספר וברקוד</th>
-                      <th className="py-2 px-3">שדה</th>
-                      <th className="py-2 px-3">לפני</th>
-                      <th className="py-2 px-3">אחרי</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--otzar-border-muted)]">
-                    {effectiveRowStates.map(({ row, visibleCells }) => {
-                      const rowChecked = Boolean(selectedBarcodes[row.barcode]);
-                      return visibleCells.map((cell, idx) => {
-                        const protectOn = protectEmptyByCol[cell.column] !== false;
-                        const skippedByProtect = cell.isClearingToEmpty && protectOn;
-                        const isActualClearing = cell.isClearingToEmpty && !protectOn;
-                        return (
-                          <tr
-                            key={`${row.barcode}-${cell.column}`}
-                            className={rowChecked ? "" : "opacity-50"}
-                          >
-                            {idx === 0 && (
-                              <td
-                                rowSpan={visibleCells.length}
-                                className="py-2 px-3 align-top border-l border-[var(--otzar-border-muted)]"
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={rowChecked}
-                                  onChange={(e) =>
-                                    setSelectedBarcodes((prev) => ({
-                                      ...prev,
-                                      [row.barcode]: e.target.checked,
-                                    }))
-                                  }
-                                  className="accent-[var(--otzar-accent)]"
-                                />
-                              </td>
-                            )}
-                            {idx === 0 && (
-                              <td
-                                rowSpan={visibleCells.length}
-                                className="py-2 px-3 align-top border-l border-[var(--otzar-border-muted)] min-w-[150px]"
-                              >
-                                <div className="font-mono font-semibold text-[var(--otzar-accent)]" dir="ltr">
-                                  {row.barcode}
-                                </div>
-                                <div className="font-medium text-[var(--otzar-text)] line-clamp-2">
-                                  {row.bookTitle || "—"}
-                                </div>
-                              </td>
-                            )}
-                            <td className="py-2 px-3 align-top font-semibold whitespace-nowrap">
-                              {colLabelMap.get(cell.column) || cell.column}
-                            </td>
-                            <td className="py-2 px-3 align-top text-[var(--otzar-text-muted)] max-w-[240px] break-words">
-                              {cell.before || <span className="italic opacity-60">(ריק)</span>}
-                            </td>
-                            <td className="py-2 px-3 align-top max-w-[280px] break-words space-y-1">
-                              {skippedByProtect ? (
-                                <div className="text-[var(--otzar-text-muted)]">
-                                  מוגן ממחיקה — יישמר הערך הקיים
-                                </div>
-                              ) : isActualClearing ? (
-                                <div className="inline-block px-1.5 py-0.5 rounded bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300 font-bold">
-                                  [יימחק / ריק]
-                                </div>
-                              ) : (
-                                <div className="font-medium text-emerald-700 dark:text-emerald-300">
-                                  {cell.after}
-                                </div>
-                              )}
-                              {!skippedByProtect &&
-                                cell.warnings.map((w, wi) => (
-                                  <div
-                                    key={wi}
-                                    className={`flex items-start gap-1 text-[11px] ${
-                                      w.code === "invalid_value"
-                                        ? "text-red-600 dark:text-red-400 font-semibold"
-                                        : "text-amber-700 dark:text-amber-300"
-                                    }`}
-                                  >
-                                    <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                                    <span>{w.message}</span>
-                                  </div>
-                                ))}
-                            </td>
-                          </tr>
-                        );
-                      });
-                    })}
-                  </tbody>
-                </table>
-              )}
-            </div>
-
-            {/* Apply Footer */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-              <div className="text-xs text-[var(--otzar-text-muted)]">
-                לפני ההחלה ייווצר אוטומטית גיבוי SQLite מקומי (pre-csv-patch) וכל העדכונים יסונכרנו לענן.
-                {effectiveSelectedSummary.warnings > 0 && (
-                  <span className="mr-2 text-amber-700 dark:text-amber-300 font-medium tabular-nums">
-                    · {effectiveSelectedSummary.warnings} אזהרות בדיקה בערכים הנבחרים
-                  </span>
-                )}
-              </div>
-
-              <button
-                type="button"
-                disabled={applying || effectiveSelectedSummary.books === 0}
-                onClick={() => void handleApplyPatch()}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>
-                  {applying
-                    ? "מחיל עדכונים..."
-                    : t("settings.smartCsvApplyButton", { count: effectiveSelectedSummary.books })}
-                </span>
-              </button>
-            </div>
+            <CsvPatchDiffTable
+              preview={preview}
+              previewSource={previewSource}
+              selectedCols={selectedCols}
+              protectEmptyByCol={protectEmptyByCol}
+              selectedCells={selectedCells}
+              pendingRejectOverride={pendingRejectOverride}
+              diffFilterText={diffFilterText}
+              diffFieldFilter={diffFieldFilter}
+              onlyWarningsFilter={onlyWarningsFilter}
+              showMissingBarcodes={showMissingBarcodes}
+              applying={applying}
+              colLabelMap={colLabelMap}
+              onToggleColumn={handleToggleColumn}
+              onHideColumn={handleHideColumn}
+              onToggleProtectEmpty={handleToggleProtectEmpty}
+              onToggleBook={handleToggleBook}
+              onToggleCell={handleToggleCell}
+              onToggleBookPendingReject={(barcode, nextVal) =>
+                setPendingRejectOverride((prev) => ({ ...prev, [barcode]: nextVal }))
+              }
+              onBulkSelectVisible={handleBulkSelectVisible}
+              onChangeDiffFilterText={setDiffFilterText}
+              onChangeDiffFieldFilter={setDiffFieldFilter}
+              onChangeOnlyWarningsFilter={setOnlyWarningsFilter}
+              onToggleShowMissingBarcodes={() => setShowMissingBarcodes((v) => !v)}
+              onDismissPendingBook={
+                previewSource === "pending" ? (bc) => void handleDismissPendingBook(bc) : undefined
+              }
+              onApply={() => void handleApplyPatch()}
+              applyButtonLabel={(booksCount, pendingCount) => {
+                if (booksCount > 0 && pendingCount > 0) {
+                  return `החל עדכונים (${booksCount} ספרים) ושמור ${pendingCount} להמתנה`;
+                }
+                if (booksCount === 0 && pendingCount > 0) {
+                  return `שמור ${pendingCount} ספרים במצב "נבדק ולא אושר"`;
+                }
+                return t("settings.smartCsvApplyButton", { count: booksCount });
+              }}
+            />
           </div>
         )}
       </section>

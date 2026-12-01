@@ -238,6 +238,9 @@ export function initSchemaAndSeed(db: DbClient): void {
   ensureColumn(db, "books", "deleted_at", "TEXT");
   ensureColumn(db, "books", "ai_csv_checked_at", "TEXT");
   db.exec("CREATE INDEX IF NOT EXISTS idx_books_ai_csv_checked ON books(ai_csv_checked_at)");
+  ensureColumn(db, "books", "ai_csv_status", "TEXT NOT NULL DEFAULT 'unchecked'");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_books_ai_csv_status ON books(ai_csv_status)");
+  db.run("UPDATE books SET ai_csv_status = 'checked' WHERE ai_csv_checked_at IS NOT NULL AND TRIM(ai_csv_checked_at) != '' AND (ai_csv_status IS NULL OR ai_csv_status = '' OR ai_csv_status = 'unchecked')");
 
   ensureColumn(db, "cabinets", "width_cm", "REAL");
   ensureColumn(db, "cabinets", "depth_cm", "REAL");

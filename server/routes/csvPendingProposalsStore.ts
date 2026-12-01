@@ -1,0 +1,184 @@
+import type { DbClient } from "../db/adapter.ts";
+import { enqueueSyncOutbox } from "../db/schema.ts";
+import { resolveBookAiCsvStatus, type AiCsvStatus } from "../../shared/aiCsvStatus.ts";
+
+export const AI_CSV_PENDING_PROPOSALS_KEY = "ai_csv_pending_proposals";
+
+export interface PendingProposalEntry {
+  savedAt: string;
+  cells: Record<string, string>;
+}
+
+export type PendingProposalsMap = Record<string, PendingProposalEntry>;
+
+export interface PendingProposalBookSummary {
+  barcode: string;
+  title: string;
+  setName: string;
+  savedAt: string;
+  fields: string[];
+}
+
+export function readPendingProposalsMap(db: DbClient): PendingProposalsMap {
+  const raw = db.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", AI_CSV_PENDING_PROPOSALS_KEY)?.value;
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const clean: PendingProposalsMap = {};
+    for (const [bc, entry] of Object.entries(parsed as Record<string, any>)) {
+      const barcode = String(bc || "").trim();
+      if (!barcode || !entry || typeof entry !== "object") continue;
+      const rawCells = entry.cells;
+      if (!rawCells || typeof rawCells !== "object" || Array.isArray(rawCells)) continue;
+      const cells: Record<string, string> = {};
+      for (const [col, val] of Object.entries(rawCells as Record<string, unknown>)) {
+        const colKey = String(col || "").trim();
+        if (!colKey || colKey === "barcode") continue;
+        cells[colKey] = String(val ?? "");
+      }
+      if (Object.keys(cells).length > 0) {
+        clean[barcode] = {
+          savedAt: String(entry.savedAt || ""),
+          cells,
+        };
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function writePendingProposalsMap(db: DbClient, map: PendingProposalsMap): void {
+  const clean: PendingProposalsMap = {};
+  for (const [bc, entry] of Object.entries(map || {})) {
+    const barcode = String(bc || "").trim();
+    if (!barcode || !entry || !entry.cells || Object.keys(entry.cells).length === 0) continue;
+    clean[barcode] = {
+      savedAt: String(entry.savedAt || new Date().toISOString()),
+      cells: { ...entry.cells },
+    };
+  }
+  db.run(
+    "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    AI_CSV_PENDING_PROPOSALS_KEY,
+    JSON.stringify(clean)
+  );
+}
+
+export function removePendingProposalsForBarcodes(db: DbClient, barcodes: string[]): boolean {
+  const targetSet = new Set(barcodes.map((b) => String(b || "").trim()).filter(Boolean));
+  if (targetSet.size === 0) return false;
+  const current = readPendingProposalsMap(db);
+  let changed = false;
+  for (const bc of targetSet) {
+    if (bc in current) {
+      delete current[bc];
+      changed = true;
+    }
+  }
+  if (changed) {
+    writePendingProposalsMap(db, current);
+  }
+  return changed;
+}
+
+export function getPendingProposalsSummary(db: DbClient): {
+  count: number;
+  books: PendingProposalBookSummary[];
+} {
+  const map = readPendingProposalsMap(db);
+  const barcodes = Object.keys(map);
+  if (barcodes.length === 0) {
+    return { count: 0, books: [] };
+  }
+
+  const activeByBarcode = new Map<
+    string,
+    { barcode: string; title: string; set_name: string; ai_csv_status: string | null; ai_csv_checked_at: string | null }
+  >();
+  for (let i = 0; i < barcodes.length; i += 200) {
+    const chunk = barcodes.slice(i, i + 200);
+    const placeholders = chunk.map(() => "?").join(",");
+    const rows = db.all<{
+      barcode: string;
+      title: string;
+      set_name: string;
+      ai_csv_status: string | null;
+      ai_csv_checked_at: string | null;
+    }>(
+      `SELECT barcode, title, set_name, ai_csv_status, ai_csv_checked_at FROM books WHERE deleted_at IS NULL AND barcode IN (${placeholders})`,
+      ...chunk
+    );
+    for (const r of rows) {
+      activeByBarcode.set(String(r.barcode).trim(), r);
+    }
+  }
+
+  const books: PendingProposalBookSummary[] = [];
+  for (const bc of barcodes) {
+    const row = activeByBarcode.get(bc);
+    const entry = map[bc];
+    if (!row || !entry) continue;
+    if (resolveBookAiCsvStatus(row) !== "pending") continue;
+    books.push({
+      barcode: bc,
+      title: String(row.title || ""),
+      setName: String(row.set_name || ""),
+      savedAt: entry.savedAt,
+      fields: Object.keys(entry.cells),
+    });
+  }
+
+  return {
+    count: books.length,
+    books,
+  };
+}
+
+export function setSingleBookAiCsvStatus(
+  db: DbClient,
+  barcode: string,
+  status: AiCsvStatus,
+  onCatalogMutated?: () => void
+): { ok: boolean; barcode: string; ai_csv_status: AiCsvStatus; ai_csv_checked_at: string | null } {
+  const cleanBarcode = String(barcode || "").trim();
+  if (!cleanBarcode) {
+    throw new Error("ברקוד חסר לעדכון סטטוס");
+  }
+  const existing = db.get<{ barcode: string; sync_id: string | null }>(
+    "SELECT barcode, sync_id FROM books WHERE barcode = ? AND deleted_at IS NULL",
+    cleanBarcode
+  );
+  if (!existing) {
+    throw new Error("הספר לא נמצא במאגר");
+  }
+
+  const nowIso = new Date().toISOString();
+  const nextCheckedAt = status === "checked" ? nowIso : null;
+
+  db.transaction(() => {
+    db.run(
+      "UPDATE books SET ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ? WHERE barcode = ? AND deleted_at IS NULL",
+      status,
+      nextCheckedAt,
+      nowIso,
+      cleanBarcode
+    );
+    if (status !== "pending") {
+      removePendingProposalsForBarcodes(db, [cleanBarcode]);
+    }
+    if (existing.sync_id) {
+      enqueueSyncOutbox(db, "book", String(existing.sync_id), "upsert", { barcode: cleanBarcode });
+    }
+  });
+
+  onCatalogMutated?.();
+  return {
+    ok: true,
+    barcode: cleanBarcode,
+    ai_csv_status: status,
+    ai_csv_checked_at: nextCheckedAt,
+  };
+}

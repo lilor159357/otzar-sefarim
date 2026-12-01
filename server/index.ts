@@ -34,6 +34,9 @@ import { registerCatalogAiRoutes } from "./routes/catalogAi.ts";
 import { registerLabelsAndAdminRoutes } from "./routes/labelsAndAdmin.ts";
 import { registerNormalizationRoutes } from "./routes/normalization.ts";
 import { registerCsvPatchRoutes } from "./routes/csvPatch.ts";
+import { registerCsvPendingProposalRoutes } from "./routes/csvPendingProposals.ts";
+import { removePendingProposalsForBarcodes } from "./routes/csvPendingProposalsStore.ts";
+import { normalizeAiCsvStatus, resolveBookAiCsvStatus } from "../shared/aiCsvStatus.ts";
 import { registerSyncRoutes } from "./routes/sync.ts";
 import { registerStringsRoutes } from "./routes/strings.ts";
 import { computeSharedSetTags, parseTagsSafe } from "../shared/torah/tags.ts";
@@ -1643,13 +1646,26 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
             ? (fields.pages_count !== null && fields.pages_count !== "" && Number(fields.pages_count) > 0 ? Math.round(Number(fields.pages_count)) : null)
             : (existing.pages_count != null ? Number(existing.pages_count) : null);
         const nextNotes = "notes" in fields ? String(fields.notes ?? "").trim() : String(existing.notes || "");
-        const nextAiCsvCheckedAt = "ai_csv_checked_at" in fields
-          ? (fields.ai_csv_checked_at === "now"
-              ? now
-              : fields.ai_csv_checked_at
+        const hasBulkAiCsvField = "ai_csv_status" in fields || "ai_csv_checked_at" in fields;
+        let nextAiCsvStatus = resolveBookAiCsvStatus(existing);
+        let nextAiCsvCheckedAt = existing.ai_csv_checked_at ? String(existing.ai_csv_checked_at) : null;
+        if ("ai_csv_status" in fields) {
+          nextAiCsvStatus = normalizeAiCsvStatus(fields.ai_csv_status, fields.ai_csv_checked_at);
+          if (nextAiCsvStatus === "checked") {
+            nextAiCsvCheckedAt = fields.ai_csv_checked_at && fields.ai_csv_checked_at !== "now"
               ? String(fields.ai_csv_checked_at).trim()
-              : null)
-          : (existing.ai_csv_checked_at ? String(existing.ai_csv_checked_at) : null);
+              : (nextAiCsvCheckedAt || now);
+          } else {
+            nextAiCsvCheckedAt = null;
+          }
+        } else if ("ai_csv_checked_at" in fields) {
+          nextAiCsvCheckedAt = fields.ai_csv_checked_at === "now"
+            ? now
+            : fields.ai_csv_checked_at
+            ? String(fields.ai_csv_checked_at).trim()
+            : null;
+          nextAiCsvStatus = nextAiCsvCheckedAt ? "checked" : "unchecked";
+        }
         const nextCabinetId =
           "cabinet_id" in fields
             ? (fields.cabinet_id !== null && fields.cabinet_id !== "" && Number(fields.cabinet_id) > 0 ? Number(fields.cabinet_id) : null)
@@ -1696,7 +1712,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
 
         db.run(
           `UPDATE books
-           SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, pages_count = ?, ai_csv_checked_at = ?, updated_at = ?
+           SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, pages_count = ?, ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ?
            WHERE barcode = ?`,
           nextTitle || String(existing.title || ""),
           nextTitlesJson,
@@ -1721,10 +1737,14 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
           nextFormatSize,
           nextThickness,
           nextPages,
+          nextAiCsvStatus,
           nextAiCsvCheckedAt,
           now,
           bc
         );
+        if (hasBulkAiCsvField && nextAiCsvStatus !== "pending") {
+          removePendingProposalsForBarcodes(db, [bc]);
+        }
         if (existing.sync_id) {
           enqueueSyncOutbox(db, "book", String(existing.sync_id), "upsert", { barcode: bc });
         }
@@ -1904,6 +1924,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
   registerLabelsAndAdminRoutes(app, db, DATA_DIR, stringsStore.t);
   registerNormalizationRoutes(app, db, () => syncService?.notifyLocalMutation());
   registerCsvPatchRoutes(app, db, DATA_DIR, () => syncService?.notifyLocalMutation(), stringsStore.t);
+  registerCsvPendingProposalRoutes(app, db, DATA_DIR, () => syncService?.notifyLocalMutation());
 
   // Stage 6: Auto-Update & GitHub Sync
   const updaterHooks: UpdaterRestartHooks = {};

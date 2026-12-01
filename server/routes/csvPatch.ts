@@ -24,6 +24,12 @@ import {
 } from "../../shared/torah/volumeAndCoverage.ts";
 import { joinTagsDisplay, parseTagsSafe } from "../../shared/torah/tags.ts";
 import { normalizeFormatSize } from "../../shared/torah/formatSize.ts";
+import { normalizeAiCsvStatus, resolveBookAiCsvStatus, type AiCsvStatus } from "../../shared/aiCsvStatus.ts";
+import {
+  readPendingProposalsMap,
+  writePendingProposalsMap,
+  type PendingProposalsMap,
+} from "./csvPendingProposalsStore.ts";
 
 export interface CsvColumnDef {
   key: string;
@@ -157,6 +163,8 @@ const READONLY_IGNORED_HEADERS = new Set<string>([
   "deleted_at",
   "label_printed",
   "sync_id",
+  "ai_csv_status",
+  "סטטוס בדיקת ai csv",
   "ai_csv_checked_at",
   "נבדק ב-ai csv",
   "תאריך בדיקת ai csv",
@@ -333,7 +341,7 @@ export function planSmartExportRows(
   }
 
   if (checkedFilter === "unchecked_only") {
-    rows = rows.filter((r) => !r.ai_csv_checked_at || !String(r.ai_csv_checked_at).trim());
+    rows = rows.filter((r) => resolveBookAiCsvStatus(r) === "unchecked");
   }
 
   // Group books into atomic set units (normalized via shared/torah) and single-book units
@@ -524,6 +532,7 @@ export interface DiffCellPreview {
 export interface DiffBookPreview {
   barcode: string;
   bookTitle: string;
+  aiCsvStatus?: AiCsvStatus;
   cells: Record<string, DiffCellPreview>;
 }
 
@@ -730,71 +739,26 @@ function runSanityGuardOnChangedCell(
   return warnings;
 }
 
-export function previewCsvPatch(
+export interface IncomingDiffEntry {
+  barcode: string;
+  values: Record<string, string>;
+}
+
+export function buildDiffPreviewFromIncomingEntries(
   db: DbClient,
-  csvText: string,
-  options: { allowOperationalFields?: boolean } = {}
+  incomingEntries: IncomingDiffEntry[],
+  activeColDefs: Array<{ key: string; locked: boolean }>,
+  meta: {
+    allowOperationalFields: boolean;
+    totalCsvRows?: number;
+    duplicateSkippedRowsCount?: number;
+    duplicateBarcodes?: string[];
+    emptyBarcodeRowsCount?: number;
+    ignoredHeaders?: string[];
+  }
 ): CsvPatchPreviewResult {
-  const allowOperationalFields = Boolean(options.allowOperationalFields);
-  const table = parseCsvRfc4180(csvText);
-  if (table.length < 2) {
-    throw new Error("לא נמצאו שורות נתונים תקינות בקובץ ה-CSV");
-  }
+  const lockedColumnsPresent = activeColDefs.filter((c) => c.locked).map((c) => c.key);
 
-  const rawHeaders = table[0].map((h) => String(h || "").trim());
-  const mappedHeaders: Array<string | null> = rawHeaders.map((h) => {
-    const key = HEADER_ALIAS_MAP.get(h.toLowerCase()) || HEADER_ALIAS_MAP.get(h);
-    return key || null;
-  });
-
-  const barcodeColIdx = mappedHeaders.indexOf("barcode");
-  if (barcodeColIdx < 0) {
-    throw new Error("חובה לכלול עמודת ברקוד (barcode / ברקוד) בקובץ ה-CSV");
-  }
-
-  const ignoredHeaders: string[] = [];
-  const activeColIndices: Array<{ idx: number; key: string; locked: boolean }> = [];
-  const seenCols = new Set<string>();
-  const lockedColumnsPresent: string[] = [];
-
-  for (let i = 0; i < rawHeaders.length; i++) {
-    if (i === barcodeColIdx) continue;
-    const mapped = mappedHeaders[i];
-    if (!mapped || seenCols.has(mapped)) {
-      if (rawHeaders[i] && !READONLY_IGNORED_HEADERS.has(rawHeaders[i].toLowerCase())) {
-        ignoredHeaders.push(rawHeaders[i]);
-      } else if (rawHeaders[i]) {
-        ignoredHeaders.push(rawHeaders[i]);
-      }
-      continue;
-    }
-    seenCols.add(mapped);
-    const def = COL_BY_KEY.get(mapped)!;
-    const locked = def.lockedOperational && !allowOperationalFields;
-    if (locked) lockedColumnsPresent.push(mapped);
-    activeColIndices.push({ idx: i, key: mapped, locked });
-  }
-
-  const dataRows = table.slice(1);
-  const barcodeCounts = new Map<string, number>();
-  let emptyBarcodeRowsCount = 0;
-
-  for (const r of dataRows) {
-    const bc = String(r[barcodeColIdx] || "").trim();
-    if (!bc) {
-      emptyBarcodeRowsCount++;
-      continue;
-    }
-    barcodeCounts.set(bc, (barcodeCounts.get(bc) || 0) + 1);
-  }
-
-  const duplicateBarcodes = Array.from(barcodeCounts.entries())
-    .filter(([, count]) => count > 1)
-    .map(([bc]) => bc);
-  const duplicateSet = new Set(duplicateBarcodes);
-  let duplicateSkippedRowsCount = 0;
-
-  // Preload active books & cabinets
   const allBooks = db.all<Record<string, any>>("SELECT * FROM books WHERE deleted_at IS NULL");
   const booksByBarcode = new Map<string, Record<string, any>>();
   const coverageBySet = new Map<string, string[]>();
@@ -822,7 +786,7 @@ export function previewCsvPatch(
   const diffRows: DiffBookPreview[] = [];
 
   const colStatsMap = new Map<string, ColumnStatsPreview>();
-  for (const colInfo of activeColIndices) {
+  for (const colInfo of activeColDefs) {
     const def = COL_BY_KEY.get(colInfo.key)!;
     colStatsMap.set(colInfo.key, {
       key: colInfo.key,
@@ -835,13 +799,9 @@ export function previewCsvPatch(
     });
   }
 
-  for (const r of dataRows) {
-    const bc = String(r[barcodeColIdx] || "").trim();
+  for (const entry of incomingEntries) {
+    const bc = String(entry.barcode || "").trim();
     if (!bc) continue;
-    if (duplicateSet.has(bc)) {
-      duplicateSkippedRowsCount++;
-      continue;
-    }
 
     const book = booksByBarcode.get(bc);
     if (!book) {
@@ -851,19 +811,20 @@ export function previewCsvPatch(
 
     matchedBooksCount++;
     const effSetName = (() => {
-      const setCol = activeColIndices.find((c) => c.key === "set_name" && !c.locked);
-      const rawSet = setCol ? String(r[setCol.idx] || "").trim() : "";
+      const setCol = activeColDefs.find((c) => c.key === "set_name" && !c.locked);
+      const rawSet = setCol && "set_name" in entry.values ? String(entry.values.set_name || "").trim() : "";
       return (rawSet || String(book.set_name || "").trim()).toLowerCase();
     })();
     const prefUnit = effSetName ? inferDominantCoverageUnit(coverageBySet.get(effSetName) || []) : "any";
 
     const cells: Record<string, DiffCellPreview> = {};
 
-    for (const colInfo of activeColIndices) {
+    for (const colInfo of activeColDefs) {
       if (colInfo.locked) continue;
       const col = colInfo.key;
+      if (!(col in entry.values)) continue;
       const before = getBookCurrentDisplayValue(book, col, cabinetCodeById);
-      const rawIncoming = colInfo.idx < r.length ? String(r[colInfo.idx] ?? "") : "";
+      const rawIncoming = String(entry.values[col] ?? "");
       const norm = normalizeIncomingCell(col, rawIncoming, prefUnit, cabinetIdByCode);
       const after = norm.display;
 
@@ -901,6 +862,7 @@ export function previewCsvPatch(
       diffRows.push({
         barcode: bc,
         bookTitle: String(book.title || ""),
+        aiCsvStatus: resolveBookAiCsvStatus(book),
         cells,
       });
     } else {
@@ -910,46 +872,218 @@ export function previewCsvPatch(
 
   return {
     summary: {
-      totalCsvRows: dataRows.length,
+      totalCsvRows: meta.totalCsvRows ?? incomingEntries.length,
       matchedBooksCount,
       booksWithChangesCount: diffRows.length,
       unchangedCount,
       notFoundCount: notFoundBarcodes.length,
       notFoundBarcodes,
+      duplicateSkippedRowsCount: meta.duplicateSkippedRowsCount ?? 0,
+      duplicateBarcodes: meta.duplicateBarcodes ?? [],
+      emptyBarcodeRowsCount: meta.emptyBarcodeRowsCount ?? 0,
+      ignoredHeaders: meta.ignoredHeaders ?? [],
+      lockedColumnsPresent,
+      allowOperationalFields: meta.allowOperationalFields,
+    },
+    columns: activeColDefs.map((c) => colStatsMap.get(c.key)!),
+    rows: diffRows,
+  };
+}
+
+export function previewCsvPatch(
+  db: DbClient,
+  csvText: string,
+  options: { allowOperationalFields?: boolean } = {}
+): CsvPatchPreviewResult {
+  const allowOperationalFields = Boolean(options.allowOperationalFields);
+  const table = parseCsvRfc4180(csvText);
+  if (table.length < 2) {
+    throw new Error("לא נמצאו שורות נתונים תקינות בקובץ ה-CSV");
+  }
+
+  const rawHeaders = table[0].map((h) => String(h || "").trim());
+  const mappedHeaders: Array<string | null> = rawHeaders.map((h) => {
+    const key = HEADER_ALIAS_MAP.get(h.toLowerCase()) || HEADER_ALIAS_MAP.get(h);
+    return key || null;
+  });
+
+  const barcodeColIdx = mappedHeaders.indexOf("barcode");
+  if (barcodeColIdx < 0) {
+    throw new Error("חובה לכלול עמודת ברקוד (barcode / ברקוד) בקובץ ה-CSV");
+  }
+
+  const ignoredHeaders: string[] = [];
+  const activeColIndices: Array<{ idx: number; key: string; locked: boolean }> = [];
+  const seenCols = new Set<string>();
+
+  for (let i = 0; i < rawHeaders.length; i++) {
+    if (i === barcodeColIdx) continue;
+    const mapped = mappedHeaders[i];
+    if (!mapped || seenCols.has(mapped)) {
+      if (rawHeaders[i] && !READONLY_IGNORED_HEADERS.has(rawHeaders[i].toLowerCase())) {
+        ignoredHeaders.push(rawHeaders[i]);
+      } else if (rawHeaders[i]) {
+        ignoredHeaders.push(rawHeaders[i]);
+      }
+      continue;
+    }
+    seenCols.add(mapped);
+    const def = COL_BY_KEY.get(mapped)!;
+    const locked = def.lockedOperational && !allowOperationalFields;
+    activeColIndices.push({ idx: i, key: mapped, locked });
+  }
+
+  const dataRows = table.slice(1);
+  const barcodeCounts = new Map<string, number>();
+  let emptyBarcodeRowsCount = 0;
+
+  for (const r of dataRows) {
+    const bc = String(r[barcodeColIdx] || "").trim();
+    if (!bc) {
+      emptyBarcodeRowsCount++;
+      continue;
+    }
+    barcodeCounts.set(bc, (barcodeCounts.get(bc) || 0) + 1);
+  }
+
+  const duplicateBarcodes = Array.from(barcodeCounts.entries())
+    .filter(([, count]) => count > 1)
+    .map(([bc]) => bc);
+  const duplicateSet = new Set(duplicateBarcodes);
+  let duplicateSkippedRowsCount = 0;
+
+  const incomingEntries: IncomingDiffEntry[] = [];
+  for (const r of dataRows) {
+    const bc = String(r[barcodeColIdx] || "").trim();
+    if (!bc) continue;
+    if (duplicateSet.has(bc)) {
+      duplicateSkippedRowsCount++;
+      continue;
+    }
+    const values: Record<string, string> = {};
+    for (const colInfo of activeColIndices) {
+      values[colInfo.key] = colInfo.idx < r.length ? String(r[colInfo.idx] ?? "") : "";
+    }
+    incomingEntries.push({ barcode: bc, values });
+  }
+
+  return buildDiffPreviewFromIncomingEntries(
+    db,
+    incomingEntries,
+    activeColIndices.map((c) => ({ key: c.key, locked: c.locked })),
+    {
+      allowOperationalFields,
+      totalCsvRows: dataRows.length,
       duplicateSkippedRowsCount,
       duplicateBarcodes,
       emptyBarcodeRowsCount,
       ignoredHeaders,
-      lockedColumnsPresent,
-      allowOperationalFields,
-    },
-    columns: activeColIndices.map((c) => colStatsMap.get(c.key)!),
-    rows: diffRows,
+    }
+  );
+}
+
+export function previewPendingProposals(
+  db: DbClient,
+  options: { allowOperationalFields?: boolean } = {}
+): CsvPatchPreviewResult & { pendingBarcodesCount: number } {
+  const allowOperationalFields = Boolean(options.allowOperationalFields);
+  const pendingMap = readPendingProposalsMap(db);
+  const barcodes = Object.keys(pendingMap);
+  if (barcodes.length === 0) {
+    return {
+      summary: {
+        totalCsvRows: 0,
+        matchedBooksCount: 0,
+        booksWithChangesCount: 0,
+        unchangedCount: 0,
+        notFoundCount: 0,
+        notFoundBarcodes: [],
+        duplicateSkippedRowsCount: 0,
+        duplicateBarcodes: [],
+        emptyBarcodeRowsCount: 0,
+        ignoredHeaders: [],
+        lockedColumnsPresent: [],
+        allowOperationalFields,
+      },
+      columns: [],
+      rows: [],
+      pendingBarcodesCount: 0,
+    };
+  }
+
+  const activeStatusByBarcode = new Map<string, AiCsvStatus>();
+  for (let i = 0; i < barcodes.length; i += 200) {
+    const chunk = barcodes.slice(i, i + 200);
+    const placeholders = chunk.map(() => "?").join(",");
+    const rows = db.all<{ barcode: string; ai_csv_status: string | null; ai_csv_checked_at: string | null }>(
+      `SELECT barcode, ai_csv_status, ai_csv_checked_at FROM books WHERE deleted_at IS NULL AND barcode IN (${placeholders})`,
+      ...chunk
+    );
+    for (const r of rows) {
+      activeStatusByBarcode.set(String(r.barcode).trim(), resolveBookAiCsvStatus(r));
+    }
+  }
+
+  const incomingEntries: IncomingDiffEntry[] = [];
+  const presentCols = new Set<string>();
+  for (const bc of barcodes) {
+    if (activeStatusByBarcode.get(bc) !== "pending") continue;
+    const entry = pendingMap[bc];
+    if (!entry || !entry.cells) continue;
+    const values: Record<string, string> = {};
+    for (const [col, val] of Object.entries(entry.cells)) {
+      if (!COL_BY_KEY.has(col) || col === "barcode") continue;
+      values[col] = val;
+      presentCols.add(col);
+    }
+    if (Object.keys(values).length > 0) {
+      incomingEntries.push({ barcode: bc, values });
+    }
+  }
+
+  const activeColDefs = CSV_PATCH_COLUMNS
+    .filter((c) => c.key !== "barcode" && presentCols.has(c.key))
+    .map((c) => ({
+      key: c.key,
+      locked: c.lockedOperational && !allowOperationalFields,
+    }));
+
+  const preview = buildDiffPreviewFromIncomingEntries(db, incomingEntries, activeColDefs, {
+    allowOperationalFields,
+    totalCsvRows: incomingEntries.length,
+  });
+
+  return {
+    ...preview,
+    pendingBarcodesCount: incomingEntries.length,
   };
 }
 
 export interface ApplyCsvPatchOptions {
   selectedBarcodes?: string[];
   selectedColumns?: string[];
+  selectedCellsByBarcode?: Record<string, string[]>;
+  pendingReviewByBarcode?: Record<string, boolean>;
   protectEmptyByColumn?: Record<string, boolean>;
   allowOperationalFields?: boolean;
   onCatalogMutated?: () => void;
 }
 
-export function applyCsvPatch(
+export function applyPreviewWithSelections(
   db: DbClient,
   dataDir: string,
-  csvText: string,
+  preview: CsvPatchPreviewResult,
   options: ApplyCsvPatchOptions = {}
 ): {
   ok: boolean;
   updatedBooksCount: number;
+  pendingMarkedCount: number;
   updatedColumns: string[];
   backupPath: string;
   appliedAt: string;
 } {
   const allowOperationalFields = Boolean(options.allowOperationalFields);
-  const preview = previewCsvPatch(db, csvText, { allowOperationalFields });
+  const usePerCell = options.selectedCellsByBarcode !== undefined;
 
   const selectedBarcodeSet = Array.isArray(options.selectedBarcodes)
     ? new Set(options.selectedBarcodes.map((x) => String(x || "").trim()).filter(Boolean))
@@ -971,28 +1105,71 @@ export function applyCsvPatch(
     return true; // Safe default: ON
   };
 
-  // Pre-filter which books actually have >=1 concrete non-invalid cell update
-  const plannedUpdates: Array<{ barcode: string; patchCols: Record<string, string> }> = [];
+  const pendingReviewByBarcode = options.pendingReviewByBarcode || {};
+
+  interface PlannedBookAction {
+    barcode: string;
+    patchCols: Record<string, string>;
+    nextAiStatus: "checked" | "pending";
+    rejectedCellsForPending: Record<string, string>;
+  }
+
+  const plannedActions: PlannedBookAction[] = [];
   const actuallyUpdatedCols = new Set<string>();
 
   for (const row of preview.rows) {
-    if (!selectedBarcodeSet.has(row.barcode)) continue;
     const patchCols: Record<string, string> = {};
+    const approvedColSet = usePerCell
+      ? new Set(
+          Array.isArray(options.selectedCellsByBarcode?.[row.barcode])
+            ? options.selectedCellsByBarcode![row.barcode].map((c) => String(c || "").trim())
+            : []
+        )
+      : null;
+
+    const selectableCols: Record<string, string> = {};
     for (const [col, cell] of Object.entries(row.cells)) {
-      if (!allowedColSet.has(col)) continue;
+      const def = COL_BY_KEY.get(col);
+      if (!def || col === "barcode" || (def.lockedOperational && !allowOperationalFields)) continue;
       if (cell.isClearingToEmpty && isProtectEmpty(col)) continue;
       if (cell.warnings.some((w) => w.code === "invalid_value")) continue;
-      patchCols[col] = cell.after;
-      actuallyUpdatedCols.add(col);
+      selectableCols[col] = cell.after;
+
+      const isApproved = approvedColSet
+        ? approvedColSet.has(col)
+        : selectedBarcodeSet.has(row.barcode) && allowedColSet.has(col);
+      if (isApproved) {
+        patchCols[col] = cell.after;
+        actuallyUpdatedCols.add(col);
+      }
     }
-    if (Object.keys(patchCols).length > 0) {
-      plannedUpdates.push({ barcode: row.barcode, patchCols });
+
+    const rejectedCellsForPending: Record<string, string> = {};
+    for (const [col, val] of Object.entries(selectableCols)) {
+      if (!(col in patchCols)) {
+        rejectedCellsForPending[col] = val;
+      }
     }
+
+    const wantPending = Boolean(pendingReviewByBarcode[row.barcode]) && Object.keys(rejectedCellsForPending).length > 0;
+    const hasApproved = Object.keys(patchCols).length > 0;
+
+    if (!hasApproved && !wantPending) continue;
+
+    plannedActions.push({
+      barcode: row.barcode,
+      patchCols,
+      nextAiStatus: wantPending ? "pending" : "checked",
+      rejectedCellsForPending,
+    });
   }
 
-  if (plannedUpdates.length === 0) {
+  if (plannedActions.length === 0) {
     throw new Error("לא נבחרו עדכונים תקינים להחלה");
   }
+
+  const prevPendingProposals = readPendingProposalsMap(db);
+  const nextPendingProposals: PendingProposalsMap = { ...prevPendingProposals };
 
   // Step A: Local SQLite pre-patch backup before modifying any row
   db.checkpoint();
@@ -1006,10 +1183,12 @@ export function applyCsvPatch(
   }
 
   const updatedBarcodes: string[] = [];
+  let updatedBooksWithFieldsCount = 0;
+  let pendingMarkedCount = 0;
 
   // Step B: Single atomic DB transaction + sync_outbox enqueue
   db.transaction(() => {
-    for (const item of plannedUpdates) {
+    for (const item of plannedActions) {
       const existing = db.get<Record<string, any>>(
         "SELECT * FROM books WHERE barcode = ? AND deleted_at IS NULL",
         item.barcode
@@ -1017,119 +1196,143 @@ export function applyCsvPatch(
       if (!existing) continue;
 
       const p = item.patchCols;
+      const hasFieldPatch = Object.keys(p).length > 0;
+      const nextCheckedAt = item.nextAiStatus === "checked" ? appliedAt : null;
 
-      const nextTitlesArr = "title" in p
-        ? normalizeTitlesList(splitPipeValues(p.title))
-        : resolveBookTitles({ title: String(existing.title || ""), titles_json: String(existing.titles_json || "[]") });
-      const nextTitlesJson = serializeTitlesJson(nextTitlesArr);
-      const nextTitle = "title" in p ? (nextTitlesArr[0] || "") : String(existing.title || "");
+      if (hasFieldPatch) {
+        const nextTitlesArr = "title" in p
+          ? normalizeTitlesList(splitPipeValues(p.title))
+          : resolveBookTitles({ title: String(existing.title || ""), titles_json: String(existing.titles_json || "[]") });
+        const nextTitlesJson = serializeTitlesJson(nextTitlesArr);
+        const nextTitle = "title" in p ? (nextTitlesArr[0] || "") : String(existing.title || "");
 
-      const nextSetName = "set_name" in p ? p.set_name : String(existing.set_name || "");
-      const nextSubSeries = "sub_series" in p ? p.sub_series : String(existing.sub_series || "");
-      const nextSetGlobalNum = "set_global_number" in p
-        ? (p.set_global_number ? Math.round(Number(p.set_global_number)) : null)
-        : (existing.set_global_number != null ? Number(existing.set_global_number) : null);
-      const nextVolume = "volume" in p ? p.volume : String(existing.volume || "");
-      const nextCoverage = "coverage_range" in p ? p.coverage_range : String(existing.coverage_range || "");
+        const nextSetName = "set_name" in p ? p.set_name : String(existing.set_name || "");
+        const nextSubSeries = "sub_series" in p ? p.sub_series : String(existing.sub_series || "");
+        const nextSetGlobalNum = "set_global_number" in p
+          ? (p.set_global_number ? Math.round(Number(p.set_global_number)) : null)
+          : (existing.set_global_number != null ? Number(existing.set_global_number) : null);
+        const nextVolume = "volume" in p ? p.volume : String(existing.volume || "");
+        const nextCoverage = "coverage_range" in p ? p.coverage_range : String(existing.coverage_range || "");
 
-      const nextAuthorsArr = "author" in p
-        ? normalizeAuthorsList(splitPipeValues(p.author))
-        : resolveBookAuthors({ author: String(existing.author || ""), authors_json: String(existing.authors_json || "[]") });
-      const nextAuthorsJson = serializeAuthorsJson(nextAuthorsArr);
-      const nextAuthor = "author" in p ? joinAuthorsDisplay(nextAuthorsArr) : String(existing.author || "");
+        const nextAuthorsArr = "author" in p
+          ? normalizeAuthorsList(splitPipeValues(p.author))
+          : resolveBookAuthors({ author: String(existing.author || ""), authors_json: String(existing.authors_json || "[]") });
+        const nextAuthorsJson = serializeAuthorsJson(nextAuthorsArr);
+        const nextAuthor = "author" in p ? joinAuthorsDisplay(nextAuthorsArr) : String(existing.author || "");
 
-      const nextPublisher = "publisher" in p ? p.publisher : String(existing.publisher || "");
-      const nextPubYear = "pub_year" in p ? p.pub_year : String(existing.pub_year || "");
-      const nextEdition = "edition" in p ? p.edition : String(existing.edition || "");
+        const nextPublisher = "publisher" in p ? p.publisher : String(existing.publisher || "");
+        const nextPubYear = "pub_year" in p ? p.pub_year : String(existing.pub_year || "");
+        const nextEdition = "edition" in p ? p.edition : String(existing.edition || "");
 
-      const nextCategoriesArr = "category" in p
-        ? normalizeCategoriesList(splitPipeValues(p.category))
-        : resolveBookCategories({ category: String(existing.category || ""), categories_json: String(existing.categories_json || "[]") });
-      const nextCategoriesJson = serializeCategoriesJson(nextCategoriesArr);
-      const nextCategory = "category" in p ? (nextCategoriesArr[0] || "") : String(existing.category || "");
+        const nextCategoriesArr = "category" in p
+          ? normalizeCategoriesList(splitPipeValues(p.category))
+          : resolveBookCategories({ category: String(existing.category || ""), categories_json: String(existing.categories_json || "[]") });
+        const nextCategoriesJson = serializeCategoriesJson(nextCategoriesArr);
+        const nextCategory = "category" in p ? (nextCategoriesArr[0] || "") : String(existing.category || "");
 
-      const nextTagsArr = "tags" in p ? parseTagsSafe(p.tags) : parseTagsSafe(existing.tags);
-      const nextTagsJson = JSON.stringify(nextTagsArr);
+        const nextTagsArr = "tags" in p ? parseTagsSafe(p.tags) : parseTagsSafe(existing.tags);
+        const nextTagsJson = JSON.stringify(nextTagsArr);
 
-      const nextFormatSize = "format_size" in p ? normalizeFormatSize(p.format_size) : String(existing.format_size || "");
-      const nextNotes = "notes" in p ? p.notes : String(existing.notes || "");
+        const nextFormatSize = "format_size" in p ? normalizeFormatSize(p.format_size) : String(existing.format_size || "");
+        const nextNotes = "notes" in p ? p.notes : String(existing.notes || "");
 
-      const nextCabinetId = "cabinet_code" in p
-        ? (p.cabinet_code ? (cabinetIdByCode.get(p.cabinet_code.toLowerCase()) ?? existing.cabinet_id) : null)
-        : (existing.cabinet_id != null ? Number(existing.cabinet_id) : null);
-      const nextShelfNum = "shelf_number" in p
-        ? (p.shelf_number ? Math.round(Number(p.shelf_number)) : null)
-        : (existing.shelf_number != null ? Number(existing.shelf_number) : null);
-      const nextStatus = "status" in p && String(existing.status || "") !== "borrowed"
-        ? (p.status || "available")
-        : String(existing.status || "available");
-      const nextBarcodeStatus = "barcode_status" in p
-        ? (p.barcode_status || "assigned")
-        : String(existing.barcode_status || "assigned");
-      const nextThickness = "thickness_mm" in p
-        ? (p.thickness_mm ? Number(p.thickness_mm) : null)
-        : (existing.thickness_mm != null ? Number(existing.thickness_mm) : null);
-      const nextPages = "pages_count" in p
-        ? (p.pages_count ? Math.round(Number(p.pages_count)) : null)
-        : (existing.pages_count != null ? Number(existing.pages_count) : null);
+        const nextCabinetId = "cabinet_code" in p
+          ? (p.cabinet_code ? (cabinetIdByCode.get(p.cabinet_code.toLowerCase()) ?? existing.cabinet_id) : null)
+          : (existing.cabinet_id != null ? Number(existing.cabinet_id) : null);
+        const nextShelfNum = "shelf_number" in p
+          ? (p.shelf_number ? Math.round(Number(p.shelf_number)) : null)
+          : (existing.shelf_number != null ? Number(existing.shelf_number) : null);
+        const nextStatus = "status" in p && String(existing.status || "") !== "borrowed"
+          ? (p.status || "available")
+          : String(existing.status || "available");
+        const nextBarcodeStatus = "barcode_status" in p
+          ? (p.barcode_status || "assigned")
+          : String(existing.barcode_status || "assigned");
+        const nextThickness = "thickness_mm" in p
+          ? (p.thickness_mm ? Number(p.thickness_mm) : null)
+          : (existing.thickness_mm != null ? Number(existing.thickness_mm) : null);
+        const nextPages = "pages_count" in p
+          ? (p.pages_count ? Math.round(Number(p.pages_count)) : null)
+          : (existing.pages_count != null ? Number(existing.pages_count) : null);
 
-      const norm = buildNormalizedBookSearch([
-        item.barcode,
-        nextTitle,
-        ...nextTitlesArr,
-        nextSetName,
-        nextSubSeries,
-        nextAuthor,
-        ...nextAuthorsArr,
-        nextVolume,
-        nextCoverage,
-        nextPublisher,
-        nextPubYear,
-        nextEdition,
-        nextCategory,
-        ...nextCategoriesArr,
-        nextTagsArr.join(" "),
-        nextNotes,
-      ]);
+        const norm = buildNormalizedBookSearch([
+          item.barcode,
+          nextTitle,
+          ...nextTitlesArr,
+          nextSetName,
+          nextSubSeries,
+          nextAuthor,
+          ...nextAuthorsArr,
+          nextVolume,
+          nextCoverage,
+          nextPublisher,
+          nextPubYear,
+          nextEdition,
+          nextCategory,
+          ...nextCategoriesArr,
+          nextTagsArr.join(" "),
+          nextNotes,
+        ]);
 
-      db.run(
-        `UPDATE books SET
-          title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?,
-          volume = ?, coverage_range = ?, author = ?, authors_json = ?,
-          publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?,
-          tags = ?, format_size = ?, notes = ?,
-          cabinet_id = ?, shelf_number = ?, status = ?, barcode_status = ?,
-          thickness_mm = ?, pages_count = ?,
-          normalized_search = ?, ai_csv_checked_at = ?, updated_at = ?
-         WHERE barcode = ?`,
-        nextTitle,
-        nextTitlesJson,
-        nextSetName,
-        nextSubSeries,
-        nextSetGlobalNum,
-        nextVolume,
-        nextCoverage,
-        nextAuthor,
-        nextAuthorsJson,
-        nextPublisher,
-        nextPubYear,
-        nextEdition,
-        nextCategory,
-        nextCategoriesJson,
-        nextTagsJson,
-        nextFormatSize,
-        nextNotes,
-        nextCabinetId,
-        nextShelfNum,
-        nextStatus,
-        nextBarcodeStatus,
-        nextThickness,
-        nextPages,
-        norm,
-        appliedAt,
-        appliedAt,
-        item.barcode
-      );
+        db.run(
+          `UPDATE books SET
+            title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?,
+            volume = ?, coverage_range = ?, author = ?, authors_json = ?,
+            publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?,
+            tags = ?, format_size = ?, notes = ?,
+            cabinet_id = ?, shelf_number = ?, status = ?, barcode_status = ?,
+            thickness_mm = ?, pages_count = ?,
+            normalized_search = ?, ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ?
+           WHERE barcode = ?`,
+          nextTitle,
+          nextTitlesJson,
+          nextSetName,
+          nextSubSeries,
+          nextSetGlobalNum,
+          nextVolume,
+          nextCoverage,
+          nextAuthor,
+          nextAuthorsJson,
+          nextPublisher,
+          nextPubYear,
+          nextEdition,
+          nextCategory,
+          nextCategoriesJson,
+          nextTagsJson,
+          nextFormatSize,
+          nextNotes,
+          nextCabinetId,
+          nextShelfNum,
+          nextStatus,
+          nextBarcodeStatus,
+          nextThickness,
+          nextPages,
+          norm,
+          item.nextAiStatus,
+          nextCheckedAt,
+          appliedAt,
+          item.barcode
+        );
+        updatedBooksWithFieldsCount++;
+      } else {
+        db.run(
+          `UPDATE books SET ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ? WHERE barcode = ?`,
+          item.nextAiStatus,
+          nextCheckedAt,
+          appliedAt,
+          item.barcode
+        );
+      }
+
+      if (item.nextAiStatus === "pending") {
+        nextPendingProposals[item.barcode] = {
+          savedAt: appliedAt,
+          cells: item.rejectedCellsForPending,
+        };
+        pendingMarkedCount++;
+      } else {
+        delete nextPendingProposals[item.barcode];
+      }
 
       if (existing.sync_id) {
         enqueueSyncOutbox(db, "book", String(existing.sync_id), "upsert", { barcode: item.barcode });
@@ -1137,12 +1340,16 @@ export function applyCsvPatch(
       updatedBarcodes.push(item.barcode);
     }
 
+    writePendingProposalsMap(db, nextPendingProposals);
+
     const meta = {
       backupPath,
       appliedAt,
       updatedBarcodes,
       updatedColumns: Array.from(actuallyUpdatedCols),
       updatedCount: updatedBarcodes.length,
+      pendingMarkedCount,
+      prevPendingProposals,
       undoneAt: null,
     };
     db.run(
@@ -1156,11 +1363,33 @@ export function applyCsvPatch(
 
   return {
     ok: true,
-    updatedBooksCount: updatedBarcodes.length,
+    updatedBooksCount: updatedBooksWithFieldsCount,
+    pendingMarkedCount,
     updatedColumns: Array.from(actuallyUpdatedCols),
     backupPath,
     appliedAt,
   };
+}
+
+export function applyCsvPatch(
+  db: DbClient,
+  dataDir: string,
+  csvText: string,
+  options: ApplyCsvPatchOptions = {}
+) {
+  const allowOperationalFields = Boolean(options.allowOperationalFields);
+  const preview = previewCsvPatch(db, csvText, { allowOperationalFields });
+  return applyPreviewWithSelections(db, dataDir, preview, options);
+}
+
+export function applyPendingProposals(
+  db: DbClient,
+  dataDir: string,
+  options: ApplyCsvPatchOptions = {}
+) {
+  const allowOperationalFields = Boolean(options.allowOperationalFields);
+  const preview = previewPendingProposals(db, { allowOperationalFields });
+  return applyPreviewWithSelections(db, dataDir, preview, options);
 }
 
 export interface CsvPatchUndoStatus {
@@ -1313,7 +1542,7 @@ export async function undoLastCsvPatch(
           publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?,
           tags = ?, format_size = ?, thickness_mm = ?, pages_count = ?,
           notes = ?, cabinet_id = ?, shelf_number = ?, status = ?, barcode_status = ?,
-          normalized_search = ?, ai_csv_checked_at = ?, updated_at = ?
+          normalized_search = ?, ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ?
          WHERE barcode = ?`,
         String(prev.title || ""),
         String(prev.titles_json || "[]"),
@@ -1339,6 +1568,7 @@ export async function undoLastCsvPatch(
         String(prev.status || "available"),
         String(prev.barcode_status || "assigned"),
         norm,
+        prev.ai_csv_status ? normalizeAiCsvStatus(prev.ai_csv_status, prev.ai_csv_checked_at) : (prev.ai_csv_checked_at ? "checked" : "unchecked"),
         prev.ai_csv_checked_at ? String(prev.ai_csv_checked_at) : null,
         restoredAt,
         bc
@@ -1348,6 +1578,10 @@ export async function undoLastCsvPatch(
         enqueueSyncOutbox(db, "book", String(active.sync_id), "upsert", { barcode: bc });
       }
       restoredCount++;
+    }
+
+    if ("prevPendingProposals" in meta && meta.prevPendingProposals && typeof meta.prevPendingProposals === "object") {
+      writePendingProposalsMap(db, meta.prevPendingProposals as PendingProposalsMap);
     }
 
     const updatedMeta = { ...meta, undoneAt: restoredAt };
@@ -1385,8 +1619,9 @@ export function getLastAiCsvExportBatchStatus(db: DbClient): {
   overflowTolerance: number;
   totalBarcodes: number;
   uncheckedCount: number;
+  pendingCount: number;
   checkedCount: number;
-  items: Array<{ barcode: string; title: string; setName: string; isChecked: boolean }>;
+  items: Array<{ barcode: string; title: string; setName: string; isChecked: boolean; aiCsvStatus: AiCsvStatus }>;
 } {
   const raw = db.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", "last_ai_csv_export_batch")?.value;
   if (!raw) {
@@ -1399,6 +1634,7 @@ export function getLastAiCsvExportBatchStatus(db: DbClient): {
       overflowTolerance: 30,
       totalBarcodes: 0,
       uncheckedCount: 0,
+      pendingCount: 0,
       checkedCount: 0,
       items: [],
     };
@@ -1418,33 +1654,38 @@ export function getLastAiCsvExportBatchStatus(db: DbClient): {
         overflowTolerance: parsed.overflowTolerance != null ? Number(parsed.overflowTolerance) : 30,
         totalBarcodes: 0,
         uncheckedCount: 0,
+        pendingCount: 0,
         checkedCount: 0,
         items: [],
       };
     }
 
     const placeholders = barcodes.map(() => "?").join(",");
-    const activeRows = db.all<{ barcode: string; title: string; set_name: string; ai_csv_checked_at: string | null }>(
-      `SELECT barcode, title, set_name, ai_csv_checked_at FROM books WHERE deleted_at IS NULL AND barcode IN (${placeholders})`,
+    const activeRows = db.all<{ barcode: string; title: string; set_name: string; ai_csv_status: string | null; ai_csv_checked_at: string | null }>(
+      `SELECT barcode, title, set_name, ai_csv_status, ai_csv_checked_at FROM books WHERE deleted_at IS NULL AND barcode IN (${placeholders})`,
       ...barcodes
     );
-    const rowMap = new Map<string, { title: string; setName: string; isChecked: boolean }>();
+    const rowMap = new Map<string, { title: string; setName: string; isChecked: boolean; aiCsvStatus: AiCsvStatus }>();
     for (const r of activeRows) {
+      const aiCsvStatus = resolveBookAiCsvStatus(r);
       rowMap.set(String(r.barcode).trim(), {
         title: String(r.title || ""),
         setName: String(r.set_name || ""),
-        isChecked: Boolean(r.ai_csv_checked_at && String(r.ai_csv_checked_at).trim()),
+        isChecked: aiCsvStatus === "checked",
+        aiCsvStatus,
       });
     }
 
-    const items: Array<{ barcode: string; title: string; setName: string; isChecked: boolean }> = [];
+    const items: Array<{ barcode: string; title: string; setName: string; isChecked: boolean; aiCsvStatus: AiCsvStatus }> = [];
     let uncheckedCount = 0;
+    let pendingCount = 0;
     let checkedCount = 0;
     for (const bc of barcodes) {
       const info = rowMap.get(bc);
       if (!info) continue;
       items.push({ barcode: bc, ...info });
-      if (info.isChecked) checkedCount++;
+      if (info.aiCsvStatus === "checked") checkedCount++;
+      else if (info.aiCsvStatus === "pending") pendingCount++;
       else uncheckedCount++;
     }
 
@@ -1457,6 +1698,7 @@ export function getLastAiCsvExportBatchStatus(db: DbClient): {
       overflowTolerance: parsed.overflowTolerance != null ? Number(parsed.overflowTolerance) : 30,
       totalBarcodes: items.length,
       uncheckedCount,
+      pendingCount,
       checkedCount,
       items,
     };
@@ -1470,6 +1712,7 @@ export function getLastAiCsvExportBatchStatus(db: DbClient): {
       overflowTolerance: 30,
       totalBarcodes: 0,
       uncheckedCount: 0,
+      pendingCount: 0,
       checkedCount: 0,
       items: [],
     };
@@ -1522,8 +1765,8 @@ export function markCleanBooksFromLastExportBatch(
   }
 
   const placeholders = targetSlice.map(() => "?").join(",");
-  const activeRows = db.all<{ barcode: string; sync_id: string | null; ai_csv_checked_at: string | null }>(
-    `SELECT barcode, sync_id, ai_csv_checked_at FROM books WHERE deleted_at IS NULL AND barcode IN (${placeholders})`,
+  const activeRows = db.all<{ barcode: string; sync_id: string | null; ai_csv_status: string | null; ai_csv_checked_at: string | null }>(
+    `SELECT barcode, sync_id, ai_csv_status, ai_csv_checked_at FROM books WHERE deleted_at IS NULL AND barcode IN (${placeholders})`,
     ...targetSlice
   );
   const activeByBarcode = new Map(activeRows.map((r) => [String(r.barcode).trim(), r]));
@@ -1533,7 +1776,7 @@ export function markCleanBooksFromLastExportBatch(
   for (const bc of targetSlice) {
     const row = activeByBarcode.get(bc);
     if (!row) continue;
-    if (row.ai_csv_checked_at && String(row.ai_csv_checked_at).trim()) {
+    if (resolveBookAiCsvStatus(row) !== "unchecked") {
       alreadyCheckedCount++;
     } else {
       toMarkRows.push({ barcode: bc, sync_id: row.sync_id ? String(row.sync_id) : null });
@@ -1558,10 +1801,13 @@ export function markCleanBooksFromLastExportBatch(
     db.transaction(() => {
       for (const item of toMarkRows) {
         const upd = db.run(
-          "UPDATE books SET ai_csv_checked_at = ?, updated_at = ? WHERE barcode = ? AND deleted_at IS NULL AND ai_csv_checked_at IS NULL",
+          "UPDATE books SET ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ? WHERE barcode = ? AND deleted_at IS NULL AND ai_csv_checked_at IS NULL AND COALESCE(ai_csv_status, ? ) = ?",
+          "checked",
           nowIso,
           nowIso,
-          item.barcode
+          item.barcode,
+          "unchecked",
+          "unchecked"
         );
         if (upd.changes > 0) {
           markedCount++;
@@ -1719,6 +1965,8 @@ export function registerCsvPatchRoutes(
         csvText,
         selectedBarcodes,
         selectedColumns,
+        selectedCellsByBarcode,
+        pendingReviewByBarcode,
         protectEmptyByColumn,
         allowOperationalFields,
       } = req.body || {};
@@ -1728,6 +1976,14 @@ export function registerCsvPatchRoutes(
       const result = applyCsvPatch(db, dataDir, csvText, {
         selectedBarcodes: Array.isArray(selectedBarcodes) ? selectedBarcodes : undefined,
         selectedColumns: Array.isArray(selectedColumns) ? selectedColumns : undefined,
+        selectedCellsByBarcode:
+          selectedCellsByBarcode && typeof selectedCellsByBarcode === "object" && !Array.isArray(selectedCellsByBarcode)
+            ? selectedCellsByBarcode
+            : undefined,
+        pendingReviewByBarcode:
+          pendingReviewByBarcode && typeof pendingReviewByBarcode === "object" && !Array.isArray(pendingReviewByBarcode)
+            ? pendingReviewByBarcode
+            : undefined,
         protectEmptyByColumn: protectEmptyByColumn && typeof protectEmptyByColumn === "object" ? protectEmptyByColumn : undefined,
         allowOperationalFields: Boolean(allowOperationalFields),
         onCatalogMutated,
