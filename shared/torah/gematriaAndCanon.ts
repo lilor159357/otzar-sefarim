@@ -1,0 +1,536 @@
+export interface VolumeNotationRule {
+  symbol: string;
+  rank: number;
+  label?: string;
+}
+
+export const GEMATRIYA_MAP: Record<string, number> = {
+  א: 1, ב: 2, ג: 3, ד: 4, ה: 5, ו: 6, ז: 7, ח: 8, ט: 9,
+  י: 10, כ: 20, ך: 20, ל: 30, מ: 40, ם: 40, נ: 50, ן: 50,
+  ס: 60, ע: 70, פ: 80, ף: 80, צ: 90, ץ: 90, ק: 100, ר: 200, ש: 300, ת: 400,
+};
+
+export function hebrewGematriya(str: string): number {
+  if (!str) return 0;
+  const clean = str.replace(/["'״׳\s]/g, "").trim();
+  if (!clean) return 0;
+  let sum = 0;
+  for (const ch of clean) {
+    if (GEMATRIYA_MAP[ch]) {
+      sum += GEMATRIYA_MAP[ch];
+    } else {
+      return 0;
+    }
+  }
+  return sum;
+}
+
+export function numberToHebrewGematriya(num: number): string {
+  if (!Number.isFinite(num) || num <= 0 || num > 999) return String(num);
+  const hundreds = ["", "ק", "ר", "ש", "ת", "תק", "תר", "תש", "תת", "תתק"];
+  const tens = ["", "י", "כ", "ל", "מ", "נ", "ס", "ע", "פ", "צ"];
+  const ones = ["", "א", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט"];
+  const h = Math.floor(num / 100);
+  const rem = num % 100;
+  if (rem === 15) return hundreds[h] + "טו";
+  if (rem === 16) return hundreds[h] + "טז";
+  const t = Math.floor(rem / 10);
+  const o = rem % 10;
+  return hundreds[h] + tens[t] + ones[o];
+}
+
+export function parseVolumeNotationRules(raw: unknown): VolumeNotationRule[] {
+  let list: unknown[] = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === "string" && raw.trim()) {
+    try {
+      const p = JSON.parse(raw);
+      if (Array.isArray(p)) list = p;
+    } catch {
+      return [];
+    }
+  }
+  const out: VolumeNotationRule[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const symbol = String(rec.symbol || "").trim();
+    const rank = Number(rec.rank);
+    const label = rec.label ? String(rec.label).trim() : undefined;
+    if (symbol && Number.isFinite(rank)) {
+      out.push({ symbol, rank, ...(label ? { label } : {}) });
+    }
+  }
+  out.sort((a, b) => b.symbol.length - a.symbol.length);
+  return out;
+}
+
+const ROMAN_MAP: Record<string, number> = { I: 1, V: 5, X: 10, L: 50, C: 100 };
+
+export function collapseDashesWithSpaces(input: string): string {
+  if (!/[-–—]/.test(input)) return input;
+  const parts = input.split(/[-–—]+/);
+  return parts
+    .map((part, idx) => {
+      let p = part;
+      if (idx > 0) p = p.trimStart();
+      if (idx < parts.length - 1) p = p.trimEnd();
+      return p;
+    })
+    .join("-");
+}
+
+export function parseRomanNumeral(raw: string): number {
+  let s = raw.trim().toUpperCase();
+  while (s.length > 0 && (s.endsWith(".") || s.endsWith(")") || s.endsWith("]"))) {
+    s = s.slice(0, -1);
+  }
+  if (!/^[IVXLC]{1,7}$/.test(s)) return 0;
+  let total = 0;
+  for (let i = 0; i < s.length; i++) {
+    const cur = ROMAN_MAP[s[i]] || 0;
+    const next = ROMAN_MAP[s[i + 1]] || 0;
+    if (!cur) return 0;
+    total += cur < next ? -cur : cur;
+  }
+  return total > 0 && total <= 100 ? total : 0;
+}
+
+export const TORAH_CANONICAL_ENTRIES: Array<[string, number]> = [
+  // 63 Masechtot (Mishnah / Shas) - checked BEFORE generic Seder names
+  // Seder Zeraim (10000 - 11999)
+  ["ברכות", 10010],
+  ["פאה", 10020],
+  ["דמאי", 10030],
+  ["כלאים", 10040],
+  ["כלאיים", 10040],
+  ["שביעית", 10050],
+  ["תרומות", 10060],
+  ["מעשר שני", 10080],
+  ["מעשרות", 10070],
+  ["חלה", 10090],
+  ["ערלה", 10100],
+  ["בכורים", 10110],
+  ["ביכורים", 10110],
+
+  // Seder Moed (12000 - 13999)
+  ["שבת", 12010],
+  ["עירובין", 12020],
+  ["ערובין", 12020],
+  ["פסחים", 12030],
+  ["שקלים", 12040],
+  ["יומא", 12050],
+  ["סוכה", 12060],
+  ["ביצה", 12070],
+  ["ראש השנה", 12080],
+  ["תענית", 12090],
+  ["מגילה", 12100],
+  ["מועד קטן", 12110],
+  ["חגיגה", 12120],
+
+  // Seder Nashim (14000 - 15999)
+  ["יבמות", 14010],
+  ["כתובות", 14020],
+  ["נדרים", 14030],
+  ["נזיר", 14040],
+  ["סוטה", 14050],
+  ["גיטין", 14060],
+  ["קידושין", 14070],
+
+  // Seder Nezikin (16000 - 17999)
+  ["בבא קמא", 16010],
+  ["בבא מציעא", 16020],
+  ["בבא בתרא", 16030],
+  ["סנהדרין", 16040],
+  ["מכות", 16050],
+  ["שבועות", 16060],
+  ["עדיות", 16070],
+  ["עדויות", 16070],
+  ["עבודה זרה", 16080],
+  ["פרקי אבות", 16090],
+  ["אבות", 16090],
+  ["הוריות", 16100],
+
+  // Seder Kodashim (18000 - 19999)
+  ["זבחים", 18010],
+  ["מנחות", 18020],
+  ["חולין", 18030],
+  ["בכורות", 18040],
+  ["ערכין", 18050],
+  ["תמורה", 18060],
+  ["כריתות", 18070],
+  ["מעילה", 18080],
+  ["תמיד", 18090],
+  ["מידות", 18100],
+  ["מדות", 18100],
+  ["קינים", 18110],
+  ["קנים", 18110],
+
+  // Seder Taharot (20000 - 21999)
+  ["כלים", 20010],
+  ["אהלות", 20020],
+  ["אוהלות", 20020],
+  ["נגעים", 20030],
+  ["פרה", 20040],
+  ["טהרות", 20050],
+  ["מקוואות", 20060],
+  ["מקואות", 20060],
+  ["נידה", 20070],
+  ["נדה", 20070],
+  ["מכשירין", 20080],
+  ["זבים", 20090],
+  ["טבול יום", 20100],
+  ["ידיים", 20110],
+  ["ידים", 20110],
+  ["עוקצין", 20120],
+  ["עוקצים", 20120],
+
+  // Generic Sedarim (only matched if no specific Masechet above matched)
+  ["סדר זרעים", 10000],
+  ["סדר מועד", 12000],
+  ["סדר נשים", 14000],
+  ["סדר נזיקין", 16000],
+  ["סדר קדשים", 18000],
+  ["סדר קודשים", 18000],
+  ["סדר טהרות", 20000],
+
+  // Tur / Shulchan Aruch (30000 - 30999)
+  ["אורח חיים", 30010],
+  ["אוח", 30010],
+  ["יורה דעה", 30020],
+  ["יוד", 30020],
+  ["אבן העזר", 30030],
+  ["אהע", 30030],
+  ["חושן משפט", 30040],
+  ["חומ", 30040],
+
+  // Rambam Mishneh Torah (40000 - 41999) - explicit "ספר ..." before bare Tanach/Seder names
+  ["ספר המדע", 40010],
+  ["ספר מדע", 40010],
+  ["המדע", 40010],
+  ["מדע", 40010],
+  ["ספר אהבה", 40020],
+  ["אהבה", 40020],
+  ["ספר זמנים", 40030],
+  ["זמנים", 40030],
+  ["ספר נשים", 40040],
+  ["ספר קדושה", 40050],
+  ["קדושה", 40050],
+  ["ספר הפלאה", 40060],
+  ["הפלאה", 40060],
+  ["ספר זרעים", 40070],
+  ["ספר עבודה", 40080],
+  ["עבודה", 40080],
+  ["ספר קרבנות", 40090],
+  ["קרבנות", 40090],
+  ["ספר טהרה", 40100],
+  ["טהרה", 40100],
+  ["ספר נזיקין", 40110],
+  ["ספר קניין", 40120],
+  ["ספר קנין", 40120],
+  ["קניין", 40120],
+  ["קנין", 40120],
+  ["ספר משפטים", 40130],
+  ["ספר שופטים", 40140],
+
+  // Chumashim & Parshiot (1000 - 1500)
+  ["פרשת בראשית", 1001],
+  ["פרשת נח", 1002],
+  ["לך לך", 1003],
+  ["וירא", 1004],
+  ["חיי שרה", 1005],
+  ["פרשת תולדות", 1006],
+  ["ויצא", 1007],
+  ["וישלח", 1008],
+  ["וישב", 1009],
+  ["מקץ", 1010],
+  ["ויגש", 1011],
+  ["ויחי", 1012],
+  ["בראשית", 1000],
+
+  ["פרשת שמות", 1101],
+  ["וארא", 1102],
+  ["פרשת בא", 1103],
+  ["בשלח", 1104],
+  ["יתרו", 1105],
+  ["פרשת משפטים", 1106],
+  ["פרשת תרומה", 1107],
+  ["תצוה", 1108],
+  ["תצווה", 1108],
+  ["כי תשא", 1109],
+  ["ויקהל", 1110],
+  ["פקודי", 1111],
+  ["שמות", 1100],
+
+  ["פרשת ויקרא", 1201],
+  ["פרשת צו", 1202],
+  ["שמיני", 1203],
+  ["תזריע", 1204],
+  ["מצורע", 1205],
+  ["אחרי מות", 1206],
+  ["קדושים", 1207],
+  ["אמור", 1208],
+  ["בהר", 1209],
+  ["בחוקותי", 1210],
+  ["בחקתי", 1210],
+  ["ויקרא", 1200],
+
+  ["פרשת במדבר", 1301],
+  ["נשא", 1302],
+  ["בהעלותך", 1303],
+  ["בהעלתך", 1303],
+  ["שלח לך", 1304],
+  ["פרשת שלח", 1304],
+  ["קורח", 1305],
+  ["קרח", 1305],
+  ["חוקת", 1306],
+  ["חקת", 1306],
+  ["בלק", 1307],
+  ["פינחס", 1308],
+  ["פנחס", 1308],
+  ["מטות", 1309],
+  ["מסעי", 1310],
+  ["במדבר", 1300],
+
+  ["פרשת דברים", 1401],
+  ["ואתחנן", 1402],
+  ["עקב", 1403],
+  ["ראה", 1404],
+  ["פרשת שופטים", 1405],
+  ["כי תצא", 1406],
+  ["כי תבוא", 1407],
+  ["כי תבא", 1407],
+  ["ניצבים", 1408],
+  ["נצבים", 1408],
+  ["וילך", 1409],
+  ["האזינו", 1410],
+  ["וזאת הברכה", 1411],
+  ["דברים", 1400],
+
+  ["משפטים", 40130],
+
+  // Nevi'im (2000 - 2999)
+  ["יהושע", 2010],
+  ["שופטים", 2020],
+  ["שמואל ב", 2040],
+  ["שמואל א", 2030],
+  ["שמואל", 2030],
+  ["מלכים ב", 2060],
+  ["מלכים א", 2050],
+  ["מלכים", 2050],
+  ["ישעיהו", 2070],
+  ["ישעיה", 2070],
+  ["ירמיהו", 2080],
+  ["ירמיה", 2080],
+  ["יחזקאל", 2090],
+  ["תרי עשר", 2100],
+  ["הושע", 2110],
+  ["יואל", 2120],
+  ["עמוס", 2130],
+  ["עובדיה", 2140],
+  ["יונה", 2150],
+  ["מיכה", 2160],
+  ["נחום", 2170],
+  ["חבקוק", 2180],
+  ["צפניה", 2190],
+  ["חגי", 2200],
+  ["זכריה", 2210],
+  ["מלאכי", 2220],
+
+  // Ketuvim (3000 - 3999)
+  ["תהילים", 3010],
+  ["תהלים", 3010],
+  ["משלי", 3020],
+  ["איוב", 3030],
+  ["חמש מגילות", 3040],
+  ["שיר השירים", 3050],
+  ["רות", 3060],
+  ["איכה", 3070],
+  ["קהלת", 3080],
+  ["אסתר", 3090],
+  ["דניאל", 3100],
+  ["עזרא", 3110],
+  ["נחמיה", 3120],
+  ["דברי הימים ב", 3140],
+  ["דברי הימים א", 3130],
+  ["דברי הימים", 3130],
+
+  // Back matter / Indices
+  ["מפתחות", 95010],
+  ["מפתח", 95010],
+  ["השלמה", 95020],
+  ["נספחים", 95030],
+];
+
+export function escapeRegExpCanon(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function normalizeCanonInput(raw: unknown): string {
+  return String(raw || "")
+    .replace(/[\u0591-\u05C7]/g, "")
+    .replace(/["'״׳]/g, "")
+    .replace(/[\-_\/\\.,:;!?()\[\]{}]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function torahSubSeriesRank(val: unknown): number {
+  const norm = normalizeCanonInput(val);
+  if (!norm) return 999999;
+  for (const [term, rank] of TORAH_CANONICAL_ENTRIES) {
+    const re = new RegExp(`(?:^|\\s)${escapeRegExpCanon(term)}(?=$|\\s)`);
+    if (re.test(norm)) {
+      return rank;
+    }
+  }
+  return 999999;
+}
+
+export function torahNaturalVolumeRank(val: unknown, customRules?: VolumeNotationRule[]): number {
+  if (!val) return 999999;
+  const s = String(val).trim();
+  if (!s) return 999999;
+
+  const stripped = s
+    .replace(/^(חלק|כרך|ספר|מסכת|ח['"״׳]|כ['"״׳])\s*/i, "")
+    .trim();
+
+  // 1. Custom user-defined notation rules take highest priority
+  if (customRules && customRules.length > 0) {
+    const lowerFull = s.toLowerCase();
+    const lowerStripped = stripped.toLowerCase();
+    for (const rule of customRules) {
+      const sym = rule.symbol.trim().toLowerCase();
+      if (!sym) continue;
+      if (lowerFull === sym || lowerStripped === sym) {
+        return rule.rank;
+      }
+    }
+    for (const rule of customRules) {
+      const sym = rule.symbol.trim().toLowerCase();
+      if (!sym) continue;
+      if (lowerStripped.includes(sym)) {
+        return rule.rank;
+      }
+    }
+  }
+
+  // 2. Repeated symbolic markers (*, **, •, ••, ★, ●, etc.)
+  const symbolRunMatch = stripped.match(/(\*+|•+|★+|✦+|●+|◆+|▪+|◊+)/);
+  if (symbolRunMatch) {
+    return symbolRunMatch[1].length;
+  }
+
+  // 3. Combined Hebrew letter + number (e.g., א-1, ב-2, א/1) -> fractional sub-rank
+  const hebNumMatch = stripped.match(/^([א-ת]{1,2})['"״׳]?[\s\-–—/]+(\d+)$/);
+  if (hebNumMatch) {
+    const g = hebrewGematriya(hebNumMatch[1]);
+    const n = Number.parseInt(hebNumMatch[2], 10);
+    if (g > 0 && Number.isFinite(n)) {
+      return g + Math.min(999, n) / 1000;
+    }
+  }
+
+  // 4. Roman numerals (standalone or after prefix)
+  const firstToken = stripped.split(/[\s\-–—]+/)[0] || "";
+  const romanVal = parseRomanNumeral(firstToken) || parseRomanNumeral(stripped);
+  if (romanVal > 0) {
+    return romanVal;
+  }
+
+  // 5. Canonical Torah / Shas / Tanach / Shulchan Aruch names (check before Gematriya so words like בראשית/שבת are not summed as numbers)
+  const canonRank = torahSubSeriesRank(stripped);
+  if (canonRank < 999999) {
+    // Check if there is also a trailing volume number or Hebrew letter (e.g., "בראשית / חלק א׳" vs "בראשית / חלק ב׳")
+    const tailMatch = stripped.match(/(?:חלק|כרך|ספר)\s*([א-ת]{1,2}|\d+)['"״׳]?\s*$/);
+    if (tailMatch) {
+      const subNum = /^\d+$/.test(tailMatch[1]) ? Number.parseInt(tailMatch[1], 10) : hebrewGematriya(tailMatch[1]);
+      if (subNum > 0) {
+        return 100000 + canonRank + Math.min(999, subNum) / 1000;
+      }
+    }
+    const strippedTrimEnd = stripped.trimEnd();
+    let digitStart = strippedTrimEnd.length;
+    while (digitStart > 0 && strippedTrimEnd[digitStart - 1] >= "0" && strippedTrimEnd[digitStart - 1] <= "9") {
+      digitStart--;
+    }
+    const digitTailStr = strippedTrimEnd.slice(digitStart);
+    if (digitTailStr) {
+      const subNum = Number.parseInt(digitTailStr, 10);
+      if (subNum > 0) {
+        return 100000 + canonRank + Math.min(999, subNum) / 1000;
+      }
+    }
+    return 100000 + canonRank;
+  }
+
+  // 6. Arabic digits
+  const numMatch = stripped.match(/\d+/);
+  if (numMatch) {
+    return Number.parseInt(numMatch[0], 10);
+  }
+
+  // 7. Hebrew Gematriya token
+  const g = hebrewGematriya(firstToken);
+  if (g > 0) {
+    return g;
+  }
+
+  return 999999;
+}
+
+export function torahNaturalVolumeSort(
+  a: unknown,
+  b: unknown,
+  customRules?: VolumeNotationRule[]
+): number {
+  const ra = torahNaturalVolumeRank(a, customRules);
+  const rb = torahNaturalVolumeRank(b, customRules);
+  if (ra !== rb) return ra - rb;
+  return String(a || "").localeCompare(String(b || ""), "he");
+}
+
+export function extractVolumeNumberIndex(
+  volume: string | undefined | null,
+  setGlobalNumber?: number | null
+): number | null {
+  const s = String(volume || "").trim();
+  if (s) {
+    const cleaned = s
+      .replace(/^(כרך|חלק|ספר|כ['"״׳]|ח['"״׳])\s+/i, "")
+      .replace(/["'״׳]/g, "")
+      .trim();
+    // Avoid matching full tractate / Chumash names as volume numbers
+    const hasPrefix = /^(כרך|חלק|ספר|כ['"״׳]|ח['"״׳])\s+/i.test(s);
+    if (/^\d{1,3}$/.test(cleaned)) {
+      const n = Number.parseInt(cleaned, 10);
+      if (n > 0 && n <= 200) return n;
+    }
+    const roman = parseRomanNumeral(cleaned);
+    if (roman > 0 && roman <= 100) return roman;
+    // Only interpret Hebrew letters as a volume number if <= 3 letters AND (hasPrefix or single/2-letter gematria <= 60)
+    if (/^[א-ת]{1,3}$/.test(cleaned)) {
+      const g = hebrewGematriya(cleaned);
+      if (g > 0 && (hasPrefix || g <= 60) && torahSubSeriesRank(cleaned) === 999999) {
+        return g;
+      }
+    }
+    // Check explicit trailing volume number after dash e.g. "בראשית / חלק א'" or "מסכת שבת - כרך ג'"
+    const tail = s.match(/(?:כרך|חלק|ספר)\s+([א-ת]{1,3}['"״׳]?|\d{1,3})\s*$/);
+    if (tail) {
+      const tok = tail[1].replace(/["'״׳]/g, "");
+      if (/^\d+$/.test(tok)) {
+        const n = Number.parseInt(tok, 10);
+        if (n > 0 && n <= 200) return n;
+      }
+      const g = hebrewGematriya(tok);
+      if (g > 0 && g <= 100) return g;
+    }
+  }
+  if (setGlobalNumber != null && Number.isFinite(Number(setGlobalNumber)) && Number(setGlobalNumber) > 0 && Number(setGlobalNumber) <= 200) {
+    return Math.round(Number(setGlobalNumber));
+  }
+  return null;
+}
