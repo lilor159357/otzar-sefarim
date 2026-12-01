@@ -32,6 +32,7 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import type { DbClient } from "../db/adapter.ts";
+import { parseTagsSafe } from "../../shared/torah/tags.ts";
 import {
   joinAuthorsDisplay,
   normalizeAuthorsList,
@@ -392,15 +393,7 @@ function isNetworkOfflineError(err: unknown): boolean {
 }
 
 function parseTagsArray(raw: unknown): string[] {
-  if (Array.isArray(raw)) return raw.map((t) => String(t).trim()).filter(Boolean);
-  if (typeof raw === "string") {
-    try {
-      const p = JSON.parse(raw);
-      if (Array.isArray(p)) return p.map((t) => String(t).trim()).filter(Boolean);
-    } catch {}
-    return raw.split(",").map((t) => t.trim()).filter(Boolean);
-  }
-  return [];
+  return parseTagsSafe(raw);
 }
 
 export function reconcileNextBarcodeFromBooks(db: DbClient, minimumNext = 100001): number {

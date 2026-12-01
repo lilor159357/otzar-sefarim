@@ -1,5 +1,6 @@
 import type { Express } from "express";
 import type { DbClient } from "../db/adapter.ts";
+import { parseTagsSafe } from "../../shared/torah/tags.ts";
 import { requireAdmin } from "../auth/adminAuth.ts";
 import { buildNormalizedBookSearch, enqueueSyncOutbox, newSyncId, normalizeHebrewText } from "../db/schema.ts";
 import {
@@ -121,12 +122,7 @@ function normalizePublisherOrCategoryKey(val: string, field: "publisher" | "cate
 }
 
 function parseTagsForSearch(raw: string | null): string {
-  if (!raw) return "";
-  try {
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed.map((t) => String(t || "").trim()).filter(Boolean).join(" ");
-  } catch {}
-  return String(raw).trim();
+  return parseTagsSafe(raw).join(" ");
 }
 
 function scanFieldValues(db: DbClient, field: NormalizationField): Map<string, number> {

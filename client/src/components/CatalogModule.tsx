@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { FORMAT_SIZE_OPTIONS, type AiQueueItem, type CabinetRow, type VolumeNotationRule } from "../types.ts";
 import { RecycleBinModal } from "./RecycleBinModal.tsx";
+import { filterSharedSetTags, joinTagsDisplay, parseTagsSafe } from "../../../shared/torah/tags.ts";
 import { getAdminToken } from "../lib/adminSession.ts";
 import { AutocompleteInput } from "./AutocompleteInput.tsx";
 import { AuthorsArrayInput } from "./AuthorsArrayInput.tsx";
@@ -485,10 +486,10 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
           if (d.format_size) setRevFormatSize((prev) => prev.trim() || d.format_size);
           // Never silently overwrite revCabinetId or revShelf!
           if (Array.isArray(d.tags) && d.tags.length > 0) {
-            setRevTags((prev) => {
-              const cur = prev.split(",").map((x) => x.trim()).filter(Boolean);
-              return Array.from(new Set([...d.tags, ...cur])).filter(Boolean).join(", ");
-            });
+            const sharedPulled = filterSharedSetTags(d.tags, { setName: d.set_name || revSetName, targetSubSeries: revSubSeries });
+            if (sharedPulled.length > 0) {
+              setRevTags((prev) => joinTagsDisplay([...sharedPulled, ...parseTagsSafe(prev)]));
+            }
           }
         } else {
           setRevExistingSet(null);
@@ -542,10 +543,10 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
       if (d.shelf_number) setShelfNumber(Number(d.shelf_number));
     }
     if (Array.isArray(d.tags) && d.tags.length > 0) {
-      setTagsText((prev) => {
-        const cur = prev.split(",").map((x: any) => String(x).trim()).filter(Boolean);
-        return Array.from(new Set([...d.tags, ...cur])).filter(Boolean).join(", ");
-      });
+      const sharedPulled = filterSharedSetTags(d.tags, { setName: d.set_name || setName, targetSubSeries: subSeries });
+      if (sharedPulled.length > 0) {
+        setTagsText((prev) => joinTagsDisplay([...sharedPulled, ...parseTagsSafe(prev)]));
+      }
     }
     const derived = deriveTitleFromSetTemplate({
       setName: d.set_name,
@@ -737,7 +738,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
     const exCats = Array.isArray(ex?.categories) && ex.categories.length > 0 ? normalizeCategoriesList(ex.categories) : (ex?.category ? [String(ex.category)] : ["הלכה"]);
     setRevCategories(exCats.length > 0 ? exCats : ["הלכה"]);
     setRevCategory(exCats[0] || ex?.category || "הלכה");
-    setRevTags(Array.isArray(ex?.tags) ? ex.tags.join(", ") : "");
+    setRevTags(joinTagsDisplay(ex?.tags));
     setRevFormatSize((ex as any)?.format_size || (rawVols.find((v: any) => v?.format_size) as any)?.format_size || "");
     setRevThicknessMm("");
     setRevPagesCount("");
@@ -884,10 +885,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
           edition: edition.trim(),
           category: categories.length > 0 && categories[0].trim() ? categories[0].trim() : category.trim(),
           categories: normalizeCategoriesList(categories.length > 0 && categories[0].trim() ? categories : [category.trim()]),
-          tags: tagsText
-            .split(",")
-            .map((t) => t.trim())
-            .filter(Boolean),
+          tags: parseTagsSafe(tagsText),
           format_size: formatSize.trim(),
           thickness_mm: thicknessMm.trim() ? Number(thicknessMm) : null,
           pages_count: pagesCount.trim() ? Number(pagesCount) : null,
@@ -907,6 +905,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
       setCopiesCount(1);
       if (keepForNextVolume) {
         const nextSuggested = suggestNextVolume(volume);
+        setTagsText((prev) => joinTagsDisplay(filterSharedSetTags(prev, { setName: setName.trim(), allSubSeriesInSet: subSeries.trim() ? [subSeries.trim()] : [] })));
         setVolume("");
         setNextVolSuggestion(nextSuggested);
         setTimeout(() => volumeRef.current?.focus(), 40);
@@ -1206,7 +1205,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
           format_size: revFormatSize.trim(),
           edition: revEdition.trim(),
           pub_year: revPubYear.trim(),
-          tags: revTags.split(",").map((x) => x.trim()).filter(Boolean),
+          tags: filterSharedSetTags(revTags, { setName: revSetName.trim(), targetSubSeries: revSubSeries.trim() }),
         }),
       });
       const data = await res.json();
@@ -1254,10 +1253,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
           edition: revEdition.trim(),
           category: revCategories.length > 0 && revCategories[0].trim() ? revCategories[0].trim() : revCategory.trim(),
           categories: normalizeCategoriesList(revCategories.length > 0 && revCategories[0].trim() ? revCategories : [revCategory.trim()]),
-          tags: revTags
-            .split(",")
-            .map((t) => t.trim())
-            .filter(Boolean),
+          tags: parseTagsSafe(revTags),
           format_size: revFormatSize.trim(),
           thickness_mm: revThicknessMm.trim() ? Number(revThicknessMm) : null,
           pages_count: revPagesCount.trim() ? Number(revPagesCount) : null,
@@ -1293,10 +1289,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
         if (revSyncFields.notes) syncPayloadFields.notes = revNotes.trim();
         if (revSyncFields.status) syncPayloadFields.status = revStatus;
         if (revSyncFields.tags) {
-          syncPayloadFields.tags = revTags
-            .split(",")
-            .map((t) => t.trim())
-            .filter(Boolean);
+          syncPayloadFields.tags = filterSharedSetTags(revTags, { setName: revSetName.trim(), allSubSeriesInSet: revSubSeries.trim() ? [revSubSeries.trim()] : [] });
         }
         if (revSyncFields.location) {
           syncPayloadFields.cabinet_id = revCabinetId ? Number(revCabinetId) : null;

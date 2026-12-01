@@ -40,6 +40,8 @@ import {
 
   Trash2,
 
+  FileSpreadsheet,
+
 } from "lucide-react";
 
 import type {
@@ -133,6 +135,8 @@ interface SearchModuleProps {
 
   isAdmin?: boolean;
 
+  onOpenSmartCsv?: (filteredBarcodes: string[]) => void;
+
   onReload: () => Promise<void>;
 
 }
@@ -178,6 +182,8 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
   semanticNotice,
 
   isAdmin = false,
+
+  onOpenSmartCsv,
 
   onReload,
 
@@ -1436,6 +1442,28 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
             )}
 
           </button>
+
+          {isAdmin && onOpenSmartCsv && (
+
+            <button
+
+              type="button"
+
+              onClick={() => onOpenSmartCsv(displayBooks.map((b) => b.barcode))}
+
+              title="ייצוא חכם ל-AI וייבוא עדכוני CSV מתוך תוצאות החיפוש הנוכחיות"
+
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text)] hover:border-[var(--otzar-accent)] cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
+
+            >
+
+              <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--otzar-accent)]" />
+
+              <span>{t("settings.smartCsvSearchQuickButton")} ({displayBooks.length})</span>
+
+            </button>
+
+          )}
 
           {isAdmin && (
 

@@ -36,6 +36,7 @@ import { AiSettingsPanel } from "./components/AiSettingsPanel.tsx";
 import { FirebaseSyncPanel } from "./components/FirebaseSyncPanel.tsx";
 import { SetupTransferPanel } from "./components/SetupTransferPanel.tsx";
 import { NormalizationCenterPanel } from "./components/NormalizationCenterPanel.tsx";
+import { SmartCsvPatchPanel } from "./components/SmartCsvPatchPanel.tsx";
 import { UpdaterPanel } from "./components/UpdaterPanel.tsx";
 import { StringsEditorPanel } from "./components/StringsEditorPanel.tsx";
 import { useStrings } from "./lib/stringsContext.tsx";
@@ -97,6 +98,8 @@ export default function App() {
   const [newVolLabel, setNewVolLabel] = useState("");
   const [volumeRulesSaveMsg, setVolumeRulesSaveMsg] = useState<string | null>(null);
   const [testVolInput, setTestVolInput] = useState("");
+  const [smartCsvFilteredBarcodes, setSmartCsvFilteredBarcodes] = useState<string[] | null>(null);
+  const [smartCsvFocusNonce, setSmartCsvFocusNonce] = useState(0);
 
   const roomDimensions: RoomDimensions | undefined = settings.room_dimensions;
   const volumeNotationRules: VolumeNotationRule[] = React.useMemo(() => {
@@ -607,6 +610,13 @@ export default function App() {
                 }}
                 semanticNotice={semanticNotice}
                 isAdmin={isAdmin}
+                onOpenSmartCsv={(barcodes) => {
+                  setSmartCsvFilteredBarcodes(barcodes);
+                  setSmartCsvFocusNonce((n) => n + 1);
+                  setActiveTab("admin");
+                  setAdminSubTab("settings");
+                  setSettingsTab("maintenance");
+                }}
                 onReload={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
               />
             </div>
@@ -1151,6 +1161,11 @@ export default function App() {
                   {/* TAB 6: MAINTENANCE & RESET */}
                   {settingsTab === "maintenance" && (
                     <div className="space-y-5 max-w-5xl">
+                      <SmartCsvPatchPanel
+                        initialFilteredBarcodes={smartCsvFilteredBarcodes}
+                        focusNonce={smartCsvFocusNonce}
+                        onCatalogUpdated={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
+                      />
                       <NormalizationCenterPanel
                         onCatalogUpdated={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
                       />

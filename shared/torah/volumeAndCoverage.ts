@@ -123,7 +123,7 @@ export function parseRomanNumeral(raw: string): number {
   return total > 0 && total <= 100 ? total : 0;
 }
 
-const TORAH_CANONICAL_ENTRIES: Array<[string, number]> = [
+export const TORAH_CANONICAL_ENTRIES: Array<[string, number]> = [
   // 63 Masechtot (Mishnah / Shas) - checked BEFORE generic Seder names
   // Seder Zeraim (10000 - 11999)
   ["ברכות", 10010],

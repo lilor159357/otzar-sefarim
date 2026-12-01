@@ -33,8 +33,10 @@ import { registerCirculationRoutes } from "./routes/circulation.ts";
 import { registerCatalogAiRoutes } from "./routes/catalogAi.ts";
 import { registerLabelsAndAdminRoutes } from "./routes/labelsAndAdmin.ts";
 import { registerNormalizationRoutes } from "./routes/normalization.ts";
+import { registerCsvPatchRoutes } from "./routes/csvPatch.ts";
 import { registerSyncRoutes } from "./routes/sync.ts";
 import { registerStringsRoutes } from "./routes/strings.ts";
+import { computeSharedSetTags, parseTagsSafe } from "../shared/torah/tags.ts";
 import { DesktopStringsStore } from "./strings/stringsStore.ts";
 import type { StringsTranslateFn } from "../shared/strings/engine.ts";
 import type { UpdaterSplashStrings } from "../electron/updaterSplash.ts";
@@ -110,15 +112,7 @@ function findFreePort(startPort: number): Promise<number> {
 }
 
 function parseTags(raw: unknown): string[] {
-  if (Array.isArray(raw)) return raw.map((t) => String(t).trim()).filter(Boolean);
-  if (typeof raw === "string") {
-    try {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed.map((t) => String(t).trim()).filter(Boolean);
-    } catch {}
-    return raw.split(",").map((t) => t.trim()).filter(Boolean);
-  }
-  return [];
+  return parseTagsSafe(raw);
 }
 
 export async function startOtzarServer(options: OtzarServerOptions = {}): Promise<StartedOtzarServer> {
@@ -1425,10 +1419,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
     });
     const format_size = pickFrequent("format_size");
 
-    const allTags = new Set<string>();
-    for (const r of rows) {
-      for (const t of parseTags(r.tags)) allTags.add(t);
-    }
+    const sharedSetTags = computeSharedSetTags(rows, setName);
 
     const latestBook = rows[rows.length - 1];
     const dominantCoverageUnit = inferDominantCoverageUnit(rows.map((r) => String(r.coverage_range || "")));
@@ -1454,7 +1445,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
         category: setCategories[0] || category,
         categories: setCategories,
         format_size,
-        tags: Array.from(allTags),
+        tags: sharedSetTags,
         cabinet_id: latestBook.cabinet_id ? Number(latestBook.cabinet_id) : null,
         shelf_number: latestBook.shelf_number ? Number(latestBook.shelf_number) : null,
         dominantCoverageUnit,
@@ -1904,6 +1895,7 @@ function readIgnoredMissingSet(db: DbClient): Set<string> {
   // Stage 5: A4 Barcode PDF Labels, Backup/Export & Admin PIN Auth
   registerLabelsAndAdminRoutes(app, db, DATA_DIR, stringsStore.t);
   registerNormalizationRoutes(app, db, () => syncService?.notifyLocalMutation());
+  registerCsvPatchRoutes(app, db, DATA_DIR, () => syncService?.notifyLocalMutation(), stringsStore.t);
 
   // Stage 6: Auto-Update & GitHub Sync
   const updaterHooks: UpdaterRestartHooks = {};

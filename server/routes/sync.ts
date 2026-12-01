@@ -3,6 +3,7 @@ import type { DbClient } from "../db/adapter.ts";
 import { isAdminRequest, requireAdmin } from "../auth/adminAuth.ts";
 import { buildNormalizedBookSearch, enqueueSyncOutbox, newSyncId } from "../db/schema.ts";
 import { resolveBookAuthors, resolveBookCategories, resolveBookTitles } from "../../shared/torah/volumeAndCoverage.ts";
+import { parseTagsSafe } from "../../shared/torah/tags.ts";
 import { FIRESTORE_RULES_TEMPLATE, type OtzarFirebaseSyncService } from "../sync/firebaseSync.ts";
 import { fallbackT, type StringsTranslateFn } from "../../shared/strings/engine.ts";
 import {
@@ -13,17 +14,7 @@ import {
   importEncryptedSetupBundle,
 } from "../sync/setupBundle.ts";
 
-function parseTagsSafe(raw: unknown): string[] {
-  if (Array.isArray(raw)) return raw.map((t) => String(t).trim()).filter(Boolean);
-  if (typeof raw === "string") {
-    try {
-      const p = JSON.parse(raw);
-      if (Array.isArray(p)) return p.map((t) => String(t).trim()).filter(Boolean);
-    } catch {}
-    return raw.split(",").map((t) => t.trim()).filter(Boolean);
-  }
-  return [];
-}
+// Tag parsing centralized in shared/torah/tags.ts (parseTagsSafe)
 
 export function registerSyncRoutes(app: Express, db: DbClient, syncService: OtzarFirebaseSyncService, t: StringsTranslateFn = fallbackT) {
   app.post("/api/bug-report", async (req, res) => {

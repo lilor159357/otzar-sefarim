@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import type { DbClient } from "../db/adapter.ts";
+import { parseTagsSafe } from "../../shared/torah/tags.ts";
 import {
   dedupeRedundantTitles,
   joinAuthorsDisplay,
@@ -1016,9 +1017,7 @@ export async function analyzeBookCoverImage(
     category: primaryCategory,
     categories: normalizedCategories.length > 0 ? normalizedCategories : [primaryCategory],
     notes: String(parsed.notes || "").trim(),
-    tags: Array.isArray(parsed.tags)
-      ? parsed.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 12)
-      : [],
+    tags: parseTagsSafe(parsed.tags).slice(0, 12),
   };
 }
 
@@ -1234,7 +1233,7 @@ export async function analyzeShelfSetImages(
     category: primarySetCategory,
     categories: setCategories.length > 0 ? setCategories : [primarySetCategory],
     notes: String(parsed.notes || "").trim(),
-    tags: Array.isArray(parsed.tags) ? parsed.tags.map((t) => String(t).trim()).filter(Boolean) : [],
+    tags: parseTagsSafe(parsed.tags),
     volumes: mappedVolumes.map((v) => ({
       ...v,
       volume: shouldSuppressSingleVolumeLabel(v, combinedSiblings) ? "" : v.volume,
@@ -1472,7 +1471,7 @@ ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPromp
     category: rePrimaryCategory,
     categories: reCategories.length > 0 ? reCategories : [rePrimaryCategory],
     notes: String(parsed.notes || "").trim(),
-    tags: Array.isArray(parsed.tags) ? parsed.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 12) : [],
+    tags: parseTagsSafe(parsed.tags).slice(0, 12),
   };
 }
 
@@ -1687,7 +1686,7 @@ export async function enrichBookWithGoogleSearch(
       pub_year: parsed.pub_year ? String(parsed.pub_year).trim() : undefined,
       description: parsed.description ? String(parsed.description).trim() : undefined,
       category: parsed.category ? String(parsed.category).trim() : undefined,
-      tags: Array.isArray(parsed.tags) ? parsed.tags.map((t: any) => String(t).trim()).filter(Boolean).slice(0, 8) : undefined,
+      tags: Array.isArray(parsed.tags) ? parseTagsSafe(parsed.tags).slice(0, 8) : undefined,
     };
   } catch (err: any) {
     console.warn("[enrichBookWithGoogleSearch] Google search enrichment skipped safely:", err?.message || err);

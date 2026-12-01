@@ -27,6 +27,7 @@ import {
   Copy,
 } from "lucide-react";
 import { SetPatternBuilderModal, type PatternTargetField } from "./SetPatternBuilderModal.tsx";
+import { filterSharedSetTags, joinTagsDisplay, parseTagsSafe } from "../../../shared/torah/tags.ts";
 import { SetDisplayLayoutModal } from "./BookDisplayLayoutEditor.tsx";
 import type {
   BookRow,
@@ -427,10 +428,10 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           if (d.shelf_number) setShelfNumber(Number(d.shelf_number));
         }
         if (Array.isArray(d.tags) && d.tags.length > 0) {
-          setTagsText((prev) => {
-            const cur = prev.split(",").map((x) => x.trim()).filter(Boolean);
-            return Array.from(new Set([...d.tags, ...cur])).filter(Boolean).join(", ");
-          });
+          const sharedPulled = filterSharedSetTags(d.tags, { setName: d.set_name || q, targetSubSeries: subSeries });
+          if (sharedPulled.length > 0) {
+            setTagsText((prev) => joinTagsDisplay([...sharedPulled, ...parseTagsSafe(prev)]));
+          }
         }
         const derived = deriveTitleFromSetTemplate({
           setName: q,
@@ -648,10 +649,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         edition: edition.trim(),
         category: cleanCategories[0] || "",
         categories: cleanCategories,
-        tags: tagsText
-          .split(",")
-          .map((t) => t.trim())
-          .filter(Boolean),
+        tags: parseTagsSafe(tagsText),
         format_size: formatSize.trim(),
         thickness_mm: thicknessMm.trim() ? Number(thicknessMm) : null,
         pages_count: pagesCount.trim() ? Number(pagesCount) : null,
@@ -696,7 +694,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         if (syncFields.notes) syncPayloadFields.notes = notes.trim();
         if (syncFields.status) syncPayloadFields.status = isCloneMode && status === "borrowed" ? "available" : status;
         if (syncFields.tags) {
-          syncPayloadFields.tags = tagsText.split(",").map((t) => t.trim()).filter(Boolean);
+          syncPayloadFields.tags = filterSharedSetTags(tagsText, { setName: setName.trim(), allSubSeriesInSet: subSeries.trim() ? [subSeries.trim()] : [] });
         }
         if (syncFields.location) {
           syncPayloadFields.cabinet_id = cabinetId ? Number(cabinetId) : null;

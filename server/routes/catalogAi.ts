@@ -27,6 +27,7 @@ import {
   type ExtractedShelfSet,
 } from "../ai/geminiService.ts";
 import { findAuthorityMatch } from "../search/torahAuthority.ts";
+import { computeSharedSetTags, filterSharedSetTags, parseTagsSafe } from "../../shared/torah/tags.ts";
 import {
   compareSetBooks,
   computeMissingSetSlots,
@@ -178,15 +179,7 @@ function sleep(ms: number) {
 }
 
 function parseTags(raw: unknown): string[] {
-  if (Array.isArray(raw)) return raw.map((t) => String(t).trim()).filter(Boolean);
-  if (typeof raw === "string") {
-    try {
-      const p = JSON.parse(raw);
-      if (Array.isArray(p)) return p.map((t) => String(t).trim()).filter(Boolean);
-    } catch {}
-    return raw.split(",").map((t) => t.trim()).filter(Boolean);
-  }
-  return [];
+  return parseTagsSafe(raw);
 }
 
 function detectMimeFromExt(filePath: string): string {
@@ -341,8 +334,9 @@ function lookupExistingSetContext(
     volume: string;
     coverage_range: string;
     set_global_number: number | null;
+    tags: string;
   }>(
-    "SELECT title, sub_series, volume, coverage_range, set_global_number FROM books WHERE LOWER(set_name) = LOWER(?) AND deleted_at IS NULL ORDER BY updated_at DESC",
+    "SELECT title, sub_series, volume, coverage_range, set_global_number, tags FROM books WHERE LOWER(set_name) = LOWER(?) AND deleted_at IS NULL ORDER BY updated_at DESC",
     canonicalSetName
   );
   const seen = new Set<string>();
@@ -392,7 +386,7 @@ function lookupExistingSetContext(
     edition: String(row.edition || "").trim(),
     category: ctxCategories[0] || String(row.category || "").trim(),
     categories: ctxCategories,
-    tags: parseTags(row.tags),
+    tags: computeSharedSetTags(sampleRows, canonicalSetName),
     cabinet_id: (row as any).cabinet_id ? Number((row as any).cabinet_id) : null,
     shelf_number: typeof (row as any).shelf_number === "number" ? Number((row as any).shelf_number) : null,
     dominantCoverageUnit,
@@ -842,8 +836,12 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
                 extracted.categories = fbCats;
                 extracted.category = fbCats[0] || "";
               }
-              // Smart Tag Merge
-              extracted.tags = Array.from(new Set([...(resolvedSetCtx.tags || []), ...(extracted.tags || [])])).filter(Boolean);
+              // Smart Tag Merge (shared set tags only — never bleed tractate/sub-series tags across volumes)
+              const sharedCtxTags = filterSharedSetTags(resolvedSetCtx.tags || [], {
+                setName: String(extracted.set_name || resolvedSetCtx.set_name || ""),
+                targetSubSeries: String(extracted.sub_series || ""),
+              });
+              extracted.tags = parseTagsSafe([...sharedCtxTags, ...parseTagsSafe(extracted.tags)]);
               if (resolvedSetCtx.cabinet_id && !nextItem.default_cabinet_id) {
                 (extracted as any)._cabinet_id = resolvedSetCtx.cabinet_id;
               }
@@ -1447,8 +1445,12 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         if (edition !== undefined) ext.edition = String(edition).trim();
         if (pub_year !== undefined) ext.pub_year = String(pub_year).trim();
         if (Array.isArray(tags)) {
-          const existingTags = Array.isArray(ext.tags) ? ext.tags : [];
-          ext.tags = Array.from(new Set([...existingTags, ...tags.map((x: any) => String(x).trim()).filter(Boolean)]));
+          const existingTags = parseTags(ext.tags);
+          const sharedBatchTags = filterSharedSetTags(tags, {
+            setName: String(set_name ?? ext.set_name ?? ""),
+            targetSubSeries: String(ext.sub_series ?? ""),
+          });
+          ext.tags = parseTagsSafe([...existingTags, ...sharedBatchTags]);
         }
         ext._batch_override = {
           set_name: set_name !== undefined ? String(set_name).trim() : undefined,
@@ -1460,7 +1462,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           category: batchCategoriesResolved !== undefined ? (batchCategoriesResolved[0] || "") : undefined,
           format_size: format_size !== undefined ? String(format_size).trim() : undefined,
           edition: edition !== undefined ? String(edition).trim() : undefined,
-          tags: Array.isArray(tags) ? tags : undefined,
+          tags: Array.isArray(tags) ? filterSharedSetTags(tags, { setName: set_name !== undefined ? String(set_name).trim() : undefined }) : undefined,
         };
 
         db.run(
@@ -2565,9 +2567,9 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
     }
     if ("cabinet_id" in rawFields) allowed.cabinet_id = rawFields.cabinet_id ? Number(rawFields.cabinet_id) : null;
     if ("shelf_number" in rawFields) allowed.shelf_number = rawFields.shelf_number ? Math.max(1, Number(rawFields.shelf_number)) : 1;
-    const incomingTags = "tags" in rawFields ? parseTags(rawFields.tags) : null;
+    const rawIncomingTags = "tags" in rawFields ? parseTags(rawFields.tags) : null;
 
-    if (Object.keys(allowed).length === 0 && incomingTags === null) {
+    if (Object.keys(allowed).length === 0 && rawIncomingTags === null) {
       return res.json({ ok: true, updatedBooks: 0, updatedQueue: 0 });
     }
 
@@ -2580,6 +2582,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         "SELECT * FROM books WHERE set_name = ? AND deleted_at IS NULL",
         setName
       );
+      const allSubSeriesInSet = Array.from(new Set(books.map((r) => String(r.sub_series || "").trim()).filter(Boolean)));
+      const incomingTags = rawIncomingTags !== null ? filterSharedSetTags(rawIncomingTags, { setName, allSubSeriesInSet }) : null;
       for (const b of books) {
         if (excludeBarcode && b.barcode === excludeBarcode) continue;
         const nextSubSeries = "sub_series" in allowed ? allowed.sub_series : String(b.sub_series || "");
@@ -2681,7 +2685,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           if ("status" in allowed) ex.status = allowed.status;
           if (incomingTags !== null) {
             const curTags = parseTags(ex.tags);
-            ex.tags = Array.from(new Set([...curTags, ...incomingTags])).filter(Boolean);
+            ex.tags = parseTagsSafe([...curTags, ...incomingTags]);
           }
           const nextCab = "cabinet_id" in allowed ? allowed.cabinet_id : q.default_cabinet_id;
           const nextShelf = "shelf_number" in allowed ? allowed.shelf_number : q.default_shelf_number;
