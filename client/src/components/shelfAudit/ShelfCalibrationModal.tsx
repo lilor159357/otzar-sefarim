@@ -41,7 +41,6 @@ interface CaliperAnchorEntry {
 }
 
 interface LiveShelfBook {
-  id: number;
   sync_id: string | null;
   barcode: string;
   title: string;
@@ -106,6 +105,55 @@ interface ShelfCalibrationModalProps {
 
 type MarkerTool = "walls" | "standing" | "caliper" | "lying_stack";
 type ScaleSourceMode = "walls" | "caliper";
+
+async function readJsonSafe(res: Response, fallbackError: string): Promise<any> {
+  const raw = await res.text();
+  if (!raw.trim()) {
+    if (!res.ok) throw new Error(`${fallbackError} (קוד ${res.status})`);
+    return {};
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    const cleanSnippet = raw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+    throw new Error(
+      cleanSnippet && !/^<!doctype/i.test(raw.trim())
+        ? `${fallbackError}: ${cleanSnippet}`
+        : `${fallbackError} (תגובה לא תקינה מהשרת, קוד ${res.status})`
+    );
+  }
+}
+
+async function encodeAuditUploadImage(file: File): Promise<string> {
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const rd = new FileReader();
+    rd.onload = () => resolve(String(rd.result || ""));
+    rd.onerror = () => reject(new Error("קריאת הקובץ נכשלה"));
+    rd.readAsDataURL(file);
+  });
+  if (file.size <= 4 * 1024 * 1024) return rawDataUrl;
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("decode_failed"));
+      el.src = rawDataUrl;
+    });
+    const maxDim = 2600;
+    const scale = Math.min(1, maxDim / Math.max(1, img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return rawDataUrl;
+    ctx.drawImage(img, 0, 0, w, h);
+    return canvas.toDataURL("image/jpeg", 0.9);
+  } catch {
+    return rawDataUrl;
+  }
+}
 
 export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
   cabinets: propCabinets,
@@ -185,7 +233,7 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
     setLoading(true);
     try {
       const res = await fetch("/api/shelf-audits");
-      const data = await res.json();
+      const data = await readJsonSafe(res, "טעינת בדיקות המדף נכשלה");
       if (!res.ok) throw new Error(data?.error || "טעינת בדיקות המדף נכשלה");
       const list: ShelfAuditRecord[] = Array.isArray(data.audits) ? data.audits : [];
       setAudits(list);
@@ -599,7 +647,7 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
           appendMissingNote,
         }),
       });
-      const data = await res.json();
+      const data = await readJsonSafe(res, "החלת השינויים נכשלה");
       if (!res.ok) throw new Error(data?.error || "החלת השינויים נכשלה");
       setNotice({
         kind: "ok",
@@ -654,7 +702,7 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
           markCalibrated: true,
         }),
       });
-      const data = await res.json();
+      const data = await readJsonSafe(res, "שמירת הכיול נכשלה");
       if (!res.ok) throw new Error(data?.error || "שמירת הכיול נכשלה");
 
       setNotice({
@@ -679,12 +727,7 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
     setUploadBusy(true);
     setNotice(null);
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const rd = new FileReader();
-        rd.onload = () => resolve(String(rd.result || ""));
-        rd.onerror = () => reject(new Error("קריאת הקובץ נכשלה"));
-        rd.readAsDataURL(file);
-      });
+      const dataUrl = await encodeAuditUploadImage(file);
       const res = await fetch("/api/shelf-audits/upload", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -695,7 +738,7 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
           imageBase64: dataUrl,
         }),
       });
-      const data = await res.json();
+      const data = await readJsonSafe(res, "העלאת התמונה נכשלה");
       if (!res.ok) throw new Error(data?.error || "העלאת התמונה נכשלה");
       setUploadOpen(false);
       await loadAudits(Number(data.id));

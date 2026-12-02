@@ -1,4 +1,4 @@
-import express, { type Express } from "express";
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import fs from "fs";
 import net from "net";
 import path from "path";
@@ -180,6 +180,24 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
   // Central Strings & Hot Overrides API
   registerStringsRoutes(app, stringsStore, syncService);
   void syncService.connect().catch(() => {});
+
+  // Guarantee JSON errors and 404 responses for /api/* routes (never leak HTML error pages)
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "נתיב השרת המבוקש לא נמצא" });
+  });
+  app.use((err: any, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) return next(err);
+    if (!req.path.startsWith("/api")) return next(err);
+    if (err?.type === "entity.too.large" || err?.status === 413) {
+      return res.status(413).json({ error: "התמונה או הבקשה גדולים מדי לשליחה — נסה תמונה קטנה יותר" });
+    }
+    if (err instanceof SyntaxError || err?.status === 400) {
+      return res.status(400).json({ error: "מבנה הבקשה (JSON) אינו תקין" });
+    }
+    console.error(`[API Error] ${req.method} ${req.originalUrl}:`, err);
+    const status = Number.isInteger(err?.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
+    return res.status(status).json({ error: String(err?.message || "שגיאה פנימית בשרת") });
+  });
 
   const distDir = path.join(ROOT_DIR, "dist", "client");
   if (fs.existsSync(path.join(distDir, "index.html")) && process.env.VITE_DEV !== "1") {

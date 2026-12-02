@@ -125,7 +125,7 @@ export function registerShelfAuditRoutes(
 
       const liveShelfBooks = r.cabinet_id
         ? db.all<Record<string, any>>(
-            `SELECT id, sync_id, barcode, title, volume, publisher, author, set_name, set_global_number,
+            `SELECT sync_id, barcode, title, volume, publisher, author, set_name, set_global_number,
                     format_size, thickness_mm, thickness_source, placement_orientation, status
              FROM books
              WHERE cabinet_id = ? AND shelf_number = ? AND deleted_at IS NULL
