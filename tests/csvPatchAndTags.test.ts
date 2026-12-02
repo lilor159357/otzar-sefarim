@@ -15,12 +15,22 @@ import {
   normalizeFormatSize,
 } from "../shared/torah/formatSize.ts";
 import {
+  applyPendingProposals,
   buildDiffPreviewFromIncomingEntries,
   joinPipeValues,
   parseCsvRfc4180,
   previewCsvPatch,
+  previewPendingProposals,
   splitPipeValues,
 } from "../server/routes/csvPatch.ts";
+import {
+  dismissPendingProposals,
+  getPendingProposalsSummary,
+  pruneStalePendingProposals,
+  readPendingProposalsMap,
+  setSingleBookAiCsvStatus,
+  writePendingProposalsMap,
+} from "../server/routes/csvPendingProposalsStore.ts";
 
 describe("Tags parsing, gershayim preservation & format_size normalization", () => {
   it("preserves Hebrew gershayim/geresh while filtering 1-char junk tags", () => {
@@ -139,5 +149,122 @@ describe("CSV Patch diff preview on isolated temporary SQLite DB", () => {
     assert.equal("status" in cells, false);
     assert.equal(cells.tags.isClearingToEmpty, true);
     assert.equal(cells.format_size.after, "קטן (כיס)");
+  });
+
+  it("shows and approves pending books when 0 diffs remain (manually fixed) and clears proposals", () => {
+    const nowIso = "2025-02-01T00:00:00.000Z";
+    db.run(
+      `INSERT INTO books (barcode, title, titles_json, volume, author, authors_json, category, categories_json, tags, format_size, status, created_at, barcode_status, ai_csv_status, ai_csv_checked_at, sync_id, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', 'pending', NULL, ?, ?)`,
+      "900002",
+      "שולחן ערוך אורח חיים",
+      JSON.stringify(["שולחן ערוך אורח חיים"]),
+      "כרך א",
+      "רבי יוסף קארו",
+      JSON.stringify(["רבי יוסף קארו"]),
+      "הלכה",
+      JSON.stringify(["הלכה"]),
+      JSON.stringify(["הלכה"]),
+      "רגיל",
+      "available",
+      nowIso,
+      "test-sync-900002",
+      nowIso
+    );
+
+    // Saved pending proposal now matches the DB values identically (e.g. after manual edit)
+    writePendingProposalsMap(db, {
+      "900002": {
+        savedAt: nowIso,
+        cells: {
+          title: "שולחן ערוך אורח חיים",
+          volume: "כרך א",
+        },
+      },
+    });
+
+    const summaryBefore = getPendingProposalsSummary(db);
+    assert.equal(summaryBefore.count, 1);
+    assert.equal(summaryBefore.books[0].barcode, "900002");
+
+    // Preview must NOT silently hide the pending book with 0 diffs
+    const preview = previewPendingProposals(db);
+    assert.equal(preview.pendingBarcodesCount, 1);
+    assert.equal(preview.rows.length, 1);
+    assert.equal(preview.rows[0].barcode, "900002");
+    assert.equal(preview.rows[0].zeroRemainingDiff, true);
+    assert.deepEqual(preview.rows[0].cells, {});
+
+    // Applying approval with approvedZeroDiffBarcodes transitions book to checked and clears pending map
+    const applied = applyPendingProposals(db, tmpDir, {
+      selectedCellsByBarcode: {},
+      approvedZeroDiffBarcodes: ["900002"],
+      pendingReviewByBarcode: {},
+    });
+    assert.equal(applied.ok, true);
+    assert.equal(applied.updatedBooksCount, 0);
+    assert.equal(applied.approvedZeroDiffCount, 1);
+
+    const dbBook = db.get<{ ai_csv_status: string; ai_csv_checked_at: string | null }>(
+      "SELECT ai_csv_status, ai_csv_checked_at FROM books WHERE barcode = ?",
+      "900002"
+    );
+    assert.equal(dbBook?.ai_csv_status, "checked");
+    assert.ok(dbBook?.ai_csv_checked_at);
+
+    const summaryAfter = getPendingProposalsSummary(db);
+    assert.equal(summaryAfter.count, 0);
+    assert.deepEqual(readPendingProposalsMap(db), {});
+  });
+
+  it("auto-cleans stale, deleted, or status-changed books from ai_csv_pending_proposals", () => {
+    const nowIso = "2025-02-02T00:00:00.000Z";
+    db.run(
+      `INSERT INTO books (barcode, title, titles_json, status, created_at, barcode_status, ai_csv_status, ai_csv_checked_at, sync_id, updated_at)
+       VALUES (?, ?, ?, 'available', ?, 'assigned', 'pending', NULL, ?, ?)`,
+      "900003",
+      "משנה ברורה",
+      JSON.stringify(["משנה ברורה"]),
+      nowIso,
+      "test-sync-900003",
+      nowIso
+    );
+    db.run(
+      `INSERT INTO books (barcode, title, titles_json, status, created_at, barcode_status, ai_csv_status, ai_csv_checked_at, sync_id, updated_at)
+       VALUES (?, ?, ?, 'available', ?, 'assigned', 'pending', NULL, ?, ?)`,
+      "900004",
+      "ספר למחיקה",
+      JSON.stringify(["ספר למחיקה"]),
+      nowIso,
+      "test-sync-900004",
+      nowIso
+    );
+
+    writePendingProposalsMap(db, {
+      "900003": { savedAt: nowIso, cells: { volume: "חלק א" } },
+      "900004": { savedAt: nowIso, cells: { volume: "חלק ב" } },
+    });
+    assert.equal(getPendingProposalsSummary(db).count, 2);
+
+    // Quick status transition via setSingleBookAiCsvStatus removes 900003 immediately
+    setSingleBookAiCsvStatus(db, "900003", "checked");
+    assert.equal(getPendingProposalsSummary(db).count, 1);
+    assert.equal("900003" in readPendingProposalsMap(db), false);
+
+    // Soft-deleting 900004 causes pruneStalePendingProposals / getPendingProposalsSummary to remove it cleanly
+    db.run("UPDATE books SET deleted_at = ? WHERE barcode = ?", nowIso, "900004");
+    const pruned = pruneStalePendingProposals(db);
+    assert.equal(pruned, true);
+    assert.equal(getPendingProposalsSummary(db).count, 0);
+    assert.deepEqual(readPendingProposalsMap(db), {});
+
+    // Batch dismissal cleans multiple pending books atomically
+    db.run("UPDATE books SET deleted_at = NULL, ai_csv_status = 'pending', ai_csv_checked_at = NULL WHERE barcode = ?", "900004");
+    writePendingProposalsMap(db, {
+      "900004": { savedAt: nowIso, cells: { volume: "חלק ב" } },
+    });
+    const dismissed = dismissPendingProposals(db, ["900004"], "unchecked");
+    assert.equal(dismissed.ok, true);
+    assert.equal(getPendingProposalsSummary(db).count, 0);
   });
 });

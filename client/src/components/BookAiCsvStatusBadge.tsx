@@ -33,6 +33,7 @@ export const BookAiCsvStatusBadge: React.FC<BookAiCsvStatusBadgeProps> = ({
       });
       if (res.ok) {
         setStatus("checked");
+        window.dispatchEvent(new Event("otzar-pending-proposals-changed"));
         await onStatusUpdated?.();
       }
     } finally {

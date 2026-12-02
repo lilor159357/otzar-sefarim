@@ -4,8 +4,8 @@ import { requireAdmin } from "../auth/adminAuth.ts";
 import { normalizeAiCsvStatus } from "../../shared/aiCsvStatus.ts";
 import { applyPendingProposals, previewPendingProposals } from "./csvPatch.ts";
 import {
+  dismissPendingProposals,
   getPendingProposalsSummary,
-  removePendingProposalsForBarcodes,
   setSingleBookAiCsvStatus,
 } from "./csvPendingProposalsStore.ts";
 
@@ -41,6 +41,7 @@ export function registerCsvPendingProposalRoutes(
         selectedBarcodes,
         selectedColumns,
         selectedCellsByBarcode,
+        approvedZeroDiffBarcodes,
         pendingReviewByBarcode,
         protectEmptyByColumn,
         allowOperationalFields,
@@ -52,6 +53,7 @@ export function registerCsvPendingProposalRoutes(
           selectedCellsByBarcode && typeof selectedCellsByBarcode === "object" && !Array.isArray(selectedCellsByBarcode)
             ? selectedCellsByBarcode
             : undefined,
+        approvedZeroDiffBarcodes: Array.isArray(approvedZeroDiffBarcodes) ? approvedZeroDiffBarcodes : undefined,
         pendingReviewByBarcode:
           pendingReviewByBarcode && typeof pendingReviewByBarcode === "object" && !Array.isArray(pendingReviewByBarcode)
             ? pendingReviewByBarcode
@@ -72,17 +74,8 @@ export function registerCsvPendingProposalRoutes(
         ? req.body.barcodes.map((x: unknown) => String(x || "").trim()).filter(Boolean)
         : [];
       const nextStatus = req.body?.nextStatus === "checked" ? "checked" : "unchecked";
-      if (barcodes.length === 0) {
-        return res.status(400).json({ error: "לא נבחרו ברקודים להסרה מרשימת ההמתנה" });
-      }
-      db.transaction(() => {
-        for (const bc of barcodes) {
-          setSingleBookAiCsvStatus(db, bc, nextStatus);
-        }
-        removePendingProposalsForBarcodes(db, barcodes);
-      });
-      onCatalogMutated?.();
-      res.json({ ok: true, count: barcodes.length, nextStatus });
+      const result = dismissPendingProposals(db, barcodes, nextStatus, onCatalogMutated);
+      res.json(result);
     } catch (err: any) {
       res.status(400).json({ error: err?.message || "שגיאה בהסרת ספרים מרשימת ההמתנה" });
     }

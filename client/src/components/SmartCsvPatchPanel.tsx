@@ -149,6 +149,7 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
   const [selectedCols, setSelectedCols] = useState<Record<string, boolean>>({});
   const [protectEmptyByCol, setProtectEmptyByCol] = useState<Record<string, boolean>>({});
   const [selectedCells, setSelectedCells] = useState<Record<string, Record<string, boolean>>>({});
+  const [selectedZeroDiff, setSelectedZeroDiff] = useState<Record<string, boolean>>({});
   const [pendingRejectOverride, setPendingRejectOverride] = useState<Record<string, boolean>>({});
   const [diffFilterText, setDiffFilterText] = useState("");
   const [diffFieldFilter, setDiffFieldFilter] = useState<string>("all");
@@ -226,6 +227,7 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
       void refreshPendingSummary();
     };
     window.addEventListener("focus", onFocus);
+    window.addEventListener("otzar-pending-proposals-changed", onFocus);
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void refreshPendingSummary();
@@ -233,6 +235,7 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
     }, 5000);
     return () => {
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("otzar-pending-proposals-changed", onFocus);
       window.clearInterval(timer);
     };
   }, [refreshPendingSummary]);
@@ -362,7 +365,13 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
       initProtect[c.key] = true; // Safe default: ON
     }
     const initCells: Record<string, Record<string, boolean>> = {};
+    const initZeroDiff: Record<string, boolean> = {};
     for (const r of p.rows) {
+      if (r.zeroRemainingDiff) {
+        initZeroDiff[r.barcode] = true;
+      } else if (r.lockedOnlyDiff) {
+        initZeroDiff[r.barcode] = false;
+      }
       const bookCells: Record<string, boolean> = {};
       for (const [col, cell] of Object.entries(r.cells)) {
         const colOk = Boolean(initCols[col]);
@@ -376,6 +385,7 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
     setSelectedCols(initCols);
     setProtectEmptyByCol(initProtect);
     setSelectedCells(initCells);
+    setSelectedZeroDiff(initZeroDiff);
     setPendingRejectOverride({});
     setDiffFieldFilter("all");
     setDiffFilterText("");
@@ -578,16 +588,30 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
     });
   }, []);
 
+  const handleToggleZeroDiffBook = useCallback((barcode: string) => {
+    setSelectedZeroDiff((prev) => ({ ...prev, [barcode]: !prev[barcode] }));
+  }, []);
+
   const handleBulkSelectVisible = useCallback(
-    (selectAll: boolean, visibleRows: Array<{ barcode: string; availableCols: string[] }>) => {
+    (selectAll: boolean, visibleRows: Array<{ barcode: string; availableCols: string[]; isNoDiffRow?: boolean }>) => {
       setSelectedCells((prev) => {
         const next = { ...prev };
         for (const item of visibleRows) {
+          if (item.isNoDiffRow) continue;
           const updatedBook = { ...(next[item.barcode] || {}) };
           for (const c of item.availableCols) {
             updatedBook[c] = selectAll;
           }
           next[item.barcode] = updatedBook;
+        }
+        return next;
+      });
+      setSelectedZeroDiff((prev) => {
+        const next = { ...prev };
+        for (const item of visibleRows) {
+          if (item.isNoDiffRow) {
+            next[item.barcode] = selectAll;
+          }
         }
         return next;
       });
@@ -614,10 +638,18 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
   const handleApplyPatch = async () => {
     if (!preview) return;
     const selectedCellsByBarcode: Record<string, string[]> = {};
+    const approvedZeroDiffBarcodes: string[] = [];
     const pendingReviewByBarcode: Record<string, boolean> = {};
     let hasAnyAction = false;
 
     for (const row of preview.rows) {
+      if (row.zeroRemainingDiff || row.lockedOnlyDiff) {
+        if (selectedZeroDiff[row.barcode]) {
+          approvedZeroDiffBarcodes.push(row.barcode);
+          hasAnyAction = true;
+        }
+        continue;
+      }
       const approvedCols: string[] = [];
       let availableCount = 0;
       for (const colStat of preview.columns) {
@@ -658,6 +690,7 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
         body: JSON.stringify({
           ...(previewSource === "csv" ? { csvText } : {}),
           selectedCellsByBarcode,
+          approvedZeroDiffBarcodes,
           pendingReviewByBarcode,
           protectEmptyByColumn: protectEmptyByCol,
           allowOperationalFields,
@@ -667,9 +700,11 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
       if (!res.ok) throw new Error(data.error || "שגיאה בהחלת העדכונים");
 
       const updatedCount = Number(data.updatedBooksCount || 0);
+      const approvedZeroCount = Number(data.approvedZeroDiffCount || 0);
       const pendingCount = Number(data.pendingMarkedCount || 0);
       const parts: string[] = [];
       if (updatedCount > 0) parts.push(`עודכנו בהצלחה ${updatedCount} ספרים`);
+      if (approvedZeroCount > 0) parts.push(`אושרו וסומנו כנבדק ${approvedZeroCount} ספרים (0 הבדלים נותרו)`);
       if (pendingCount > 0) parts.push(`${pendingCount} ספרים נשמרו במצב "נבדק ולא אושר" לחזרה בהמשך`);
       setNotice({
         kind: "ok",
@@ -1392,6 +1427,7 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
               selectedCols={selectedCols}
               protectEmptyByCol={protectEmptyByCol}
               selectedCells={selectedCells}
+              selectedZeroDiff={selectedZeroDiff}
               pendingRejectOverride={pendingRejectOverride}
               diffFilterText={diffFilterText}
               diffFieldFilter={diffFieldFilter}
@@ -1403,6 +1439,7 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
               onHideColumn={handleHideColumn}
               onToggleProtectEmpty={handleToggleProtectEmpty}
               onToggleBook={handleToggleBook}
+              onToggleZeroDiffBook={handleToggleZeroDiffBook}
               onToggleCell={handleToggleCell}
               onToggleBookPendingReject={(barcode, nextVal) =>
                 setPendingRejectOverride((prev) => ({ ...prev, [barcode]: nextVal }))
@@ -1416,9 +1453,15 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
                 previewSource === "pending" ? (bc) => void handleDismissPendingBook(bc) : undefined
               }
               onApply={() => void handleApplyPatch()}
-              applyButtonLabel={(booksCount, pendingCount) => {
-                if (booksCount > 0 && pendingCount > 0) {
-                  return `החל עדכונים (${booksCount} ספרים) ושמור ${pendingCount} להמתנה`;
+              applyButtonLabel={(booksCount, pendingCount, zeroDiffCount = 0) => {
+                if (booksCount === 0 && zeroDiffCount > 0 && pendingCount === 0) {
+                  return `אשר וסמן כנבדק (${zeroDiffCount} ספרים עם 0 הבדלים)`;
+                }
+                if (booksCount > 0 && zeroDiffCount > 0 && pendingCount === 0) {
+                  return `החל עדכונים (${booksCount}) ואשר ${zeroDiffCount} ללא הבדלים`;
+                }
+                if ((booksCount > 0 || zeroDiffCount > 0) && pendingCount > 0) {
+                  return `החל ואשר (${booksCount + zeroDiffCount} ספרים) ושמור ${pendingCount} להמתנה`;
                 }
                 if (booksCount === 0 && pendingCount > 0) {
                   return `שמור ${pendingCount} ספרים במצב "נבדק ולא אושר"`;

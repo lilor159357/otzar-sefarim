@@ -26,6 +26,7 @@ import { joinTagsDisplay, parseTagsSafe } from "../../shared/torah/tags.ts";
 import { normalizeFormatSize } from "../../shared/torah/formatSize.ts";
 import { normalizeAiCsvStatus, resolveBookAiCsvStatus, type AiCsvStatus } from "../../shared/aiCsvStatus.ts";
 import {
+  pruneStalePendingProposals,
   readPendingProposalsMap,
   writePendingProposalsMap,
   type PendingProposalsMap,
@@ -534,6 +535,8 @@ export interface DiffBookPreview {
   bookTitle: string;
   aiCsvStatus?: AiCsvStatus;
   cells: Record<string, DiffCellPreview>;
+  zeroRemainingDiff?: boolean;
+  lockedOnlyDiff?: boolean;
 }
 
 export interface ColumnStatsPreview {
@@ -750,6 +753,7 @@ export function buildDiffPreviewFromIncomingEntries(
   activeColDefs: Array<{ key: string; locked: boolean }>,
   meta: {
     allowOperationalFields: boolean;
+    includeZeroDiffRows?: boolean;
     totalCsvRows?: number;
     duplicateSkippedRowsCount?: number;
     duplicateBarcodes?: string[];
@@ -865,6 +869,35 @@ export function buildDiffPreviewFromIncomingEntries(
         aiCsvStatus: resolveBookAiCsvStatus(book),
         cells,
       });
+    } else if (meta.includeZeroDiffRows) {
+      let hasLockedOnlyDiff = false;
+      for (const colInfo of activeColDefs) {
+        if (!colInfo.locked) continue;
+        const col = colInfo.key;
+        if (!(col in entry.values)) continue;
+        const before = getBookCurrentDisplayValue(book, col, cabinetCodeById);
+        const rawIncoming = String(entry.values[col] ?? "");
+        const norm = normalizeIncomingCell(col, rawIncoming, prefUnit, cabinetIdByCode);
+        const after = norm.display;
+        if (col === "status" && String(book.status || "") === "borrowed" && after && after !== "borrowed") {
+          continue;
+        }
+        if (before !== after) {
+          hasLockedOnlyDiff = true;
+          break;
+        }
+      }
+      if (!hasLockedOnlyDiff) {
+        unchangedCount++;
+      }
+      diffRows.push({
+        barcode: bc,
+        bookTitle: String(book.title || ""),
+        aiCsvStatus: resolveBookAiCsvStatus(book),
+        cells: {},
+        zeroRemainingDiff: !hasLockedOnlyDiff,
+        lockedOnlyDiff: hasLockedOnlyDiff,
+      });
     } else {
       unchangedCount++;
     }
@@ -874,7 +907,7 @@ export function buildDiffPreviewFromIncomingEntries(
     summary: {
       totalCsvRows: meta.totalCsvRows ?? incomingEntries.length,
       matchedBooksCount,
-      booksWithChangesCount: diffRows.length,
+      booksWithChangesCount: diffRows.filter((r) => Object.keys(r.cells).length > 0).length,
       unchangedCount,
       notFoundCount: notFoundBarcodes.length,
       notFoundBarcodes,
@@ -1050,6 +1083,7 @@ export function previewPendingProposals(
 
   const preview = buildDiffPreviewFromIncomingEntries(db, incomingEntries, activeColDefs, {
     allowOperationalFields,
+    includeZeroDiffRows: true,
     totalCsvRows: incomingEntries.length,
   });
 
@@ -1063,6 +1097,7 @@ export interface ApplyCsvPatchOptions {
   selectedBarcodes?: string[];
   selectedColumns?: string[];
   selectedCellsByBarcode?: Record<string, string[]>;
+  approvedZeroDiffBarcodes?: string[];
   pendingReviewByBarcode?: Record<string, boolean>;
   protectEmptyByColumn?: Record<string, boolean>;
   allowOperationalFields?: boolean;
@@ -1077,6 +1112,7 @@ export function applyPreviewWithSelections(
 ): {
   ok: boolean;
   updatedBooksCount: number;
+  approvedZeroDiffCount: number;
   pendingMarkedCount: number;
   updatedColumns: string[];
   backupPath: string;
@@ -1088,6 +1124,11 @@ export function applyPreviewWithSelections(
   const selectedBarcodeSet = Array.isArray(options.selectedBarcodes)
     ? new Set(options.selectedBarcodes.map((x) => String(x || "").trim()).filter(Boolean))
     : new Set(preview.rows.map((r) => r.barcode));
+  const approvedZeroDiffSet = new Set(
+    Array.isArray(options.approvedZeroDiffBarcodes)
+      ? options.approvedZeroDiffBarcodes.map((x) => String(x || "").trim()).filter(Boolean)
+      : []
+  );
 
   const allowedColSet = new Set(
     (Array.isArray(options.selectedColumns) && options.selectedColumns.length > 0
@@ -1153,8 +1194,15 @@ export function applyPreviewWithSelections(
 
     const wantPending = Boolean(pendingReviewByBarcode[row.barcode]) && Object.keys(rejectedCellsForPending).length > 0;
     const hasApproved = Object.keys(patchCols).length > 0;
+    const isZeroDiffRow = Boolean(row.zeroRemainingDiff || row.lockedOnlyDiff || Object.keys(row.cells).length === 0);
+    const approveZeroDiff =
+      !hasApproved &&
+      !wantPending &&
+      isZeroDiffRow &&
+      (approvedZeroDiffSet.has(row.barcode) ||
+        (!usePerCell && options.approvedZeroDiffBarcodes === undefined && selectedBarcodeSet.has(row.barcode)));
 
-    if (!hasApproved && !wantPending) continue;
+    if (!hasApproved && !wantPending && !approveZeroDiff) continue;
 
     plannedActions.push({
       barcode: row.barcode,
@@ -1184,6 +1232,7 @@ export function applyPreviewWithSelections(
 
   const updatedBarcodes: string[] = [];
   let updatedBooksWithFieldsCount = 0;
+  let approvedZeroDiffCount = 0;
   let pendingMarkedCount = 0;
 
   // Step B: Single atomic DB transaction + sync_outbox enqueue
@@ -1322,6 +1371,9 @@ export function applyPreviewWithSelections(
           appliedAt,
           item.barcode
         );
+        if (item.nextAiStatus === "checked") {
+          approvedZeroDiffCount++;
+        }
       }
 
       if (item.nextAiStatus === "pending") {
@@ -1364,6 +1416,7 @@ export function applyPreviewWithSelections(
   return {
     ok: true,
     updatedBooksCount: updatedBooksWithFieldsCount,
+    approvedZeroDiffCount,
     pendingMarkedCount,
     updatedColumns: Array.from(actuallyUpdatedCols),
     backupPath,
@@ -1582,6 +1635,7 @@ export async function undoLastCsvPatch(
 
     if ("prevPendingProposals" in meta && meta.prevPendingProposals && typeof meta.prevPendingProposals === "object") {
       writePendingProposalsMap(db, meta.prevPendingProposals as PendingProposalsMap);
+      pruneStalePendingProposals(db);
     }
 
     const updatedMeta = { ...meta, undoneAt: restoredAt };
@@ -1966,6 +2020,7 @@ export function registerCsvPatchRoutes(
         selectedBarcodes,
         selectedColumns,
         selectedCellsByBarcode,
+        approvedZeroDiffBarcodes,
         pendingReviewByBarcode,
         protectEmptyByColumn,
         allowOperationalFields,
@@ -1980,6 +2035,7 @@ export function registerCsvPatchRoutes(
           selectedCellsByBarcode && typeof selectedCellsByBarcode === "object" && !Array.isArray(selectedCellsByBarcode)
             ? selectedCellsByBarcode
             : undefined,
+        approvedZeroDiffBarcodes: Array.isArray(approvedZeroDiffBarcodes) ? approvedZeroDiffBarcodes : undefined,
         pendingReviewByBarcode:
           pendingReviewByBarcode && typeof pendingReviewByBarcode === "object" && !Array.isArray(pendingReviewByBarcode)
             ? pendingReviewByBarcode

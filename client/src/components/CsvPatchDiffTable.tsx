@@ -37,6 +37,8 @@ export interface DiffBookPreview {
   bookTitle: string;
   aiCsvStatus?: AiCsvStatus;
   cells: Record<string, DiffCellPreview>;
+  zeroRemainingDiff?: boolean;
+  lockedOnlyDiff?: boolean;
 }
 
 export interface ColumnStatsPreview {
@@ -113,6 +115,7 @@ export interface CsvPatchDiffTableProps {
   selectedCols: Record<string, boolean>;
   protectEmptyByCol: Record<string, boolean>;
   selectedCells: Record<string, Record<string, boolean>>;
+  selectedZeroDiff?: Record<string, boolean>;
   pendingRejectOverride: Record<string, boolean>;
   diffFilterText: string;
   diffFieldFilter: string;
@@ -124,16 +127,17 @@ export interface CsvPatchDiffTableProps {
   onHideColumn: (colKey: string) => void;
   onToggleProtectEmpty: (colKey: string, nextVal: boolean) => void;
   onToggleBook: (barcode: string, visibleAvailableCols: string[]) => void;
+  onToggleZeroDiffBook?: (barcode: string) => void;
   onToggleCell: (barcode: string, colKey: string) => void;
   onToggleBookPendingReject: (barcode: string, nextVal: boolean) => void;
-  onBulkSelectVisible: (selectAll: boolean, visibleRows: Array<{ barcode: string; availableCols: string[] }>) => void;
+  onBulkSelectVisible: (selectAll: boolean, visibleRows: Array<{ barcode: string; availableCols: string[]; isNoDiffRow?: boolean }>) => void;
   onChangeDiffFilterText: (text: string) => void;
   onChangeDiffFieldFilter: (fieldKey: string) => void;
   onChangeOnlyWarningsFilter: (onlyWarnings: boolean) => void;
   onToggleShowMissingBarcodes: () => void;
   onDismissPendingBook?: (barcode: string) => void;
   onApply: () => void;
-  applyButtonLabel: (booksCount: number, pendingCount: number) => string;
+  applyButtonLabel: (booksCount: number, pendingCount: number, zeroDiffCount?: number) => string;
 }
 
 export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
@@ -142,6 +146,7 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
   selectedCols,
   protectEmptyByCol,
   selectedCells,
+  selectedZeroDiff = {},
   pendingRejectOverride,
   diffFilterText,
   diffFieldFilter,
@@ -153,6 +158,7 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
   onHideColumn,
   onToggleProtectEmpty,
   onToggleBook,
+  onToggleZeroDiffBook,
   onToggleCell,
   onToggleBookPendingReject,
   onBulkSelectVisible,
@@ -245,6 +251,7 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
         const willMarkPending =
           rejectedSelectableCount > 0 &&
           (row.barcode in pendingRejectOverride ? Boolean(pendingRejectOverride[row.barcode]) : defaultPending);
+        const isNoDiffRow = Boolean(row.zeroRemainingDiff || row.lockedOnlyDiff);
 
         return {
           row,
@@ -254,9 +261,10 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
           warningCount,
           rejectedSelectableCount,
           willMarkPending,
+          isNoDiffRow,
         };
       })
-      .filter((item) => item.visibleCells.length > 0)
+      .filter((item) => item.visibleCells.length > 0 || (item.isNoDiffRow && diffFieldFilter === "all"))
       .filter((item) => {
         if (onlyWarningsFilter && item.warningCount === 0) return false;
         if (!q) return true;
@@ -279,11 +287,18 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
   // Real-time live summary across ALL active columns in preview.rows
   const effectiveSelectedSummary = useMemo(() => {
     let books = 0;
+    let zeroDiffApproved = 0;
     let cells = 0;
     let pendingBooks = 0;
     let warnings = 0;
 
     for (const row of preview.rows) {
+      if (row.zeroRemainingDiff || row.lockedOnlyDiff) {
+        if (selectedZeroDiff[row.barcode]) {
+          zeroDiffApproved++;
+        }
+        continue;
+      }
       let rowApprovedCells = 0;
       let rowAvailableCells = 0;
       for (const colStat of preview.columns) {
@@ -313,8 +328,8 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
         pendingBooks++;
       }
     }
-    return { books, cells, pendingBooks, warnings };
-  }, [preview, selectedCols, protectEmptyByCol, selectedCells, pendingRejectOverride]);
+    return { books, zeroDiffApproved, cells, pendingBooks, warnings };
+  }, [preview, selectedCols, protectEmptyByCol, selectedCells, selectedZeroDiff, pendingRejectOverride]);
 
   const filterableColumns = useMemo(
     () => preview.columns.filter((c) => !c.locked && c.changedRowsCount > 0),
@@ -336,6 +351,11 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
           <div className="text-base font-bold text-[var(--otzar-accent)]">
             {effectiveSelectedSummary.books} ספרים · {effectiveSelectedSummary.cells} שדות
           </div>
+          {effectiveSelectedSummary.zeroDiffApproved > 0 && (
+            <div className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
+              + {effectiveSelectedSummary.zeroDiffApproved} יאושרו כנבדק (0 הבדלים)
+            </div>
+          )}
           {effectiveSelectedSummary.pendingBooks > 0 && (
             <div className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
               + {effectiveSelectedSummary.pendingBooks} יועברו ל"נבדק ולא אושר"
@@ -499,7 +519,11 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
             onClick={() =>
               onBulkSelectVisible(
                 true,
-                effectiveRowStates.map((item) => ({ barcode: item.row.barcode, availableCols: item.availableCols }))
+                effectiveRowStates.map((item) => ({
+                  barcode: item.row.barcode,
+                  availableCols: item.availableCols,
+                  isNoDiffRow: item.isNoDiffRow,
+                }))
               )
             }
             className="px-2.5 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] cursor-pointer hover:border-[var(--otzar-accent)]"
@@ -511,7 +535,11 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
             onClick={() =>
               onBulkSelectVisible(
                 false,
-                effectiveRowStates.map((item) => ({ barcode: item.row.barcode, availableCols: item.availableCols }))
+                effectiveRowStates.map((item) => ({
+                  barcode: item.row.barcode,
+                  availableCols: item.availableCols,
+                  isNoDiffRow: item.isNoDiffRow,
+                }))
               )
             }
             className="px-2.5 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] cursor-pointer hover:border-[var(--otzar-accent)]"
@@ -585,7 +613,86 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
                   checkedAvailableCount,
                   rejectedSelectableCount,
                   willMarkPending,
+                  isNoDiffRow,
                 }) => {
+                  if (isNoDiffRow && visibleCells.length === 0) {
+                    const zeroDiffChecked = Boolean(selectedZeroDiff[row.barcode]);
+                    return (
+                      <tr key={`${row.barcode}-zero-diff`}>
+                        <td className="py-2 px-2.5 align-top border-l border-[var(--otzar-border-muted)] text-center">
+                          <input
+                            type="checkbox"
+                            checked={zeroDiffChecked}
+                            title={
+                              zeroDiffChecked
+                                ? "בטל אישור סיום עבור ספר זה"
+                                : "אשר וסמן כנבדק (ללא שינוי שדות)"
+                            }
+                            onChange={() => onToggleZeroDiffBook?.(row.barcode)}
+                            className="accent-[var(--otzar-accent)] cursor-pointer"
+                          />
+                        </td>
+                        <td
+                          className={`py-2 px-3 align-top border-l border-[var(--otzar-border-muted)] min-w-[185px] space-y-1.5 ${
+                            !zeroDiffChecked ? "opacity-70" : ""
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono font-semibold text-[var(--otzar-accent)]" dir="ltr">
+                              {row.barcode}
+                            </span>
+                            {row.aiCsvStatus === "pending" && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 text-[10px] font-semibold">
+                                <Clock className="w-2.5 h-2.5" />
+                                ממתין
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-medium text-[var(--otzar-text)] line-clamp-2">
+                            {row.bookTitle || "—"}
+                          </div>
+                          {previewSource === "pending" && onDismissPendingBook && (
+                            <button
+                              type="button"
+                              onClick={() => onDismissPendingBook(row.barcode)}
+                              className="inline-flex items-center gap-1 text-[11px] text-red-600 dark:text-red-400 hover:underline cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>הסר מרשימת ההמתנה</span>
+                            </button>
+                          )}
+                        </td>
+                        <td colSpan={4} className={`py-2.5 px-3 align-middle ${!zeroDiffChecked ? "opacity-65" : ""}`}>
+                          {row.lockedOnlyDiff ? (
+                            <div className="flex items-start gap-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50/80 dark:bg-amber-950/30 px-3 py-2 text-amber-900 dark:text-amber-200">
+                              <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+                              <div>
+                                <div className="font-semibold">
+                                  נותרו הבדלים בשדות תפעוליים נעולים בלבד
+                                </div>
+                                <div className="text-[11px] opacity-85">
+                                  שחרר נעילת שדות תפעוליים למעלה כדי להחילם, או סמן לאישור סיום וניקוי מההמתנה.
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-start gap-2 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50/70 dark:bg-emerald-950/25 px-3 py-2 text-emerald-900 dark:text-emerald-200">
+                              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+                              <div>
+                                <div className="font-semibold">
+                                  תואם כבר למאגר / תוקן ידנית — 0 הבדלים נותרו
+                                </div>
+                                <div className="text-[11px] opacity-85">
+                                  סמן ולחץ אישור כדי להעביר מ&quot;נבדק ולא אושר&quot; אל &quot;נבדק&quot; ולנקות מרשימת ההמתנה.
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  }
+
                   const bookAllChecked = availableCols.length > 0 && checkedAvailableCount === availableCols.length;
                   const bookIndeterminate = checkedAvailableCount > 0 && checkedAvailableCount < availableCols.length;
                   const bookNoneChecked = checkedAvailableCount === 0;
@@ -747,7 +854,12 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
 
         <button
           type="button"
-          disabled={applying || (effectiveSelectedSummary.books === 0 && effectiveSelectedSummary.pendingBooks === 0)}
+          disabled={
+            applying ||
+            (effectiveSelectedSummary.books === 0 &&
+              effectiveSelectedSummary.zeroDiffApproved === 0 &&
+              effectiveSelectedSummary.pendingBooks === 0)
+          }
           onClick={onApply}
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
         >
@@ -755,7 +867,11 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
           <span>
             {applying
               ? "מחיל עדכונים..."
-              : applyButtonLabel(effectiveSelectedSummary.books, effectiveSelectedSummary.pendingBooks)}
+              : applyButtonLabel(
+                  effectiveSelectedSummary.books,
+                  effectiveSelectedSummary.pendingBooks,
+                  effectiveSelectedSummary.zeroDiffApproved
+                )}
           </span>
         </button>
       </div>

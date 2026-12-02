@@ -6,6 +6,7 @@ import { resolveBookAuthors, resolveBookCategories, resolveBookTitles } from "..
 import { parseTagsSafe } from "../../shared/torah/tags.ts";
 import { FIRESTORE_RULES_TEMPLATE, type OtzarFirebaseSyncService } from "../sync/firebaseSync.ts";
 import { fallbackT, type StringsTranslateFn } from "../../shared/strings/engine.ts";
+import { renamePendingProposalBarcode } from "./csvPendingProposalsStore.ts";
 import {
   cleanStartCatalogReset,
   exportEncryptedSetupBundle,
@@ -178,6 +179,7 @@ export function registerSyncRoutes(app: Express, db: DbClient, syncService: Otza
         oldBarcode
       );
       db.run("UPDATE loans SET book_barcode = ?, updated_at = ? WHERE book_barcode = ?", newBarcode, nowIso, oldBarcode);
+      renamePendingProposalBarcode(db, oldBarcode, newBarcode);
       db.run("INSERT INTO settings (key, value) VALUES ('next_barcode', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", String(nextNum));
       enqueueSyncOutbox(db, "book", syncId, "upsert", { barcode: newBarcode });
     });

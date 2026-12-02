@@ -94,7 +94,11 @@ export function writePendingProposalsMap(
   }
 }
 
-export function removePendingProposalsForBarcodes(db: DbClient, barcodes: string[]): boolean {
+export function removePendingProposalsForBarcodes(
+  db: DbClient,
+  barcodes: string[],
+  options?: { skipDirty?: boolean }
+): boolean {
   const targetSet = new Set(barcodes.map((b) => String(b || "").trim()).filter(Boolean));
   if (targetSet.size === 0) return false;
   const current = readPendingProposalsMap(db);
@@ -106,7 +110,81 @@ export function removePendingProposalsForBarcodes(db: DbClient, barcodes: string
     }
   }
   if (changed) {
-    writePendingProposalsMap(db, current);
+    writePendingProposalsMap(db, current, options);
+  }
+  return changed;
+}
+
+export function renamePendingProposalBarcode(
+  db: DbClient,
+  oldBarcode: string,
+  newBarcode: string,
+  options?: { skipDirty?: boolean }
+): boolean {
+  const oldClean = String(oldBarcode || "").trim();
+  const newClean = String(newBarcode || "").trim();
+  if (!oldClean || !newClean || oldClean === newClean) return false;
+  const current = readPendingProposalsMap(db);
+  if (!(oldClean in current)) return false;
+  if (!(newClean in current)) {
+    current[newClean] = current[oldClean];
+  }
+  delete current[oldClean];
+  writePendingProposalsMap(db, current, options);
+  return true;
+}
+
+export function pruneStalePendingProposals(
+  db: DbClient,
+  options?: { skipDirty?: boolean; pruneMissing?: boolean }
+): boolean {
+  const current = readPendingProposalsMap(db);
+  const barcodes = Object.keys(current);
+  if (barcodes.length === 0) return false;
+
+  const rowByBarcode = new Map<
+    string,
+    { barcode: string; deleted_at: string | null; ai_csv_status: string | null; ai_csv_checked_at: string | null }
+  >();
+  for (let i = 0; i < barcodes.length; i += 200) {
+    const chunk = barcodes.slice(i, i + 200);
+    const placeholders = chunk.map(() => "?").join(",");
+    const rows = db.all<{
+      barcode: string;
+      deleted_at: string | null;
+      ai_csv_status: string | null;
+      ai_csv_checked_at: string | null;
+    }>(
+      `SELECT barcode, deleted_at, ai_csv_status, ai_csv_checked_at FROM books WHERE barcode IN (${placeholders})`,
+      ...chunk
+    );
+    for (const r of rows) {
+      const bc = String(r.barcode).trim();
+      const prev = rowByBarcode.get(bc);
+      if (!prev || (prev.deleted_at != null && r.deleted_at == null)) {
+        rowByBarcode.set(bc, r);
+      }
+    }
+  }
+
+  let changed = false;
+  for (const bc of barcodes) {
+    const row = rowByBarcode.get(bc);
+    if (!row) {
+      if (options?.pruneMissing) {
+        delete current[bc];
+        changed = true;
+      }
+      continue;
+    }
+    if (row.deleted_at != null || resolveBookAiCsvStatus(row) !== "pending") {
+      delete current[bc];
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    writePendingProposalsMap(db, current, { skipDirty: options?.skipDirty });
   }
   return changed;
 }
@@ -115,6 +193,7 @@ export function getPendingProposalsSummary(db: DbClient): {
   count: number;
   books: PendingProposalBookSummary[];
 } {
+  pruneStalePendingProposals(db);
   const map = readPendingProposalsMap(db);
   const barcodes = Object.keys(map);
   if (barcodes.length === 0) {
@@ -208,4 +287,42 @@ export function setSingleBookAiCsvStatus(
     ai_csv_status: status,
     ai_csv_checked_at: nextCheckedAt,
   };
+}
+
+export function dismissPendingProposals(
+  db: DbClient,
+  barcodes: string[],
+  nextStatus: "checked" | "unchecked",
+  onCatalogMutated?: () => void
+): { ok: boolean; count: number; nextStatus: "checked" | "unchecked" } {
+  const cleanBarcodes = Array.from(new Set(barcodes.map((b) => String(b || "").trim()).filter(Boolean)));
+  if (cleanBarcodes.length === 0) {
+    throw new Error("לא נבחרו ברקודים להסרה מרשימת ההמתנה");
+  }
+  const nowIso = new Date().toISOString();
+  const nextCheckedAt = nextStatus === "checked" ? nowIso : null;
+
+  db.transaction(() => {
+    for (const bc of cleanBarcodes) {
+      const existing = db.get<{ barcode: string; sync_id: string | null }>(
+        "SELECT barcode, sync_id FROM books WHERE barcode = ? AND deleted_at IS NULL",
+        bc
+      );
+      if (!existing) continue;
+      db.run(
+        "UPDATE books SET ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ? WHERE barcode = ? AND deleted_at IS NULL",
+        nextStatus,
+        nextCheckedAt,
+        nowIso,
+        bc
+      );
+      if (existing.sync_id) {
+        enqueueSyncOutbox(db, "book", String(existing.sync_id), "upsert", { barcode: bc });
+      }
+    }
+    removePendingProposalsForBarcodes(db, cleanBarcodes);
+  });
+
+  onCatalogMutated?.();
+  return { ok: true, count: cleanBarcodes.length, nextStatus };
 }

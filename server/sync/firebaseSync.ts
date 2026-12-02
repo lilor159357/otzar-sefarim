@@ -57,7 +57,11 @@ import {
   enqueueSyncOutbox,
   newSyncId,
 } from "../db/schema.ts";
-import { readPendingProposalsMap } from "../routes/csvPendingProposalsStore.ts";
+import {
+  readPendingProposalsMap,
+  removePendingProposalsForBarcodes,
+  renamePendingProposalBarcode,
+} from "../routes/csvPendingProposalsStore.ts";
 import {
   applyRemotePendingProposals,
   buildPendingProposalsFirestorePayload,
@@ -2061,6 +2065,7 @@ export class OtzarFirebaseSyncService {
       if (deletedAt) {
         if (existing) {
           this.db.run("UPDATE books SET deleted_at = ?, updated_at = ? WHERE sync_id = ?", deletedAt, remoteUpdated, syncId);
+          removePendingProposalsForBarcodes(this.db, [String(existing.barcode || "").trim()], { skipDirty: true });
           return true;
         }
         return false;
@@ -2220,6 +2225,11 @@ export class OtzarFirebaseSyncService {
           ...(embBlob !== undefined ? [embBlob] : []),
           syncId
         );
+        if (nextAiCsvStatus !== "pending") {
+          removePendingProposalsForBarcodes(this.db, [oldBarcode, targetBarcode], { skipDirty: true });
+        } else if (oldBarcode !== targetBarcode) {
+          renamePendingProposalBarcode(this.db, oldBarcode, targetBarcode, { skipDirty: true });
+        }
       } else {
         this.db.run(
           `INSERT INTO books
@@ -2262,6 +2272,9 @@ export class OtzarFirebaseSyncService {
           syncId,
           remoteUpdated
         );
+        if (normalizeAiCsvStatus(data.ai_csv_status, data.ai_csv_checked_at) !== "pending") {
+          removePendingProposalsForBarcodes(this.db, [targetBarcode], { skipDirty: true });
+        }
       }
       return true;
     }

@@ -344,6 +344,7 @@ export function registerBookSetRoutes(
 
     const now = new Date().toISOString();
     let updatedCount = 0;
+    const barcodesLeavingPending: string[] = [];
 
     db.transaction(() => {
       for (const bc of barcodes) {
@@ -521,13 +522,16 @@ export function registerBookSetRoutes(
           now,
           bc
         );
-        if (hasBulkAiCsvField && nextAiCsvStatus !== "pending") {
-          removePendingProposalsForBarcodes(db, [bc]);
+        if (nextAiCsvStatus !== "pending" && (hasBulkAiCsvField || resolveBookAiCsvStatus(existing) !== "pending")) {
+          barcodesLeavingPending.push(bc);
         }
         if (existing.sync_id) {
           enqueueSyncOutbox(db, "book", String(existing.sync_id), "upsert", { barcode: bc });
         }
         updatedCount++;
+      }
+      if (barcodesLeavingPending.length > 0) {
+        removePendingProposalsForBarcodes(db, barcodesLeavingPending);
       }
     });
 

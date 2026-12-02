@@ -6,6 +6,8 @@ import { requireAdmin } from "../auth/adminAuth.ts";
 import { searchBooksOffline, type SearchableBook } from "../search/torahSearch.ts";
 import type { StringsTranslateFn } from "../../shared/strings/engine.ts";
 import { parseTagsSafe } from "../../shared/torah/tags.ts";
+import { normalizeAiCsvStatus, resolveBookAiCsvStatus } from "../../shared/aiCsvStatus.ts";
+import { removePendingProposalsForBarcodes } from "./csvPendingProposalsStore.ts";
 import {
   joinAuthorsDisplay,
   normalizeAuthorsList,
@@ -363,6 +365,28 @@ export function registerBookRoutes(
     const putPrimaryCategory = putCategories[0] || "";
     const putCategoriesJson = serializeCategoriesJson(putCategories);
 
+    let nextAiCsvStatus = resolveBookAiCsvStatus(existing);
+    let nextAiCsvCheckedAt = existing.ai_csv_checked_at ? String(existing.ai_csv_checked_at) : null;
+    if ("ai_csv_status" in bodyObj) {
+      nextAiCsvStatus = normalizeAiCsvStatus(bodyObj.ai_csv_status, bodyObj.ai_csv_checked_at);
+      if (nextAiCsvStatus === "checked") {
+        nextAiCsvCheckedAt =
+          bodyObj.ai_csv_checked_at && bodyObj.ai_csv_checked_at !== "now"
+            ? String(bodyObj.ai_csv_checked_at).trim()
+            : (nextAiCsvCheckedAt || now);
+      } else {
+        nextAiCsvCheckedAt = null;
+      }
+    } else if ("ai_csv_checked_at" in bodyObj) {
+      nextAiCsvCheckedAt =
+        bodyObj.ai_csv_checked_at === "now"
+          ? now
+          : bodyObj.ai_csv_checked_at
+          ? String(bodyObj.ai_csv_checked_at).trim()
+          : null;
+      nextAiCsvStatus = nextAiCsvCheckedAt ? "checked" : "unchecked";
+    }
+
     const tagsArr = tags !== undefined ? parseTagsSafe(tags) : parseTagsSafe(existing.tags);
     const norm = buildNormalizedBookSearch([
       barcode,
@@ -383,43 +407,51 @@ export function registerBookRoutes(
       String(notes),
     ]);
 
-    db.run(
-      `UPDATE books
-       SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, barcode_status = ?, updated_at = ?
-       WHERE barcode = ?`,
-      putPrimaryTitle,
-      putTitlesJson,
-      cleanSetName,
-      cleanSubSeries,
-      parsedGlobalNum,
-      putAuthorDisplay,
-      putAuthorsJson,
-      finalVolume,
-      normalizedCov,
-      String(publisher).trim(),
-      String(pub_year).trim(),
-      String(edition).trim(),
-      putPrimaryCategory,
-      putCategoriesJson,
-      JSON.stringify(tagsArr),
-      norm,
-      nextCabIdNum,
-      nextShelfNum,
-      String(notes).trim(),
-      String(status),
-      String(format_size || "").trim(),
-      parsedThickness,
-      nextThicknessSource,
-      nextPlacementOrientation,
-      parsedPages,
-      String(barcode_status || "assigned"),
-      now,
-      barcode
-    );
+    db.transaction(() => {
+      db.run(
+        `UPDATE books
+         SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, barcode_status = ?, ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ?
+         WHERE barcode = ?`,
+        putPrimaryTitle,
+        putTitlesJson,
+        cleanSetName,
+        cleanSubSeries,
+        parsedGlobalNum,
+        putAuthorDisplay,
+        putAuthorsJson,
+        finalVolume,
+        normalizedCov,
+        String(publisher).trim(),
+        String(pub_year).trim(),
+        String(edition).trim(),
+        putPrimaryCategory,
+        putCategoriesJson,
+        JSON.stringify(tagsArr),
+        norm,
+        nextCabIdNum,
+        nextShelfNum,
+        String(notes).trim(),
+        String(status),
+        String(format_size || "").trim(),
+        parsedThickness,
+        nextThicknessSource,
+        nextPlacementOrientation,
+        parsedPages,
+        String(barcode_status || "assigned"),
+        nextAiCsvStatus,
+        nextAiCsvCheckedAt,
+        now,
+        barcode
+      );
 
-    if (existing.sync_id) {
-      enqueueSyncOutbox(db, "book", String(existing.sync_id), "upsert", { barcode });
-    }
+      if (nextAiCsvStatus !== "pending") {
+        removePendingProposalsForBarcodes(db, [barcode]);
+      }
+
+      if (existing.sync_id) {
+        enqueueSyncOutbox(db, "book", String(existing.sync_id), "upsert", { barcode });
+      }
+    });
 
     db.run("UPDATE books SET embedding = NULL WHERE barcode = ?", barcode);
     const cfg = getAiConfig(db);
@@ -466,7 +498,9 @@ export function registerBookRoutes(
         enqueueSyncOutbox(db, "book", existing.sync_id, "delete", { barcode, deleted_at: nowIso });
       }
       db.run("UPDATE books SET deleted_at = ?, updated_at = ? WHERE barcode = ?", nowIso, nowIso, barcode);
+      removePendingProposalsForBarcodes(db, [barcode]);
     });
+    notifyLocalMutation();
     res.json({ ok: true, recycled: true });
   });
 }
