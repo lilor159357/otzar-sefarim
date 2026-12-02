@@ -1,159 +1,125 @@
-# סיכום מקיף של פרויקט "אוצר ספרים" - מוכן להעברה לכל AI (Claude / ChatGPT / Gemini / Cursor)
+# סיכום מקיף של פרויקט "אוצר ספרים" (Otzar Sefarim) — מסמך התמצאות למפתחים ול-AI
 
-מסמך זה מרכז את כל פרטי השיחה, ההנחיות, הדרישות, הארכיטקטורה, מבנה הנתונים, הקבצים שנבנו והמצב העדכני של המערכת.
-ניתן להעתיק את תוכן מסמך זה ולהדביק אותו בתור הודעה ראשונה לכל סוכן או מודל AI אחר כדי שימשיך לעבוד בצורה רציפה.
-
----
-
-## 1. פרומפט המשך מוכן להעתקה ל-AI החדש (Copy-Paste Prompt)
-
-```markdown
-שלום, אתה מהנדס התוכנה הראשי שממשיך פיתוח של פרויקט קיים בשם "אוצר ספרים" (מערכת ניהול ספריית ישיבה תורנית דסקטופית אופליין-פירסט).
-הפרויקט כבר קיים במלואו, נבנה ב-5 שלבים ופועל על המחשב המקומי (Windows) בנתיב: C:\OtzarSefarim
-הפרויקט רץ מקומית דרך Node.js ו-Express על פורט 127.0.0.1:4747 ונפתח בחלון עצמאי של Microsoft Edge (--app).
-
-להלן כל הפרטים הטכניים, הארכיטקטורה, מסד הנתונים, מה שכבר הושלם, וההחלטות שהתקבלו עם המשתמש:
-```
+מסמך זה מרכז את הארכיטקטורה העדכנית, מבנה הקבצים המודולרי, סכימת מסד הנתונים, מסלולי ה-API, מערך הבדיקות, ותהליכי הבנייה והעדכון של **"אוצר ספרים"** (מערכת ניהול ספרייה תורנית אופליין-פירסט לדסקטופ Windows + אפליקציית מובייל נלווית).
 
 ---
 
-## 2. מטרת המערכת ודרישות היסוד
-- **שם המערכת**: "אוצר ספרים" — ניהול ספריית ישיבה.
-- **אופי המערכת**: יישום שולחני (Desktop Web App), אופליין-פירסט (Offline-First), בשפה העברית עם ממשק RTL מלא.
-- **עיצוב ומיתוג**: השראה מעיצוב "אוצר החוכמה" — שילוב צבעים לבן/קרם וכתום עמוק (`#FFFFFF` / `#FFF7ED` / `#EA580C`), תמיכה בערכות צבעים (כתום-לבן, כחול קלאסי, ירוק זית) ומצב כהה (Dark Mode).
-- **סביבת הרצה מקומית**:
-  - תיקיית הפרויקט: `C:\OtzarSefarim`
-  - קובץ הפעלה מהיר בדסקטופ: `C:\OtzarSefarim\launch.bat` שמפעיל את השרת ופותח `msedge --app=http://127.0.0.1:4747` במסך מלא.
-  - מסד נתונים מקומי: SQLite (`C:\OtzarSefarim\data\otzar.db`) באמצעות הדרייבר המובנה `node:sqlite` (Node v26).
+## 1. סקירת המערכת והפלטפורמות
+- **אפליקציית דסקטופ (`C:\OtzarSefarim`, גרסה `1.0.55`)**:
+  - מעטפת **Electron** (`electron/main.ts`) המריצה שרת **Express** מקומי (`server/index.ts`, ברירת מחדל `127.0.0.1:4747` או פורט פנוי סמוך) וממשק **React 19 + TypeScript + Tailwind CSS v4 + Vite 6**.
+  - ממשק עברי מלא ב-RTL, ערכות נושא מובנות (כתום-אוצר, כחול קלאסי, ירוק זית) + מצב כהה (Dark Mode).
+  - הפרדה מלאה בין **עמדת קיוסק/משתמש רגיל** (חיפוש, מפה, השאלה והחזרה) לבין **מצב מנהל מוגן PIN** (`x-admin-token`, כניסה דרך `Ctrl+Shift+A` או כפתור המנעול, PIN ברירת מחדל `1234`).
+- **אפליקציית מובייל נלווית (`C:\OtzarSefarimMobile`, גרסה `1.0.25`)**:
+  - **React + Vite + Capacitor Android** (תיקיית Android + בנייה ב-GitHub Actions), מסונכרנת מול הדסקטופ דרך **Firebase Firestore** ו-QR Pairing, וחולקת לוגיקת ליבה ומחרוזות מתוך `shared/`.
+- **Offline-First SQLite**:
+  - שכבת אחידה (`server/db/adapter.ts`) עם שרשרת גיבוי אוטומטית: `better-sqlite3` ← `node:sqlite` (Node 26 המובנה) ← `sql.js` (WASM טהור).
+  - נתיב מסד הנתונים בדסקטופ: `data/otzar.db` (עם WAL, טבלת `sync_outbox` לסנכרון דלתא וגיבויים אוטומטיים לפני פעולות קריטיות).
 
 ---
 
-## 3. היסטוריית בקשות המשתמש והחלטות מפתח שהתקבלו
-1. **שגיאה בשמירת המפה**: תוקנה בעיית שמירה במודול עורך המפה הדו-ממדית.
-2. **"קיר דמיוני" בהזזת ארונות ימינה**: תוקן חישוב הגבולות וה-clamping במפה כך שרוטציה (90°/180°/270°) מתחשבת ברוחב/גובה הממשי ולא חוסמת תנועה.
-3. **מיקום הכניסה לספרייה**:
-   - המשתמש ביקש למקם את הכניסה ישירות על גבי המפה.
-   - המשתמש ציין כי הבר הצדדי "מיקום הכניסה לספרייה" מיותר — הבר הוסר, וסמן הכניסה ניתן לגרירה ישירה על גבי לוח המפה (Canvas).
-4. **שינוי מידות ארונות בקלות**:
-   - הוספו 8 ידיות שינוי גודל (4 פינות ו-4 צלעות) המאפשרות משיכה ישירה של אורך ורוחב הארון באמצעות העכבר.
-5. **הפרדה מלאה בין משתמש רגיל (עמדת קיוסק) לבין מנהל (Admin)**:
-   - **עמדת משתמש רגיל (ברירת מחדל)**: רואה **רק** "חיפוש ואיתור" (כולל מפה דו-ממדית) ו"השאלה והחזרה".
-   - כפתורי הוספה/עריכה/מחיקה של ספרים, ייבוא שואלים, קטלוג ו-AI, הדפסת מדבקות, עורך מפה, הגדרות ופרטי DB — כולם מוסתרים בממשק וחסומים בשרת (מחזירים שגיאת `401 Unauthorized`).
-   - **כניסת מנהל**: באמצעות כפתור עדין בתחתית הסרגל או בקיצור המקלדת `Ctrl+Shift+A`.
-   - **קוד PIN ראשוני**: `1234` (ניתן לשינוי בהגדרות).
-   - **נעילה**: כפתור מהיר "נעל לעמדת משתמש" בראש המסך.
-6. **עריכת ספרים קיימים**:
-   - נוסף כפתור עיפרון (עריכה) ישירות בשורת התוצאות בחיפוש וכן בתוך חלון המיקום (Location Modal) עבור מנהל.
-7. **כיוון עברית במדבקות (הבקשה האחרונה)**:
-   - ה-PDF המוטמע הציג עברית במהופך כיוון שנעשה שימוש כפול ב-bidi-js יחד עם fontkit. תוקן כך שמועבר טקסט ישיר ו-fontkit מעצב ומסדר את הגליפים בצורה תקינה.
+## 2. מבנה תיקיות מודולרי עדכני (אחרי פיצול שלבים 1–5)
+
+### א. שכבה משותפת (`shared/`)
+- **`shared/torah/`**:
+  - `volumeAndCoverage.ts` — **Facade Re-export** השומר 100% תאימות ייבוא לדסקטופ ולמובייל ומאחד את 7 תתי-המודולים הבאים:
+    - `gematriaAndCanon.ts` — גימטריה (`1–999`), דירוג סדרות/מסכתות/חומשים/שו"ע/רמב"ם קנוני, ומיון כרכים טבעי.
+    - `setSorting.ts` — השוואת ספרים בסט (`compareSetBooks`, `compareSetBooksByVolume`, `compareCatalogBooksByVolume`).
+    - `coverageParsing.ts` — פרסור ונירמול טווחי סימנים/דפים (`parseCoverageRanges`, `normalizeCoverageRange`, `matchCoverageRange`) כולל הגנה על מילים כמו `עד`/`של`/`על`/`רב`/`נח`.
+    - `coverageInference.ts` — הסקת כרך מטווח, זיהוי חוסרים ואנומליות בסטים (`computeMissingSetSlots`, `detectCoverageAnomaliesForSet`), ותבניות כותר.
+    - `bookDisplayLayout.ts` — חוקי תצוגת כרטיסי ספר ודריסות פר-סט (`formatBookDisplayParts`).
+    - `multiFieldNormalizers.ts` — מודל שדות מרובים (`titles_json`, `authors_json`, `categories_json`), ניקוי תארים (`cleanRabbinicTitles`), שמירת תואר מועדף (`הרב`/`רבי`), ומניעת כפילות כרך בכותרת.
+    - `cabinetCapacity.ts` — חישוב קיבולת מדפים ורוחב נטו בארון (`computeCabinetCapacityMetrics`).
+  - `tags.ts` — פרסור וניקוי תגיות (`parseTagsSafe`, שמירת גרשיים כמו `ש"ס`, סינון תו בודד) וסינון תגיות ספציפיות לכרך בעבודה על סט.
+  - `formatSize.ts` — נרמול דו-כיווני של פורמט/גודל ספר (`קטן (כיס)`, `בינוני`, `רגיל`, `גדול (פוליו)`).
+- **`shared/strings/`**: `dictionary.ts` ו-`engine.ts` — מילון מחרוזות מרכזי מסונכרן דסקטופ/מובייל (נבדק ב-`npm run check:strings`).
+- **`shared/aiCsvStatus.ts`** — ניהול סטטוס סקירת AI CSV תלת-מצבי (`unchecked` / `pending` / `checked`).
+
+### ב. שרת Express ומסד נתונים (`server/`)
+- **`server/index.ts`** — אתחול השרת, Middleware לסנכרון, ורישום מסודר של הנתיבים:
+  - **סדר קריטי ב-Express**: `bookSets.ts` (נתיבי `/api/books/set*`, `/api/books/missing-sets-summary`, `/api/books/bulk-update` וכו') נרשם **לפני** `books.ts` (`/api/books/:barcode`). בדומה לכך ב-`cabinets.ts`, `/api/cabinets/layout/batch` נרשם לפני `/api/cabinets/:id`.
+- **`server/db/`**:
+  - `adapter.ts` — ממשק DB מאוחד (`better-sqlite3` / `node:sqlite` / `sql.js`).
+  - `schema.ts` — יצירת 9 הטבלאות, אינדקסים, ומיגרציות עמודות בטוחות.
+  - `startupMigrations.ts` — סריקת נירמול/אתחול בהפעלת השרת.
+- **`server/routes/`** (14 מודולים ממוקדים):
+  - `healthAndSettings.ts`, `cabinets.ts`, `bookSets.ts`, `books.ts`, `circulation.ts`, `catalogAi.ts`, `labelsAndAdmin.ts`, `normalization.ts`, `csvPatch.ts`, `csvPendingProposals.ts`, `csvPendingProposalsStore.ts`, `sync.ts`, `strings.ts`, `updater.ts`.
+- **`server/ai/`**: `geminiService.ts` — סריקת OCR/שדרה (מאגר מפתחות + מודל משני + העשרה), תמיכה ב-Shelf-Set ו-Embeddings (`768d`).
+- **`server/auth/`**: `adminAuth.ts` — אסימון מנהל (`x-admin-token`) ו-PIN.
+- **`server/pdf/`**: `labelsPdf.ts` — הפקת מדבקות ברקוד Code-128 בתבנית A4 (`pdf-lib`, `fontkit`, `bwip-js`, Arial עברי).
+- **`server/search/`**: `torahSearch.ts`, `torahAuthority.ts`, `multiShelfSetOrganizer.ts`.
+- **`server/strings/`**: `stringsStore.ts` (טעינת דריסות שפה חמות).
+- **`server/sync/`**: `firebaseSync.ts`, `pendingProposalsSync.ts`, `releaseNotes.ts`, `setupBundle.ts`.
+
+### ג. ממשק לקוח (`client/src/`)
+- `App.tsx` — מעטפת הניווט הראשית, מצב מנהל, והתראות עדכון; טאב ההגדרות הופרד אל `settings/SettingsTab.tsx`.
+- מודולים ותיקיות משנה:
+  - **`client/src/components/SearchModule.tsx` + `search/`**: `searchSortUtils.ts`, `SearchFilterSidebar.tsx`, `SearchBulkActionBar.tsx`, `SearchResultsTable.tsx`, `BulkEditModal.tsx`, `QuickAddBookModal.tsx`, `DeleteBookConfirmModal.tsx`.
+  - **`client/src/components/CatalogModule.tsx` + `catalog/`**: `catalogTypes.ts`, `useManualCatalog.ts`, `useAiScanAndWebcam.ts`, `useAiReviewQueue.ts`, `CatalogMissingSetsBanner.tsx`, `ManualCatalogTab.tsx`, `AiScanUploadTab.tsx`, `AiReviewQueueTab.tsx`, `AiQueueMonitorBar.tsx`, `AiReviewBanners.tsx`, `QueueImageViewer.tsx`, `SetSyncFieldCheckbox.tsx`, `ShelfSetScanPanel.tsx`, `ShelfSetVolumesEditor.tsx`.
+  - **`client/src/components/LocationModal.tsx` + `location/`**: `locationTypes.ts`, `useLocationModal.ts`, `LocationViewBody.tsx`, `LocationEditForm.tsx`, `LocationSetSection.tsx`, `LocationAiReanalyzePanel.tsx`.
+  - **`client/src/components/MapEditorModule.tsx` + `map/`**: `mapGeometryUtils.ts`, `MapToolbarAndAddForm.tsx`, `MapCanvasStage.tsx`, `CabinetInspectorPanel.tsx`, `ShelvingReportModal.tsx`.
+  - **`client/src/components/settings/`**: `SettingsTab.tsx`, `GeneralSettingsSection.tsx`, `VolumeNotationRulesSection.tsx`, `MaintenanceSettingsSection.tsx`, `SetupTransferPanel.tsx`.
+  - רכיבים עצמאיים מרכזיים נוספים: `LibraryMap2D.tsx`, `CirculationModule.tsx`, `LabelsModule.tsx`, `NormalizationCenterPanel.tsx`, `SmartCsvPatchPanel.tsx`, `CsvPatchDiffTable.tsx`, `FirebaseSyncPanel.tsx`, `BookDisplayLayoutEditor.tsx`, `RecycleBinModal.tsx`, `SmartShelfOrganizerModal.tsx`, `SetPatternBuilderModal.tsx`, `BugReportModal.tsx`, `UpdaterPanel.tsx`, `WhatsNewModal.tsx`, `StringsEditorPanel.tsx`, `AiSettingsPanel.tsx`.
+
+### ד. מעטפת Electron ועדכונים (`electron/`, `.github/workflows/`)
+- `electron/main.ts`, `electron/preload.ts`, `electron/dataMigration.ts`, `electron/windowsCerts.ts`, `electron/updaterSplash.ts` (+ יישום Splash ב-.NET ב-`electron/updater-splash/`).
+- בניית מתקין Windows (`.exe` NSIS) וייצוא שחרור מתבצעים אוטומטית ב-GitHub Actions (`.github/workflows/build-release.yml`, וכן `process-bug-reports.yml`). **אין להריץ `dist:win` או `dist:dir` מקומית על המחשב החלש.**
 
 ---
 
-## 4. ארכיטקטורה טכנולוגית (Tech Stack)
-- **Frontend**:
-  - React 18, TypeScript, Vite, Tailwind CSS.
-  - אייקונים: `lucide-react`.
-  - קומפוננטות ראשיות:
-    - `App.tsx` — מעטפת ראשית, ניהול מצב Admin/משתמש רגיל, מעקב PIN, טעינת ערכות נושא.
-    - `SearchModule.tsx` — חיפוש תורני מקומי מתקדם, סינון קטגוריות/סטטוס, כפתור איתור במפה, עריכת ספר מהירה.
-    - `LibraryMap2D.tsx` — תצוגת מפת ספרייה דו-ממדית לקורא (ארונות, מדפים, הדגשת הארון המבוקש והכניסה).
-    - `MapEditorModule.tsx` — עורך מפה למנהל (גרירה, שינוי אורך/רוחב ב-8 ידיות, סיבוב ב-90 מעלות, הוספת/מחיקת ארונות).
-    - `CirculationModule.tsx` — מערכת השאלה והחזרה (סל השאלות מרובה ברקודים, זיהוי ספרי עיון, החזרה מהירה, איחורים, ניהול שואלים וייבוא).
-    - `CatalogModule.tsx` — קטלוג ספרים מהיר, צילום מצלמת רשת / העלאת קבצים, דחיסה מקומית ב-Canvas, פענוח OCR עם Gemini, פיצול עותקים ויצירת ברקודים רציפים.
-    - `LabelsModule.tsx` — תור הדפסת מדבקות A4, בחירת מיקום התחלה ("מדבקה מספר X בדף"), הגדרות מילימטרים ושוליים, תצוגה מקדימה מוטמעת של ה-PDF.
-    - `AdminPinModal.tsx` — חלונית הזנת PIN מהירה למנהל.
-    - `AiSettingsPanel.tsx` — הגדרות מפתח Gemini, בדיקת חיבור, סטטיסטיקת וקטורים ואינדוקס סמנטי.
-- **Backend**:
-  - Node.js (v26.13.1) עם Express ו-TypeScript (`tsx`).
-  - מסד נתונים: `node:sqlite` (המודול המובנה של Node.js 22+ ללא תלות ב-node-gyp/compilers).
-  - עיבוד PDF: `pdf-lib` יחד עם `@pdf-lib/fontkit` והטמעת גופן Arial עברי מ-`C:\Windows\Fonts\arial.ttf`.
-  - ברקודים: `bwip-js` להפקת ברקוד תקני Code 128.
-  - עיבוד אקסל: ספריית `xlsx` לייבוא וייצוא קטלוג ושואלים.
-  - בינה מלאכותית: `@google/genai` (SDK הרשמי החדש) עבור Gemini OCR וחיפוש סמנטי היברידי (`gemini-embedding-001`).
+## 3. מבנה מסד הנתונים (`otzar.db` — 9 טבלאות ב-`server/db/schema.ts`)
+
+1. **`cabinets`**:
+   - `id` (PK), `code` (UNIQUE), `main_subject`, `shelves_count`, `x`, `y`, `width`, `height`, `rotation`
+   - מידות פיזיות: `width_cm`, `depth_cm`, `wall_thickness_cm`, `shelf_thickness_cm`, `height_cm`, `internal_dividers`
+   - נעילות וסנכרון: `lock_position`, `lock_dimensions`, `sync_id`, `updated_at`, `deleted_at`
+2. **`books`**:
+   - `barcode` (PK), `title`, `titles_json`, `set_name`, `sub_series`, `set_global_number`, `coverage_range`
+   - `author`, `authors_json`, `volume`, `publisher`, `pub_year`, `edition`, `category`, `categories_json`, `tags`
+   - חיפוש ומצב: `normalized_search`, `embedding` (BLOB 768d), `cabinet_id` (FK -> `cabinets.id`), `shelf_number`, `notes`
+   - תפעול: `status` (`available` / `borrowed` / `reference_only` / `lost`), `label_printed`, `format_size`, `thickness_mm`, `pages_count`, `barcode_status` (`assigned` / `pending_print`)
+   - AI CSV & סנכרון: `ai_csv_status` (`unchecked` / `pending` / `checked`), `ai_csv_checked_at`, `created_at`, `sync_id`, `updated_at`, `deleted_at`
+3. **`borrowers`**: `id` (PK), `full_name`, `shiur_group`, `phone`, `notes`, `created_at`, `sync_id`, `updated_at`, `deleted_at`.
+4. **`loans`**: `id` (PK), `book_barcode` (FK -> `books.barcode`), `borrower_id` (FK -> `borrowers.id`), `loan_date`, `due_date`, `return_date`, `sync_id`, `updated_at`, `deleted_at`.
+5. **`ai_catalog_queue`**:
+   - `id` (PK), `image_path`, `extra_images_json`, `default_cabinet_id`, `default_shelf_number`, `source_relay_id`
+   - `set_batch_id`, `is_shelf_set`, `spine_extracted_json`, `source_book_barcode`
+   - `processing_status` (`pending` / `processing` / `done` / `error`), `processing_started_at`, `extracted_json`, `error_message`
+   - `approval_status` (`pending` / `approved` / `rejected`), `deleted_at`, `recycle_expires_at` (סל מחזור ל-30 יום), `created_at`.
+6. **`book_images`**: `id` (PK), `book_barcode` (FK), `file_path`, `mime_type`, `source_type`, `queue_id`, `created_at`, `expires_at`, `deleted_at`.
+7. **`settings`**: `key` (PK), `value` — הגדרות ספרייה, מפתחות AI (`ai_keys_pool`), הגדרות מצגת/מידות ארונות, תבנית A4, ערכות נושא, סנכרון Firebase, כללי סימון כרכים והתעלמות מחוסרי סטים.
+8. **`sync_state`**: `key` (PK), `value` — מצב וסמני סנכרון מול Firestore.
+9. **`sync_outbox`**: `id` (PK), `entity_type`, `sync_id`, `operation` (`upsert` / `delete`), `payload_json`, `created_at`, `synced_at`.
 
 ---
 
-## 5. מבנה מסד הנתונים (Database Schema - 6 טבלאות)
-נמצא ב-`C:\OtzarSefarim\server\db\schema.ts`:
-1. `books`:
-   - `id` (INTEGER PRIMARY KEY)
-   - `barcode` (TEXT UNIQUE NOT NULL)
-   - `title` (TEXT NOT NULL)
-   - `author` (TEXT)
-   - `category` (TEXT NOT NULL)
-   - `volume` (TEXT)
-   - `cabinet_code` (TEXT)
-   - `shelf_number` (INTEGER)
-   - `copies_total`, `copies_available` (INTEGER)
-   - `is_reference_only` (INTEGER 0/1)
-   - `status` (TEXT: in_library / loaned / lost / damaged)
-   - `embedding` (BLOB - 768 float32 dimensions)
-   - `created_at`, `updated_at` (TEXT)
-2. `cabinets`:
-   - `code` (TEXT PRIMARY KEY)
-   - `subject` (TEXT)
-   - `shelves_count` (INTEGER)
-   - `x`, `y`, `width`, `height`, `rotation` (INTEGER)
-3. `borrowers`:
-   - `id` (INTEGER PRIMARY KEY)
-   - `full_name` (TEXT NOT NULL)
-   - `phone` (TEXT)
-   - `email` (TEXT)
-   - `group_name` (TEXT)
-   - `notes` (TEXT)
-   - `is_active` (INTEGER 0/1)
-4. `loans`:
-   - `id` (INTEGER PRIMARY KEY)
-   - `book_id`, `borrower_id` (INTEGER)
-   - `loan_date`, `due_date`, `return_date` (TEXT)
-   - `status` (TEXT: active / returned / overdue)
-5. `print_queue`:
-   - `id` (INTEGER PRIMARY KEY)
-   - `book_id` (INTEGER)
-   - `added_at`, `printed_at` (TEXT)
-   - `is_printed` (INTEGER 0/1)
-6. `settings`:
-   - `key` (TEXT PRIMARY KEY)
-   - `value` (TEXT)
-   - מפתחות שמורים: `library_name`, `default_loan_days`, `theme_preset`, `theme_mode`, `map_entrance`, `ai_api_key`, `ai_model`, `admin_pin`, `a4_template`, `label_config`.
+## 4. קבוצות מסלולי API עיקריות (`server/routes/`)
+- **ציבורי / עמדת משתמש רגיל (קיוסק)**:
+  - `GET /api/health`, `GET /api/settings`, `GET /api/strings`
+  - `GET /api/books`, `GET /api/books/set/:setName`, `POST /api/books/set-query`, `GET /api/books/set-details`, `GET /api/books/missing-sets-summary`, `GET /api/catalog/suggestions`
+  - `GET /api/cabinets`, `GET /api/borrowers`, `GET /api/loans`, `GET /api/loans/lookup/:barcode`, `POST /api/loans/checkout`, `POST /api/loans/return`, `PUT /api/loans/:id/extend`
+  - `GET /api/admin/status`, `POST /api/admin/login`, `POST /api/admin/logout`
+- **מוגן למנהל (`requireAdmin` / כותרת `x-admin-token`)**:
+  - **ספרים וסטים**: `POST / PUT / DELETE /api/books*`, `POST /api/books/bulk-update`, `POST /api/books/apply-volume-suggestions`, `POST /api/books/normalize-set-coverage`, `POST /api/books/clean-set-single-volumes`, `POST /api/books/ignore-missing-volume`, `POST /api/books/sync-set-fields`, `POST /api/books/apply-set-pattern`
+  - **מפה וארונות**: `POST / PUT / DELETE /api/cabinets*`, `PUT /api/cabinets/layout/batch`, `POST /api/cabinets/:id/duplicate`, `POST /api/cabinets/:id/shelves/action`
+  - **AI, סל מחזור ותמונות**: `/api/ai/*`, `/api/ai-queue/*` (כולל `upload-shelf-set`, `batch-apply-set`, `rotate-image`, `send-to-queue`), `/api/recycle-bin/*`, `/api/books/:barcode/images*`
+  - **תחזוקה, נירמול ו-CSV Patch**: `/api/maintenance/normalization/*`, `/api/export/books-smart*`, `/api/maintenance/csv-patch/*` (תצוגה מקדימה, החלה סלקטיבית פר-תא, Undo, ותור הצעות `pending`), `GET /api/reports/shelving`, `/api/shelving/*`
+  - **מדבקות, שואלים, ייצוא וגיבוי**: `/api/labels/*`, `/api/borrowers*`, `/api/export/books.csv|xlsx`, `/api/backup/*`, `/api/settings*`, `/api/admin/pin`
+  - **סנכרון, שפה ועדכונים**: `/api/sync/*` (כולל `setup-bundle/*`, `mobile-qr`, `ai-keys-backup*`), `/api/strings/*`, `/api/updater/*`, `POST /api/bug-report`
 
 ---
 
-## 6. פירוט מסלולי ה-API (Endpoints)
-- **ציבורי (עמדת משתמש רגיל)**:
-  - `GET /api/health` — בריאות שרת וספירות מסד נתונים.
-  - `GET /api/settings` — מחזיר הגדרות ציבוריות (מסנן את `admin_pin` ו-`ai_api_key`, ומחזיר `has_api_key: true/false`).
-  - `GET /api/books?q=...` — חיפוש תורני / סמנטי אופליין.
-  - `GET /api/cabinets` — רשימת ארונות עבור המפה.
-  - `GET /api/loans` — רשימת השאלות פעילות ובאיחור.
-  - `GET /api/loans/lookup/:barcode` — בדיקת ברקוד לקראת השאלה/החזרה.
-  - `POST /api/loans/checkout` — השאלת ספרים לסל שואל.
-  - `POST /api/loans/return` — החזרת ספרים מהירה.
-  - `PUT /api/loans/:id/extend` — הארכת תוקף השאלה.
-  - `GET /api/borrowers` — רשימת שואלים להשאלה.
-  - `POST /api/admin/login` — כניסת מנהל באמצעות PIN.
-  - `POST /api/admin/logout` — יציאת מנהל.
-- **מוגן למנהל בלבד (דורש כותרת x-admin-token)**:
-  - `PUT /api/settings` — עדכון הגדרות מערכת ומפתחות.
-  - `POST /api/admin/pin` — שינוי קוד PIN.
-  - `POST /api/books`, `PUT /api/books/:id`, `DELETE /api/books/:id` — ניהול ספרים.
-  - `POST /api/cabinets`, `PUT /api/cabinets`, `DELETE /api/cabinets/:code` — ניהול מפה.
-  - `POST /api/borrowers`, `PUT /api/borrowers/:id`, `DELETE /api/borrowers/:id` — ניהול שואלים.
-  - `POST /api/borrowers/import-preview`, `POST /api/borrowers/import-commit` — ייבוא שואלים מקובץ.
-  - `GET /api/labels/queue`, `POST /api/labels/queue/add`, `POST /api/labels/queue/mark-printed` — תור מדבקות.
-  - `POST /api/labels/generate-pdf` — הפקת PDF מדבקות A4.
-  - `GET /api/export/books.xlsx`, `GET /api/export/books.csv` — ייצוא קטלוג.
-  - `GET /api/backup/download`, `POST /api/backup/save-local` — גיבוי מסד נתונים.
-  - כל מסלולי ה-AI: `/api/ai/*`, `/api/ai-queue/*`.
-
----
-
-## 7. פקודות שימושיות להרצה ובדיקה ב-Windows PC
-- **הפעלה מלאה של האפליקציה**:
-  לחיצה כפולה על: `C:\OtzarSefarim\launch.bat`
-- **בניית Frontend מחדש**:
-  `cmd /c "cd /d C:\OtzarSefarim && npm run build"`
-- **הפעלת שרת הפיתוח ישירות**:
-  `cmd /c "cd /d C:\OtzarSefarim && npx tsx server/index.ts"`
-- **בדיקת בריאות שרת**:
-  `curl http://127.0.0.1:4747/api/health`
+## 5. מערך בדיקות ופקודות עבודה (`C:\OtzarSefarim`)
+- **בדיקות יחידה מהירות** (`npm test` — רצות ב-`tsx --test` ללא נגיעה ב-`otzar.db` האמיתי):
+  - `tests/gematriaAndCoverage.test.ts` — גימטריה `1–999` (כולל `800–999`), הגנת מילים בעברית, טווחי סימנים/דפים.
+  - `tests/titlesAndFacade.test.ts` — ניקוי תארים ושמירת `הרב`/`רבי`, שדות מרובים, תצוגה, והתאמת ייצוא 100% של `volumeAndCoverage.ts`.
+  - `tests/setSortingAndMissing.test.ts` — מיון קנוני, מספור גלובלי וזיהוי חוסרים ואנומליות בסטים.
+  - `tests/mapGeometryAndCapacity.test.ts` — גבולות ארונות מסובבים, הצמדה מגנטית, מניעת חפיפות וחישובי קיבולת.
+  - `tests/csvPatchAndTags.test.ts` — תגיות עם גרשיים, מפריד ` | `, מיפוי `format_size`, ו-`previewCsvPatch` מול DB זמני מבודד.
+- **פקודות חובה לאימות שינויים**:
+  - הרצת בדיקות יחידה: `npm test`
+  - בניית Frontend + בדיקת טיפוסי TypeScript: `npm run build`
+  - בדיקת קבצי Electron (ללא אריזת מתקין כבדה): `npm run build:electron`
+  - בדיקת תאימות מילון Desktop/Mobile: `npm run check:strings`
+  - בדיקת טיפוסים במובייל (`C:\OtzarSefarimMobile`): `npx tsc --noEmit`
+  - הרצת פיתוח מקומית: `npm run dev` או `npm run electron:dev`
+- **בנייה והפצה**: מתבצעות **בלבד** דרך GitHub Actions בדחיפת גרסה/Tag — אין להריץ `dist:win` או `dist:dir` מקומית.

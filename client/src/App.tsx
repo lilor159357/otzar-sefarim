@@ -11,41 +11,23 @@ import {
   Database,
   Lock,
   ShieldCheck,
-  Download,
-  HardDrive,
-  KeyRound,
-  FileSpreadsheet,
   RefreshCw,
-  Bot,
-  Cloud,
-  Smartphone,
-  SlidersHorizontal,
-  Type,
   Trash2,
-  ListFilter,
-  Plus,
+  Bug,
 } from "lucide-react";
 import type { BookRow, CabinetRow, HealthData, ModuleKey, RoomDimensions, VolumeNotationRule } from "./types.ts";
-import { parseVolumeNotationRules, sanitizeBookDisplayLayoutConfig, torahNaturalVolumeRank, type BookDisplayLayoutConfig } from "./lib/torahUtils.ts";
-import { GlobalDisplayLayoutSection } from "./components/BookDisplayLayoutEditor.tsx";
+import { parseVolumeNotationRules, sanitizeBookDisplayLayoutConfig, type BookDisplayLayoutConfig } from "./lib/torahUtils.ts";
 import { SearchModule } from "./components/SearchModule.tsx";
 import { MapEditorModule } from "./components/MapEditorModule.tsx";
 import { CirculationModule } from "./components/CirculationModule.tsx";
 import { CatalogModule } from "./components/CatalogModule.tsx";
-import { AiSettingsPanel } from "./components/AiSettingsPanel.tsx";
-import { FirebaseSyncPanel } from "./components/FirebaseSyncPanel.tsx";
-import { SetupTransferPanel } from "./components/SetupTransferPanel.tsx";
-import { NormalizationCenterPanel } from "./components/NormalizationCenterPanel.tsx";
-import { SmartCsvPatchPanel } from "./components/SmartCsvPatchPanel.tsx";
-import { UpdaterPanel } from "./components/UpdaterPanel.tsx";
-import { StringsEditorPanel } from "./components/StringsEditorPanel.tsx";
+import { SettingsTab, type SettingsSubTabKey } from "./components/settings/SettingsTab.tsx";
 import { useStrings } from "./lib/stringsContext.tsx";
 import { WhatsNewModal, type RecentUpdateInfo } from "./components/WhatsNewModal.tsx";
 import { LabelsModule } from "./components/LabelsModule.tsx";
 import { AdminPinModal } from "./components/AdminPinModal.tsx";
 import { BugReportModal } from "./components/BugReportModal.tsx";
 import { LocationModal } from "./components/LocationModal.tsx";
-import { Bug } from "lucide-react";
 import { installFetchAdminInterceptor, setAdminToken } from "./lib/adminSession.ts";
 
 installFetchAdminInterceptor();
@@ -65,9 +47,8 @@ export default function App() {
   const [catalogRefreshTick, setCatalogRefreshTick] = useState(0);
   const [quickEditBook, setQuickEditBook] = useState<{ book: BookRow; editMode: boolean } | null>(null);
   const [adminSubTab, setAdminSubTab] = useState<"settings" | "map">("settings");
-  const [settingsTab, setSettingsTab] = useState<"general" | "ai" | "cloud" | "updates" | "strings" | "transfer" | "maintenance">("general");
+  const [settingsTab, setSettingsTab] = useState<SettingsSubTabKey>("general");
   const { overrides: activeStringOverrides, t } = useStrings();
-  const [generalSaveMsg, setGeneralSaveMsg] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [health, setHealth] = useState<HealthData | null>(null);
   const [settings, setSettings] = useState<Record<string, any>>({});
@@ -83,21 +64,12 @@ export default function App() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [showPinModal, setShowPinModal] = useState(false);
   const [showBugReportModal, setShowBugReportModal] = useState(false);
-  const [newPin, setNewPin] = useState("");
-  const [pinMsg, setPinMsg] = useState<string | null>(null);
-  const [backupMsg, setBackupMsg] = useState<string | null>(null);
   const [updateBehindCount, setUpdateBehindCount] = useState(0);
   const [updateReadyToInstall, setUpdateReadyToInstall] = useState(false);
   const [updateAvailableVer, setUpdateAvailableVer] = useState<string | null>(null);
   const [installingBannerUpdate, setInstallingBannerUpdate] = useState(false);
   const [dismissUpdateBanner, setDismissUpdateBanner] = useState(false);
   const [recentUpdate, setRecentUpdate] = useState<RecentUpdateInfo | null>(null);
-  const [editingVolumeRules, setEditingVolumeRules] = useState<VolumeNotationRule[] | null>(null);
-  const [newVolSymbol, setNewVolSymbol] = useState("");
-  const [newVolRank, setNewVolRank] = useState(1);
-  const [newVolLabel, setNewVolLabel] = useState("");
-  const [volumeRulesSaveMsg, setVolumeRulesSaveMsg] = useState<string | null>(null);
-  const [testVolInput, setTestVolInput] = useState("");
   const [smartCsvFilteredBarcodes, setSmartCsvFilteredBarcodes] = useState<string[] | null>(null);
   const [smartCsvFocusNonce, setSmartCsvFocusNonce] = useState(0);
 
@@ -108,12 +80,6 @@ export default function App() {
   const bookDisplayLayout: BookDisplayLayoutConfig = React.useMemo(() => {
     return sanitizeBookDisplayLayoutConfig(settings.book_display_layout);
   }, [settings.book_display_layout]);
-
-  useEffect(() => {
-    if (editingVolumeRules === null && settings.volume_notation_rules) {
-      setEditingVolumeRules(parseVolumeNotationRules(settings.volume_notation_rules));
-    }
-  }, [settings.volume_notation_rules]);
 
   const applyTheme = (preset: string, mode: string) => {
     const root = document.documentElement;
@@ -165,7 +131,7 @@ export default function App() {
       setSettings(sData);
       setBooks(bData);
       setCabinets(cData);
-      setCatalogRefreshTick((t) => t + 1);
+      setCatalogRefreshTick((tick) => tick + 1);
       applyTheme(sData.theme_preset || "otzar-orange", sData.theme_mode || "light");
     } catch (err: any) {
       setErrorMsg(err?.message || "כשל בחיבור למסד הנתונים המקומי");
@@ -260,8 +226,6 @@ export default function App() {
     return () => clearTimeout(bootTimer);
   }, []);
 
-
-
   const toggleFullscreen = async () => {
     try {
       if (!document.fullscreenElement) {
@@ -349,28 +313,6 @@ export default function App() {
     setSessionResetKey((k) => k + 1);
     setActiveTab("search");
     await loadAll("", "all", "all", false);
-  };
-
-  const downloadWithAuth = async (url: string, fallbackName: string) => {
-    try {
-      setBackupMsg(null);
-      const res = await fetch(url);
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || "שגיאה בהורדת הקובץ");
-      }
-      const blob = await res.blob();
-      const objUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = objUrl;
-      a.download = fallbackName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(objUrl), 2000);
-    } catch (e: any) {
-      setBackupMsg(e?.message || "שגיאה בייצוא הנתונים");
-    }
   };
 
   return (
@@ -667,601 +609,27 @@ export default function App() {
                   onReload={() => loadAll(searchQuery, statusFilter, categoryFilter)}
                 />
               ) : (
-                <div className="space-y-5 max-w-4xl">
-                  {/* 6 Horizontal Sub-Tabs for Display & System Settings */}
-                  <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl bg-[var(--otzar-surface-alt)] border border-[var(--otzar-border-muted)]">
-                    {[
-                      { id: "general", label: t("settings.generalTab"), icon: SlidersHorizontal },
-                      { id: "ai", label: t("settings.aiTab"), icon: Bot },
-                      { id: "cloud", label: t("settings.syncTab"), icon: Cloud },
-                      { id: "updates", label: t("settings.updaterTab"), icon: RefreshCw, badge: updateBehindCount > 0 ? updateBehindCount : 0 },
-                      { id: "strings", label: t("settings.stringsTab"), icon: Type, badge: Object.keys(activeStringOverrides).length || 0 },
-                      { id: "transfer", label: t("settings.transferTab"), icon: Smartphone },
-                      { id: "maintenance", label: t("settings.maintenanceTab"), icon: ShieldCheck },
-                    ].map((t) => {
-                      const TabIcon = t.icon;
-                      const active = settingsTab === t.id;
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => setSettingsTab(t.id as typeof settingsTab)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-medium cursor-pointer transition-colors whitespace-nowrap ${
-                            active
-                              ? "bg-[var(--otzar-accent)] text-white shadow-xs"
-                              : "text-[var(--otzar-text-muted)] hover:text-[var(--otzar-text)] hover:bg-[var(--otzar-bg)]"
-                          }`}
-                        >
-                          <TabIcon className="w-3.5 h-3.5 shrink-0" />
-                          <span>{t.label}</span>
-                          {t.badge ? (
-                            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${active ? "bg-white/25 text-white" : "bg-[var(--otzar-accent)] text-white"}`}>
-                              {t.badge}
-                            </span>
-                          ) : null}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* TAB 1: GENERAL & LIBRARY */}
-                  {settingsTab === "general" && (
-                    <div className="space-y-5 max-w-3xl">
-                      <div className="p-5 rounded-xl border border-[var(--otzar-border-muted)] space-y-4">
-                        <h2 className="font-semibold text-base">ערכת צבעים ומצב תאורה</h2>
-                        <div className="flex flex-wrap gap-2">
-                          {[
-                            { id: "otzar-orange", label: "כתום-לבן (אוצר החוכמה)" },
-                            { id: "classic-blue", label: "כחול קלאסי" },
-                            { id: "forest-green", label: "ירוק זית רגוע" },
-                          ].map((p) => (
-                            <button
-                              key={p.id}
-                              type="button"
-                              onClick={() => updateThemeSetting(p.id, settings.theme_mode || "light")}
-                              className={`px-4 py-2 rounded-lg text-sm font-medium border cursor-pointer ${
-                                (settings.theme_preset || "otzar-orange") === p.id
-                                  ? "border-[var(--otzar-accent)] bg-[var(--otzar-surface)] text-[var(--otzar-accent)]"
-                                  : "border-[var(--otzar-border-muted)]"
-                              }`}
-                            >
-                              {p.label}
-                            </button>
-                          ))}
-                        </div>
-
-                        <div className="flex gap-2 pt-2">
-                          {[
-                            { id: "light", label: "מצב בהיר" },
-                            { id: "dark", label: "מצב כהה" },
-                          ].map((m) => (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => updateThemeSetting(settings.theme_preset || "otzar-orange", m.id)}
-                              className={`px-4 py-2 rounded-lg text-sm font-medium border cursor-pointer ${
-                                (settings.theme_mode || "light") === m.id
-                                  ? "border-[var(--otzar-accent)] bg-[var(--otzar-accent)] text-white"
-                                  : "border-[var(--otzar-border-muted)]"
-                              }`}
-                            >
-                              {m.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="p-5 rounded-xl border border-[var(--otzar-border-muted)] space-y-4">
-                        <h2 className="font-semibold text-base">הגדרות כלליות, השאלה וברקודים</h2>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-                          <div>
-                            <label htmlFor="app-library-name" className="block text-xs font-medium mb-1">שם הספרייה / הישיבה</label>
-                            <input
-                              id="app-library-name"
-                              type="text"
-                              value={settings.library_name || ""}
-                              onChange={(e) => setSettings((p) => ({ ...p, library_name: e.target.value }))}
-                              className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-                            />
-                          </div>
-                          <div>
-                            <label htmlFor="app-default-loan-days" className="block text-xs font-medium mb-1">ימי השאלה כברירת מחדל</label>
-                            <input
-                              id="app-default-loan-days"
-                              type="number"
-                              min={1}
-                              max={365}
-                              value={settings.default_loan_days || "14"}
-                              onChange={(e) => setSettings((p) => ({ ...p, default_loan_days: e.target.value }))}
-                              className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
-                            />
-                          </div>
-                          <div>
-                            <label htmlFor="app-barcode-prefix" className="block text-xs font-medium mb-1">קידומת ברקוד (אופציונלי)</label>
-                            <input
-                              id="app-barcode-prefix"
-                              type="text"
-                              dir="ltr"
-                              placeholder="למשל: OTZ-"
-                              value={settings.barcode_prefix ?? ""}
-                              onChange={(e) => setSettings((p) => ({ ...p, barcode_prefix: e.target.value }))}
-                              className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] font-mono"
-                            />
-                          </div>
-                          <div>
-                            <label htmlFor="app-next-barcode" className="block text-xs font-medium mb-1">מונה ברקוד אוטומטי הבא</label>
-                            <input
-                              id="app-next-barcode"
-                              type="number"
-                              min={1}
-                              dir="ltr"
-                              value={settings.next_barcode || "100001"}
-                              onChange={(e) => setSettings((p) => ({ ...p, next_barcode: e.target.value }))}
-                              className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] font-mono tabular-nums"
-                            />
-                          </div>
-                        </div>
-                        <div className="pt-3 border-t border-[var(--otzar-border-muted)] space-y-2.5">
-                          <div className="text-xs font-semibold text-[var(--otzar-text)]">מידות ברירת מחדל של ארונות ומדפים (עובי דופן/מדף וגובה)</div>
-                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
-                            <div>
-                              <label htmlFor="app-default-wall-thickness" className="block text-xs font-medium mb-1">עובי דופן ארון (ס״מ)</label>
-                              <input
-                                id="app-default-wall-thickness"
-                                type="number"
-                                min={0}
-                                max={30}
-                                step="0.5"
-                                dir="ltr"
-                                placeholder="2"
-                                value={settings.default_wall_thickness_cm ?? "2"}
-                                onChange={(e) => setSettings((p) => ({ ...p, default_wall_thickness_cm: e.target.value }))}
-                                className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
-                              />
-                            </div>
-                            <div>
-                              <label htmlFor="app-default-shelf-thickness" className="block text-xs font-medium mb-1">עובי מדף (ס״מ)</label>
-                              <input
-                                id="app-default-shelf-thickness"
-                                type="number"
-                                min={0}
-                                max={30}
-                                step="0.5"
-                                dir="ltr"
-                                placeholder="2"
-                                value={settings.default_shelf_thickness_cm ?? "2"}
-                                onChange={(e) => setSettings((p) => ({ ...p, default_shelf_thickness_cm: e.target.value }))}
-                                className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
-                              />
-                            </div>
-                            <div>
-                              <label htmlFor="app-default-cabinet-height" className="block text-xs font-medium mb-1">גובה ארון כולל (ס״מ · אופציונלי)</label>
-                              <input
-                                id="app-default-cabinet-height"
-                                type="number"
-                                min={30}
-                                max={500}
-                                step="any"
-                                dir="ltr"
-                                placeholder="לא הוגדר"
-                                value={settings.default_cabinet_height_cm ?? ""}
-                                onChange={(e) => setSettings((p) => ({ ...p, default_cabinet_height_cm: e.target.value }))}
-                                className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
-                              />
-                            </div>
-                          </div>
-                          <p className="text-[11px] text-[var(--otzar-text-muted)]">השאר גובה ארון ריק אם הארונות בגבהים שונים; ניתן להגדיר עובי דופן/מדף וגובה גם לכל ארון בנפרד בעורך המפה.</p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              setGeneralSaveMsg(null);
-                              await fetch("/api/settings", {
-                                method: "PUT",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({
-                                  library_name: settings.library_name || "אוצר ספרים",
-                                  default_loan_days: String(settings.default_loan_days || "14"),
-                                  barcode_prefix: String(settings.barcode_prefix ?? "").trim(),
-                                  next_barcode: String(settings.next_barcode || "100001").trim(),
-                                  default_wall_thickness_cm: String(settings.default_wall_thickness_cm ?? "2").trim() || "2",
-                                  default_shelf_thickness_cm: String(settings.default_shelf_thickness_cm ?? "2").trim() || "2",
-                                  default_cabinet_height_cm: String(settings.default_cabinet_height_cm ?? "").trim(),
-                                }),
-                              });
-                              await loadAll(searchQuery, statusFilter, categoryFilter);
-                              setGeneralSaveMsg("הגדרות הספרייה והברקודים נשמרו בהצלחה.");
-                            }}
-                            className="px-4 py-2 rounded-lg text-sm font-semibold text-white bg-[var(--otzar-accent)] hover:bg-[var(--otzar-accent-hover)] cursor-pointer"
-                          >
-                            שמור הגדרות
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab("labels")}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--otzar-border-muted)] hover:bg-[var(--otzar-surface)] cursor-pointer"
-                          >
-                            <Printer className="w-3.5 h-3.5 text-[var(--otzar-accent)]" />
-                            הגדרות תבניות מדבקות A4 ({Number(settings.a4_template?.rows) || 8}×{Number(settings.a4_template?.cols) || 3})
-                          </button>
-                          {generalSaveMsg && (
-                            <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">{generalSaveMsg}</span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Volume Notation Rules (חוקי המרת סימוני כרכים גמישים) */}
-                      <div className="p-5 rounded-xl border border-[var(--otzar-border-muted)] space-y-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 font-semibold text-base">
-                            <ListFilter className="w-4 h-4 text-[var(--otzar-accent)]" />
-                            <span>חוקי המרת סימוני כרכים גמישים (Volume Notation Rules)</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const defaultRules = parseVolumeNotationRules(null);
-                              setEditingVolumeRules(defaultRules);
-                              setVolumeRulesSaveMsg("שוחזרו כללי ברירת המחדל. לחץ שמור חוקי כרכים כדי לעדכן.");
-                            }}
-                            className="text-xs text-[var(--otzar-accent)] hover:underline cursor-pointer"
-                          >
-                            שחזר חוקי ברירת מחדל
-                          </button>
-                        </div>
-                        <p className="text-xs text-[var(--otzar-text-muted)]">
-                          הגדרת זוגות המרה וסדר מיון לכרכים בסטים: כוכביות (*, **), ספרות רומיות (I, II, III), נקודות (•, ••), אותיות וסימונים חופשיים. המערכת מזהה וממיינת אוטומטית לפיהם במחשב ובנייד.
-                        </p>
-
-                        {/* Rules table */}
-                        <div className="rounded-lg border border-[var(--otzar-border-muted)] overflow-hidden">
-                          <table className="w-full text-xs text-right">
-                            <thead className="bg-[var(--otzar-surface)] border-b border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)]">
-                              <tr>
-                                <th className="p-2 font-semibold">סימון / תו (Symbol)</th>
-                                <th className="p-2 font-semibold">סדר מיון (Rank)</th>
-                                <th className="p-2 font-semibold">תיאור / תווית</th>
-                                <th className="p-2 font-semibold text-center w-12">הסר</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
-                              {(editingVolumeRules || volumeNotationRules).map((rule, idx) => (
-                                <tr key={idx} className="hover:bg-[var(--otzar-surface)]/50">
-                                  <td className="p-2 font-mono font-bold text-sm text-[var(--otzar-accent)]" dir="ltr">
-                                    {rule.symbol}
-                                  </td>
-                                  <td className="p-2 font-mono tabular-nums font-semibold">
-                                    {rule.rank}
-                                  </td>
-                                  <td className="p-2 text-[var(--otzar-text-muted)]">
-                                    {rule.label || "—"}
-                                  </td>
-                                  <td className="p-2 text-center">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const current = editingVolumeRules || [...volumeNotationRules];
-                                        setEditingVolumeRules(current.filter((_, i) => i !== idx));
-                                      }}
-                                      className="p-1 text-red-600 hover:bg-red-50 rounded cursor-pointer"
-                                      title="הסר חוק"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-
-                        {/* Add new rule row */}
-                        <div className="p-3 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] space-y-2">
-                          <div className="text-xs font-semibold">הוספת סימון חדש:</div>
-                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs">
-                            <input
-                              type="text"
-                              value={newVolSymbol}
-                              onChange={(e) => setNewVolSymbol(e.target.value)}
-                              placeholder="סימון (למשל: **** או IV)"
-                              className="sm:col-span-4 px-2.5 py-1.5 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] font-mono"
-                              dir="ltr"
-                            />
-                            <input
-                              type="number"
-                              min={1}
-                              max={999}
-                              value={newVolRank}
-                              onChange={(e) => setNewVolRank(Number(e.target.value) || 1)}
-                              placeholder="סדר מיון (למשל: 4)"
-                              className="sm:col-span-3 px-2.5 py-1.5 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] font-mono tabular-nums"
-                            />
-                            <input
-                              type="text"
-                              value={newVolLabel}
-                              onChange={(e) => setNewVolLabel(e.target.value)}
-                              placeholder="תיאור (למשל: חלק ד)"
-                              className="sm:col-span-4 px-2.5 py-1.5 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!newVolSymbol.trim()) return;
-                                const current = editingVolumeRules ? [...editingVolumeRules] : [...volumeNotationRules];
-                                current.push({
-                                  symbol: newVolSymbol.trim(),
-                                  rank: Math.max(1, newVolRank),
-                                  label: newVolLabel.trim() || undefined,
-                                });
-                                current.sort((a, b) => a.rank - b.rank);
-                                setEditingVolumeRules(current);
-                                setNewVolSymbol("");
-                                setNewVolRank(current.length + 1);
-                                setNewVolLabel("");
-                              }}
-                              className="sm:col-span-1 inline-flex items-center justify-center p-1.5 rounded bg-[var(--otzar-accent)] text-white hover:bg-[var(--otzar-accent-hover)] cursor-pointer"
-                              title="הוסף חוק"
-                            >
-                              <Plus className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Test live preview */}
-                        <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-                          <span className="text-[var(--otzar-text-muted)] font-medium">בדיקת פענוח סימון בלייב:</span>
-                          <input
-                            type="text"
-                            value={testVolInput}
-                            onChange={(e) => setTestVolInput(e.target.value)}
-                            placeholder="הקלד סימון לבדיקה (למשל: ** או III או א-1)..."
-                            className="px-2.5 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] font-mono text-xs w-56"
-                            dir="ltr"
-                          />
-                          {testVolInput && (
-                            <span className="text-[var(--otzar-accent)] font-semibold tabular-nums">
-                              דירוג מחושב: {torahNaturalVolumeRank(testVolInput, editingVolumeRules || volumeNotationRules)}
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Save rules button */}
-                        <div className="flex flex-wrap items-center gap-3 pt-2">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              setVolumeRulesSaveMsg(null);
-                              const rulesToSave = editingVolumeRules || volumeNotationRules;
-                              const res = await fetch("/api/settings", {
-                                method: "PUT",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({
-                                  volume_notation_rules: rulesToSave,
-                                }),
-                              });
-                              if (res.ok) {
-                                await loadAll(searchQuery, statusFilter, categoryFilter);
-                                setVolumeRulesSaveMsg("חוקי סימוני הכרכים נשמרו בהצלחה ויסונכרנו למובייל.");
-                              } else {
-                                setVolumeRulesSaveMsg("שגיאה בשמירת חוקי כרכים.");
-                              }
-                            }}
-                            className="px-4 py-2 rounded-lg text-sm font-semibold text-white bg-[var(--otzar-accent)] hover:bg-[var(--otzar-accent-hover)] cursor-pointer"
-                          >
-                            שמור חוקי כרכים
-                          </button>
-                          {volumeRulesSaveMsg && (
-                            <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                              {volumeRulesSaveMsg}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <GlobalDisplayLayoutSection
-                        layoutConfig={bookDisplayLayout}
-                        books={books}
-                        onSaved={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
-                      />
-
-                      {/* Admin PIN Change */}
-                      <div className="p-5 rounded-xl border border-[var(--otzar-border-muted)] space-y-3">
-                        <div className="flex items-center gap-2 font-semibold text-base">
-                          <KeyRound className="w-4 h-4 text-[var(--otzar-accent)]" />
-                          <span>אבטחת מנהל (קוד PIN)</span>
-                        </div>
-                        <p className="text-xs text-[var(--otzar-text-muted)]">
-                          שינוי קוד ה-PIN הנדרש לפתיחת מצב מנהל (לפחות 4 תווים).
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2 text-sm">
-                          <input
-                            type="password"
-                            dir="ltr"
-                            value={newPin}
-                            onChange={(e) => setNewPin(e.target.value)}
-                            placeholder="קוד PIN חדש"
-                            className="px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] font-mono w-48"
-                          />
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              setPinMsg(null);
-                              if (newPin.trim().length < 4) {
-                                setPinMsg("הקוד חייב להכיל לפחות 4 תווים.");
-                                return;
-                              }
-                              const res = await fetch("/api/admin/pin", {
-                                method: "PUT",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({ newPin: newPin.trim() }),
-                              });
-                              const d = await res.json().catch(() => ({}));
-                              if (!res.ok) {
-                                setPinMsg(d.error || "שגיאה בעדכון קוד PIN");
-                              } else {
-                                setNewPin("");
-                                setPinMsg("קוד ה-PIN עודכן בהצלחה.");
-                              }
-                            }}
-                            className="px-4 py-2 rounded-lg text-sm font-semibold text-white bg-[var(--otzar-accent)] hover:bg-[var(--otzar-accent-hover)] cursor-pointer"
-                          >
-                            עדכן קוד PIN
-                          </button>
-                        </div>
-                        {pinMsg && <div className="text-xs text-[var(--otzar-accent)] font-medium">{pinMsg}</div>}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* TAB 2: AI */}
-                  {settingsTab === "ai" && (
-                    <div className="max-w-3xl">
-                      <AiSettingsPanel
-                        settings={settings}
-                        setSettings={setSettings}
-                        onReload={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
-                      />
-                    </div>
-                  )}
-
-                  {/* TAB 3: CLOUD FIREBASE */}
-                  {settingsTab === "cloud" && (
-                    <div className="max-w-3xl">
-                      <FirebaseSyncPanel
-                        onReload={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
-                      />
-                    </div>
-                  )}
-
-                  {/* TAB 4: SOFTWARE UPDATES */}
-                  {settingsTab === "updates" && (
-                    <div className="max-w-3xl">
-                      <UpdaterPanel onUpdateStatusChange={setUpdateBehindCount} />
-                    </div>
-                  )}
-
-                  {/* TAB 4.5: LIVE STRINGS EDITOR */}
-                  {settingsTab === "strings" && (
-                    <div className="max-w-3xl">
-                      <StringsEditorPanel onRequireAdmin={() => setShowPinModal(true)} />
-                    </div>
-                  )}
-
-                  {/* TAB 5: TRANSFER TO ANOTHER DEVICE */}
-                  {settingsTab === "transfer" && (
-                    <div className="max-w-3xl">
-                      <SetupTransferPanel
-                        section="transfer"
-                        onReload={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
-                      />
-                    </div>
-                  )}
-
-                  {/* TAB 6: MAINTENANCE & RESET */}
-                  {settingsTab === "maintenance" && (
-                    <div className="space-y-5 max-w-5xl">
-                      <SmartCsvPatchPanel
-                        initialFilteredBarcodes={smartCsvFilteredBarcodes}
-                        focusNonce={smartCsvFocusNonce}
-                        onCatalogUpdated={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
-                      />
-                      <NormalizationCenterPanel
-                        onCatalogUpdated={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
-                      />
-                      <div className="max-w-3xl space-y-5">
-                      <SetupTransferPanel
-                        section="reset"
-                        onReload={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
-                      />
-
-                      {/* Export & Local SQLite Backup */}
-                      <div className="p-5 rounded-xl border border-[var(--otzar-border-muted)] space-y-3">
-                        <div className="flex items-center gap-2 font-semibold text-base">
-                          <HardDrive className="w-4 h-4 text-[var(--otzar-accent)]" />
-                          <span>גיבוי וייצוא נתונים</span>
-                        </div>
-                        <div className="flex flex-wrap gap-2.5 text-sm">
-                          <button
-                            type="button"
-                            onClick={() => downloadWithAuth("/api/export/books.xlsx", "otzar-sefarim-catalog.xlsx")}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[var(--otzar-border-muted)] hover:bg-[var(--otzar-surface)] font-medium cursor-pointer"
-                          >
-                            <FileSpreadsheet className="w-4 h-4 text-[var(--otzar-accent)]" />
-                            ייצוא קטלוג ל-Excel (.xlsx)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => downloadWithAuth("/api/export/books.csv", "otzar-sefarim-catalog.csv")}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[var(--otzar-border-muted)] hover:bg-[var(--otzar-surface)] font-medium cursor-pointer"
-                          >
-                            <Download className="w-4 h-4 text-[var(--otzar-accent)]" />
-                            ייצוא קטלוג ל-CSV (עברית)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => downloadWithAuth("/api/backup/download", "otzar-backup.db")}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[var(--otzar-border-muted)] hover:bg-[var(--otzar-surface)] font-medium cursor-pointer"
-                          >
-                            <Database className="w-4 h-4 text-[var(--otzar-accent)]" />
-                            הורד גיבוי מסד נתונים (.db)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              setBackupMsg(null);
-                              const res = await fetch("/api/backup/save-local", { method: "POST" });
-                              const d = await res.json().catch(() => ({}));
-                              if (!res.ok) {
-                                setBackupMsg(d.error || "שגיאה בשמירת גיבוי מקומי");
-                              } else {
-                                setBackupMsg("הגיבוי נשמר בהצלחה בנתיב: " + d.path);
-                              }
-                            }}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-white bg-[var(--otzar-accent)] hover:bg-[var(--otzar-accent-hover)] font-semibold cursor-pointer"
-                          >
-                            <HardDrive className="w-4 h-4" />
-                            שמור גיבוי מקומי בתיקיית data/backups
-                          </button>
-                        </div>
-                        {backupMsg && <div className="text-xs text-[var(--otzar-accent)] font-medium" dir="auto">{backupMsg}</div>}
-                      </div>
-
-                      <div className="p-5 rounded-xl border border-[var(--otzar-border-muted)] text-sm space-y-1.5">
-                        <div className="font-semibold">פרטי מסד הנתונים והסביבה המקומית</div>
-                        <div className="text-[var(--otzar-text-muted)]">
-                          סביבת הרצה:{" "}
-                          <span className="text-[var(--otzar-text)]">
-                            {health?.isElectron ? "תוכנת שולחן עבודה עצמאית (Desktop)" : "שרת מקומי בדפדפן"}
-                          </span>
-                          {health?.appVersion && (
-                            <>
-                              <span aria-hidden="true" className="mx-1.5">·</span>
-                              <span className="font-mono tabular-nums text-[var(--otzar-text)]">v{health.appVersion}</span>
-                            </>
-                          )}
-                        </div>
-                        <div className="text-[var(--otzar-text-muted)]">דרייבר SQLite: <span className="font-mono text-[var(--otzar-text)]">{health?.driver}</span></div>
-                        {health?.dataDir && (
-                          <div className="text-[var(--otzar-text-muted)]">תיקיית נתונים: <span className="font-mono text-[var(--otzar-text)]" dir="ltr">{health.dataDir}</span></div>
-                        )}
-                        <div className="text-[var(--otzar-text-muted)]">נתיב קובץ מסד: <span className="font-mono text-[var(--otzar-text)]" dir="ltr">{health?.dbPath}</span></div>
-                        {health?.migratedFrom && (
-                          <div className="text-[var(--otzar-text-muted)]">
-                            הועתקו נתונים קיימים מ: <span className="font-mono text-[var(--otzar-text)]" dir="ltr">{health.migratedFrom}</span>
-                          </div>
-                        )}
-                        {health?.certSummary && health.certSummary.loadedCount > 0 && (
-                          <div className="text-[var(--otzar-text-muted)]">
-                            תעודות שורש Windows (תמיכת אתרוג/סינון):{" "}
-                            <span className="tabular-nums text-[var(--otzar-text)]">{health.certSummary.loadedCount} נטענו</span>
-                          </div>
-                        )}
-                      </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                <SettingsTab
+                  settingsTab={settingsTab}
+                  setSettingsTab={setSettingsTab}
+                  updateBehindCount={updateBehindCount}
+                  setUpdateBehindCount={setUpdateBehindCount}
+                  activeStringOverridesCount={Object.keys(activeStringOverrides).length}
+                  settings={settings}
+                  setSettings={setSettings}
+                  updateThemeSetting={updateThemeSetting}
+                  volumeNotationRules={volumeNotationRules}
+                  bookDisplayLayout={bookDisplayLayout}
+                  books={books}
+                  health={health}
+                  smartCsvFilteredBarcodes={smartCsvFilteredBarcodes}
+                  smartCsvFocusNonce={smartCsvFocusNonce}
+                  onOpenLabelsTab={() => setActiveTab("labels")}
+                  onRequireAdmin={() => setShowPinModal(true)}
+                  onReloadGeneral={() => loadAll(searchQuery, statusFilter, categoryFilter)}
+                  onReloadWithSemantic={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
+                  t={t}
+                />
               )}
             </div>
           )}
@@ -1342,8 +710,8 @@ export default function App() {
       />
       {showPinModal && (
         <AdminPinModal
-          onSuccess={async (t) => {
-            setAdminToken(t);
+          onSuccess={async (token) => {
+            setAdminToken(token);
             setIsAdmin(true);
             setShowPinModal(false);
             await loadAll(searchQuery, statusFilter, categoryFilter, semanticMode);
