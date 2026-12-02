@@ -2599,11 +2599,21 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         const nextCategory = "category" in allowed ? allowed.category : (nextCategoriesArr[0] || String(b.category || ""));
         const existingTitlesArr = resolveBookTitles({ title: String(b.title || ""), titles_json: String(b.titles_json || "[]") });
         const nextFormat = "format_size" in allowed ? allowed.format_size : String(b.format_size || "");
-        const nextThickness = "thickness_mm" in allowed ? allowed.thickness_mm : (b.thickness_mm ?? null);
+        const existingThicknessSource = String(b.thickness_source || "");
+        const nextThickness =
+          "thickness_mm" in allowed
+            ? (existingThicknessSource === "manual" && allowed.thickness_mm != null ? (b.thickness_mm ?? allowed.thickness_mm) : allowed.thickness_mm)
+            : (b.thickness_mm ?? null);
+        const nextThicknessSource =
+          "thickness_mm" in allowed
+            ? (nextThickness == null ? "" : existingThicknessSource === "manual" ? "manual" : "bulk")
+            : existingThicknessSource;
         const nextPagesCount = "pages_count" in allowed ? allowed.pages_count : (b.pages_count ?? null);
         const nextNotes = "notes" in allowed ? allowed.notes : String(b.notes || "");
         const nextCabinetId = "cabinet_id" in allowed ? allowed.cabinet_id : b.cabinet_id;
         const nextShelf = "shelf_number" in allowed ? allowed.shelf_number : b.shelf_number;
+        const locChanged = (nextCabinetId ?? null) !== (b.cabinet_id ?? null) || (nextShelf ?? null) !== (b.shelf_number ?? null);
+        const nextPlacementOrientation = locChanged ? "standing" : (String(b.placement_orientation || "") === "lying_top" ? "lying_top" : "standing");
         const nextStatus =
           "status" in allowed && String(b.status || "") !== "borrowed"
             ? allowed.status
@@ -2632,7 +2642,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           nextNotes,
         ]);
         db.run(
-          "UPDATE books SET sub_series = ?, coverage_range = ?, author = ?, authors_json = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, format_size = ?, thickness_mm = ?, pages_count = ?, notes = ?, status = ?, cabinet_id = ?, shelf_number = ?, tags = ?, normalized_search = ?, updated_at = ? WHERE barcode = ?",
+          "UPDATE books SET sub_series = ?, coverage_range = ?, author = ?, authors_json = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, notes = ?, status = ?, cabinet_id = ?, shelf_number = ?, tags = ?, normalized_search = ?, updated_at = ? WHERE barcode = ?",
           nextSubSeries,
           nextCoverage,
           nextAuthor,
@@ -2644,6 +2654,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           nextCategoriesJson,
           nextFormat,
           nextThickness,
+          nextThicknessSource,
+          nextPlacementOrientation,
           nextPagesCount,
           nextNotes,
           nextStatus,

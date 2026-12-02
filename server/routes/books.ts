@@ -164,6 +164,8 @@ export function registerBookRoutes(
       status = "available",
       format_size = "",
       thickness_mm = null,
+      thickness_source,
+      placement_orientation,
       pages_count = null,
       barcode_status = "assigned",
       copiesCount = 1,
@@ -192,6 +194,8 @@ export function registerBookRoutes(
     const postCategoriesJson = serializeCategoriesJson(postCategories);
 
     const parsedThickness = thickness_mm !== null && thickness_mm !== "" && Number(thickness_mm) > 0 ? Number(thickness_mm) : null;
+    const postThicknessSource = parsedThickness == null ? "" : (thickness_source === "photo" || thickness_source === "bulk" ? String(thickness_source) : "manual");
+    const postOrientation = placement_orientation === "lying_top" ? "lying_top" : "standing";
     const parsedPages = pages_count !== null && pages_count !== "" && Number(pages_count) > 0 ? Math.round(Number(pages_count)) : null;
 
     const count = Math.max(1, Math.min(200, Number(copiesCount) || 1));
@@ -224,13 +228,13 @@ export function registerBookRoutes(
         const syncId = newSyncId();
         const norm = buildNormalizedBookSearch([code, primaryTitle, ...finalPostTitles, cleanSetName, cleanSubSeries, postAuthorDisplay, ...postAuthors, finalVolume, normalizedCov, publisher, pub_year, edition, primaryCategory, ...postCategories, tagsArr.join(" "), notes]);
         db.run(
-          `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, thickness_source, placement_orientation, pages_count, barcode_status, sync_id, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           code, primaryTitle, postTitlesJson, cleanSetName, cleanSubSeries, parsedGlobalNum, postAuthorDisplay, postAuthorsJson, finalVolume, normalizedCov, String(publisher).trim(),
           String(pub_year).trim(), String(edition).trim(),
           primaryCategory, postCategoriesJson, JSON.stringify(tagsArr), norm, cabinet_id ? Number(cabinet_id) : null,
           shelf_number ? Number(shelf_number) : null, String(notes).trim(), status, now,
-          String(format_size || "").trim(), parsedThickness, parsedPages,
+          String(format_size || "").trim(), parsedThickness, postThicknessSource, postOrientation, parsedPages,
           barcode_status === "pending_barcode" ? "pending_barcode" : "assigned",
           syncId, now
         );
@@ -296,6 +300,29 @@ export function registerBookRoutes(
     } = req.body || {};
 
     const parsedThickness = thickness_mm !== null && thickness_mm !== "" && Number(thickness_mm) > 0 ? Number(thickness_mm) : null;
+    const prevThickness = existing.thickness_mm != null ? Number(existing.thickness_mm) : null;
+    const prevThicknessSource = String(existing.thickness_source || "");
+    const nextThicknessSource = !("thickness_mm" in bodyObj)
+      ? prevThicknessSource
+      : parsedThickness == null
+      ? ""
+      : parsedThickness !== prevThickness
+      ? "manual"
+      : (prevThicknessSource || "manual");
+    const nextCabIdNum = cabinet_id ? Number(cabinet_id) : null;
+    const nextShelfNum = shelf_number ? Number(shelf_number) : null;
+    const prevCabIdNum = existing.cabinet_id != null ? Number(existing.cabinet_id) : null;
+    const prevShelfNum = existing.shelf_number != null ? Number(existing.shelf_number) : null;
+    const locationChanged = nextCabIdNum !== prevCabIdNum || nextShelfNum !== prevShelfNum;
+    const nextPlacementOrientation = locationChanged
+      ? "standing"
+      : bodyObj.placement_orientation === "lying_top"
+      ? "lying_top"
+      : bodyObj.placement_orientation === "standing"
+      ? "standing"
+      : String(existing.placement_orientation || "") === "lying_top"
+      ? "lying_top"
+      : "standing";
     const parsedPages = pages_count !== null && pages_count !== "" && Number(pages_count) > 0 ? Math.round(Number(pages_count)) : null;
     const parsedGlobalNum = set_global_number !== null && set_global_number !== "" && Number(set_global_number) > 0 ? Math.round(Number(set_global_number)) : null;
     const cleanSetName = String(set_name || "").trim();
@@ -358,7 +385,7 @@ export function registerBookRoutes(
 
     db.run(
       `UPDATE books
-       SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, pages_count = ?, barcode_status = ?, updated_at = ?
+       SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, barcode_status = ?, updated_at = ?
        WHERE barcode = ?`,
       putPrimaryTitle,
       putTitlesJson,
@@ -376,12 +403,14 @@ export function registerBookRoutes(
       putCategoriesJson,
       JSON.stringify(tagsArr),
       norm,
-      cabinet_id ? Number(cabinet_id) : null,
-      shelf_number ? Number(shelf_number) : null,
+      nextCabIdNum,
+      nextShelfNum,
       String(notes).trim(),
       String(status),
       String(format_size || "").trim(),
       parsedThickness,
+      nextThicknessSource,
+      nextPlacementOrientation,
       parsedPages,
       String(barcode_status || "assigned"),
       now,

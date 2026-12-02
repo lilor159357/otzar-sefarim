@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Save, CheckCircle2, BarChart3, Sparkles } from "lucide-react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Save, CheckCircle2, BarChart3, Sparkles, Ruler } from "lucide-react";
 import type { CabinetRow, MapEntrance, RoomDimensions, ShelvingReport } from "../types.ts";
 import { adaptCabinetsToCanvas, DEFAULT_ENTRANCE, getRoomCanvasSize, getSourceCanvasForCabinets } from "./LibraryMap2D.tsx";
 import { SmartShelfOrganizerModal } from "./SmartShelfOrganizerModal.tsx";
@@ -27,6 +27,8 @@ import { MapToolbarAndAddForm } from "./map/MapToolbarAndAddForm.tsx";
 import { MapCanvasStage } from "./map/MapCanvasStage.tsx";
 import { CabinetInspectorPanel, type CabFieldEditingKey, type DistInputsState } from "./map/CabinetInspectorPanel.tsx";
 import { ShelvingReportModal } from "./map/ShelvingReportModal.tsx";
+
+const ShelfCalibrationModal = lazy(() => import("./shelfAudit/ShelfCalibrationModal.tsx"));
 
 interface MapEditorModuleProps {
   cabinets: CabinetRow[];
@@ -88,6 +90,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
   const [reportError, setReportError] = useState<string | null>(null);
   const [shelvingReport, setShelvingReport] = useState<ShelvingReport | null>(null);
   const [smartOpen, setSmartOpen] = useState(false);
+  const [calibrationOpen, setCalibrationOpen] = useState(false);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [snapGuides, setSnapGuides] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] });
 
@@ -790,6 +793,14 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
           </button>
           <button
             type="button"
+            onClick={() => setCalibrationOpen(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold border border-[var(--otzar-border)] bg-[var(--otzar-surface)] hover:bg-[var(--otzar-surface-alt)] cursor-pointer whitespace-nowrap"
+          >
+            <Ruler className="w-4 h-4 text-[var(--otzar-accent)]" />
+            {t("mobile.shelfCalibrationOpenBtn")}
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setReportOpen(true);
               void loadShelvingReport();
@@ -943,6 +954,18 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
             await loadShelvingReport();
           }}
         />
+      )}
+      {calibrationOpen && (
+        <Suspense fallback={null}>
+          <ShelfCalibrationModal
+            cabinets={cabinets}
+            onClose={() => setCalibrationOpen(false)}
+            onApplied={async () => {
+              await onReload();
+              await loadShelvingReport();
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

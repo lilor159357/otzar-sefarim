@@ -986,13 +986,79 @@ export class OtzarFirebaseSyncService {
   }
 
   
+  private insertShelfAuditFromRelay(relayId: string, data: Record<string, unknown>, savedImagePath: string): void {
+    const auditsDir = path.join(this.dataDir, "shelf_audits");
+    fs.mkdirSync(auditsDir, { recursive: true });
+    let destImagePath = savedImagePath;
+    try {
+      const ext = path.extname(savedImagePath) || ".jpg";
+      const targetName = `audit_${Date.now()}_${crypto.randomBytes(4).toString("hex")}${ext}`;
+      const targetPath = path.join(auditsDir, targetName);
+      fs.renameSync(savedImagePath, targetPath);
+      destImagePath = targetPath;
+    } catch {
+      // Keep original saved path if rename fails
+    }
+
+    let parsed: Record<string, any> = {};
+    try {
+      if (typeof data.shelf_audit_json === "string" && data.shelf_audit_json.trim()) {
+        parsed = JSON.parse(data.shelf_audit_json);
+      }
+    } catch {
+      parsed = {};
+    }
+
+    const cabSyncId = String(parsed.cabinet_sync_id || data.default_cabinet_sync_id || "").trim();
+    const cabCode = String(parsed.cabinet_code || data.default_cabinet_code || "").trim();
+    let cabId: number | null = null;
+    if (cabSyncId) {
+      cabId = this.db.get<{ id: number }>("SELECT id FROM cabinets WHERE sync_id = ? AND deleted_at IS NULL", cabSyncId)?.id ?? null;
+    }
+    if (!cabId && cabCode) {
+      cabId = this.db.get<{ id: number }>("SELECT id FROM cabinets WHERE code = ? AND deleted_at IS NULL", cabCode)?.id ?? null;
+    }
+
+    const shelfNumber = Math.max(1, Math.round(Number(parsed.shelf_number ?? data.default_shelf_number ?? 1) || 1));
+    const reportedWidthRaw = Number(parsed.reported_width_cm);
+    const reportedWidthCm = Number.isFinite(reportedWidthRaw) && reportedWidthRaw > 0 ? Math.round(reportedWidthRaw * 10) / 10 : null;
+    const imageRotation = ((Math.round((Number(parsed.image_rotation) || 0) / 90) * 90) % 360 + 360) % 360;
+    const itemsJson = JSON.stringify(Array.isArray(parsed.items) ? parsed.items : []);
+    const anchorsJson = JSON.stringify(Array.isArray(parsed.caliper_anchors) ? parsed.caliper_anchors : []);
+    const createdAt = String(data.created_at || new Date().toISOString());
+
+    this.db.run(
+      `INSERT OR IGNORE INTO shelf_audits (
+        source_relay_id, cabinet_id, cabinet_code, shelf_number, reported_width_cm, approved_width_cm,
+        image_path, image_rotation, audit_items_json, caliper_anchors_json, calibration_json, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 'pending', ?, ?)`,
+      relayId,
+      cabId,
+      cabCode,
+      shelfNumber,
+      reportedWidthCm,
+      reportedWidthCm,
+      destImagePath,
+      imageRotation,
+      itemsJson,
+      anchorsJson,
+      createdAt,
+      createdAt
+    );
+    setSyncStateVal(this.db, "last_sync_at", new Date().toISOString());
+    // ISOLATED: NEVER call onRelayArrived() (OCR pipeline) or touch ai_catalog_queue!
+  }
+
   private async finalizeChunkedRelay(groupId: string, staging: { parts: Map<number, string>; total: number; meta: Record<string, unknown> }): Promise<void> {
     if (!this.firestore) return;
     const sortedIndices = Array.from(staging.parts.keys()).sort((a, b) => a - b);
     const savedPaths = sortedIndices.map((i) => staging.parts.get(i)!).filter(Boolean);
     if (savedPaths.length === 0) return;
-
     const data = staging.meta;
+    if (String(data.relay_type || "") === "shelf_audit") {
+      this.insertShelfAuditFromRelay(groupId, data, savedPaths[0]);
+      return;
+    }
     let defaultCabId: number | null = null;
     const cabSyncId = String(data.default_cabinet_sync_id || "").trim();
     const cabCode = String(data.default_cabinet_code || "").trim();
@@ -1076,8 +1142,11 @@ export class OtzarFirebaseSyncService {
     this.relayProcessing.add(relayId);
     try {
       // Multi-part chunked relay handling (<450KB each from mobile)
-      // Idempotency check in SQLite
-      const already = this.db.get<{ id: number }>("SELECT id FROM ai_catalog_queue WHERE source_relay_id = ?", relayId);
+      // Idempotency check in SQLite (isolated across both queues)
+      const isShelfAudit = String(data.relay_type || "") === "shelf_audit";
+      const already = isShelfAudit
+        ? this.db.get<{ id: number }>("SELECT id FROM shelf_audits WHERE source_relay_id = ?", relayId)
+        : this.db.get<{ id: number }>("SELECT id FROM ai_catalog_queue WHERE source_relay_id = ?", relayId);
       if (already) {
         await deleteDoc(doc(this.firestore, "ai_relay_queue", relayId));
         this.addSparkUsage({ deletes: 1 });
@@ -1146,6 +1215,12 @@ export class OtzarFirebaseSyncService {
       if (savedPaths.length === 0) {
         await deleteDoc(doc(this.firestore, "ai_relay_queue", relayId));
         this.addSparkUsage({ deletes: 1 });
+        return;
+      }
+      if (isShelfAudit) {
+        this.insertShelfAuditFromRelay(relayId, data, savedPaths[0]);
+        await deleteDoc(doc(this.firestore, "ai_relay_queue", relayId));
+        this.addSparkUsage({ deletes: 1, relayProcessed: 1 });
         return;
       }
 
@@ -1592,6 +1667,7 @@ export class OtzarFirebaseSyncService {
                 wall_thickness_cm: cab.wall_thickness_cm != null ? Number(cab.wall_thickness_cm) : null,
                 shelf_thickness_cm: cab.shelf_thickness_cm != null ? Number(cab.shelf_thickness_cm) : null,
                 internal_dividers: cab.internal_dividers != null ? Math.max(0, Math.round(Number(cab.internal_dividers))) : 0,
+                shelf_widths_json: String(cab.shelf_widths_json || "{}"),
                 rotation: Number(cab.rotation) || 0,
                 lock_position: cab.lock_position === true || Number(cab.lock_position) === 1 ? 1 : 0,
                 lock_dimensions: cab.lock_dimensions === true || Number(cab.lock_dimensions) === 1 ? 1 : 0,
@@ -1669,6 +1745,8 @@ export class OtzarFirebaseSyncService {
               tags: parseTagsArray(bk.tags),
               format_size: String(bk.format_size || ""),
               thickness_mm: bk.thickness_mm != null ? Number(bk.thickness_mm) : null,
+              thickness_source: String(bk.thickness_source || ""),
+              placement_orientation: String(bk.placement_orientation || "") === "lying_top" ? "lying_top" : "standing",
               pages_count: bk.pages_count != null ? Number(bk.pages_count) : null,
               cabinet_sync_id: bk.cabinet_sync_id ? String(bk.cabinet_sync_id) : null,
               cabinet_code: bk.cabinet_code ? String(bk.cabinet_code) : null,
@@ -1877,6 +1955,8 @@ export class OtzarFirebaseSyncService {
       const rShelfThick = hasShelfThick ? (data.shelf_thickness_cm != null && Number(data.shelf_thickness_cm) >= 0 ? Number(data.shelf_thickness_cm) : null) : (existing?.shelf_thickness_cm != null ? Number(existing.shelf_thickness_cm) : null);
       const hasDividers = "internal_dividers" in data;
       const rDividers = hasDividers ? (data.internal_dividers != null && Number(data.internal_dividers) >= 0 ? Math.min(20, Math.round(Number(data.internal_dividers))) : 0) : (existing?.internal_dividers != null ? Math.round(Number(existing.internal_dividers)) : 0);
+      const hasShelfWidths = "shelf_widths_json" in data && typeof data.shelf_widths_json === "string";
+      const rShelfWidthsJson = hasShelfWidths ? String(data.shelf_widths_json || "{}") : String(existing?.shelf_widths_json || "{}");
       const hasLockPos = "lock_position" in data;
       const rLockPos = hasLockPos ? (data.lock_position === true || data.lock_position === "true" || Number(data.lock_position) === 1 ? 1 : 0) : (Number(existing?.lock_position) === 1 ? 1 : 0);
       const hasLockDim = "lock_dimensions" in data;
@@ -1885,7 +1965,7 @@ export class OtzarFirebaseSyncService {
       if (existing) {
         this.db.run(
           `UPDATE cabinets
-           SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = COALESCE(?, width_cm), depth_cm = COALESCE(?, depth_cm), height_cm = ?, wall_thickness_cm = ?, shelf_thickness_cm = ?, internal_dividers = ?, rotation = ?, lock_position = ?, lock_dimensions = ?, sync_id = ?, updated_at = ?, deleted_at = NULL
+           SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = COALESCE(?, width_cm), depth_cm = COALESCE(?, depth_cm), height_cm = ?, wall_thickness_cm = ?, shelf_thickness_cm = ?, internal_dividers = ?, shelf_widths_json = ?, rotation = ?, lock_position = ?, lock_dimensions = ?, sync_id = ?, updated_at = ?, deleted_at = NULL
            WHERE id = ?`,
           code,
           String(data.main_subject || ""),
@@ -1900,6 +1980,7 @@ export class OtzarFirebaseSyncService {
           rWallThick,
           rShelfThick,
           rDividers,
+          rShelfWidthsJson,
           Number(data.rotation) || 0,
           rLockPos,
           rLockDim,
@@ -1909,8 +1990,8 @@ export class OtzarFirebaseSyncService {
         );
       } else {
         this.db.run(
-          `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, rotation, lock_position, lock_dimensions, sync_id, updated_at, deleted_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+          `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, shelf_widths_json, rotation, lock_position, lock_dimensions, sync_id, updated_at, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
           code,
           String(data.main_subject || ""),
           Math.max(1, Number(data.shelves_count) || 5),
@@ -1924,6 +2005,7 @@ export class OtzarFirebaseSyncService {
           rWallThick,
           rShelfThick,
           rDividers,
+          rShelfWidthsJson,
           Number(data.rotation) || 0,
           rLockPos,
           rLockDim,
@@ -2079,6 +2161,12 @@ export class OtzarFirebaseSyncService {
         const oldBarcode = String(existing.barcode);
         const hasRemoteAiCsvCheckedAt = Object.prototype.hasOwnProperty.call(data, "ai_csv_checked_at") && data.ai_csv_checked_at !== undefined;
         const hasRemoteAiCsvStatus = Object.prototype.hasOwnProperty.call(data, "ai_csv_status") && data.ai_csv_status !== undefined;
+        const hasRemoteThickSrc = Object.prototype.hasOwnProperty.call(data, "thickness_source") && data.thickness_source !== undefined;
+        const nextThickSource = hasRemoteThickSrc ? String(data.thickness_source || "") : String(existing.thickness_source || "");
+        const hasRemoteOrient = Object.prototype.hasOwnProperty.call(data, "placement_orientation") && data.placement_orientation !== undefined;
+        const nextOrientation = hasRemoteOrient
+          ? (String(data.placement_orientation || "") === "lying_top" ? "lying_top" : "standing")
+          : (String(existing.placement_orientation || "") === "lying_top" ? "lying_top" : "standing");
         const nextAiCsvCheckedAt = hasRemoteAiCsvCheckedAt
           ? (data.ai_csv_checked_at ? String(data.ai_csv_checked_at) : null)
           : (existing.ai_csv_checked_at ? String(existing.ai_csv_checked_at) : null);
@@ -2095,7 +2183,7 @@ export class OtzarFirebaseSyncService {
           `UPDATE books
            SET barcode = ?, title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?,
                tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?,
-               format_size = ?, thickness_mm = ?, pages_count = ?, barcode_status = ?, ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ?, deleted_at = NULL
+               format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, barcode_status = ?, ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ?, deleted_at = NULL
                ${embBlob !== undefined ? ", embedding = ?" : ""}
            WHERE sync_id = ?`,
           targetBarcode,
@@ -2122,6 +2210,8 @@ export class OtzarFirebaseSyncService {
           Number(data.label_printed) ? 1 : 0,
           String(data.format_size || ""),
           data.thickness_mm != null ? Number(data.thickness_mm) : null,
+          nextThickSource,
+          nextOrientation,
           data.pages_count != null ? Number(data.pages_count) : null,
           barcodeStatus,
           nextAiCsvStatus,
@@ -2134,9 +2224,9 @@ export class OtzarFirebaseSyncService {
         this.db.run(
           `INSERT INTO books
            (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, embedding,
-            cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count,
+            cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, thickness_source, placement_orientation, pages_count,
             barcode_status, ai_csv_status, ai_csv_checked_at, sync_id, updated_at, deleted_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
           targetBarcode,
           rTitlePrimary,
           rTitlesJson,
@@ -2163,6 +2253,8 @@ export class OtzarFirebaseSyncService {
           String(data.created_at || remoteUpdated),
           String(data.format_size || ""),
           data.thickness_mm != null ? Number(data.thickness_mm) : null,
+          String(data.thickness_source || ""),
+          String(data.placement_orientation || "") === "lying_top" ? "lying_top" : "standing",
           data.pages_count != null ? Number(data.pages_count) : null,
           barcodeStatus,
           normalizeAiCsvStatus(data.ai_csv_status, data.ai_csv_checked_at),

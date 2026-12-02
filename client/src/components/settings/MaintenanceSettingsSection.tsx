@@ -1,5 +1,7 @@
-import React, { useState } from "react";
-import { Database, Download, FileSpreadsheet, HardDrive } from "lucide-react";
+import React, { Suspense, lazy, useState } from "react";
+import { Database, Download, FileSpreadsheet, HardDrive, Ruler } from "lucide-react";
+
+const ShelfCalibrationModal = lazy(() => import("../shelfAudit/ShelfCalibrationModal.tsx"));
 import type { HealthData } from "../../types.ts";
 import { SmartCsvPatchPanel } from "../SmartCsvPatchPanel.tsx";
 import { NormalizationCenterPanel } from "../NormalizationCenterPanel.tsx";
@@ -19,6 +21,7 @@ export const MaintenanceSettingsSection: React.FC<MaintenanceSettingsSectionProp
   onReloadWithSemantic,
 }) => {
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [calibrationOpen, setCalibrationOpen] = useState(false);
 
   const downloadWithAuth = async (url: string, fallbackName: string) => {
     try {
@@ -52,6 +55,25 @@ export const MaintenanceSettingsSection: React.FC<MaintenanceSettingsSectionProp
       <NormalizationCenterPanel
         onCatalogUpdated={onReloadWithSemantic}
       />
+      <div className="max-w-3xl p-4 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="font-semibold text-sm flex items-center gap-2">
+            <Ruler className="w-4 h-4 text-[var(--otzar-accent)]" />
+            <span>תחנת כיול מדפים ותפוסה מתמונה</span>
+          </div>
+          <p className="text-xs text-[var(--otzar-text-muted)] mt-0.5">
+            קליטת צילומי בדיקת מדף מהמובייל, אישור מידת רוחב בפועל וכיול עובי מדויק לספרים.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setCalibrationOpen(true)}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-semibold text-white bg-[var(--otzar-accent)] hover:bg-[var(--otzar-accent-hover)] cursor-pointer"
+        >
+          <Ruler className="w-4 h-4" />
+          <span>פתח תחנת כיול מדפים</span>
+        </button>
+      </div>
       <div className="max-w-3xl space-y-5">
         <SetupTransferPanel
           section="reset"
@@ -142,6 +164,14 @@ export const MaintenanceSettingsSection: React.FC<MaintenanceSettingsSectionProp
           )}
         </div>
       </div>
+      {calibrationOpen && (
+        <Suspense fallback={null}>
+          <ShelfCalibrationModal
+            onClose={() => setCalibrationOpen(false)}
+            onApplied={onReloadWithSemantic}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

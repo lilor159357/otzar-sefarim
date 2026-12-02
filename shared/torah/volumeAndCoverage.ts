@@ -111,7 +111,22 @@ export {
 
 export {
   computeCabinetCapacityMetrics,
+  parseShelfWidthsJson,
+  serializeShelfWidthsJson,
+  getEffectiveShelfWidthCm,
+  computeShelfLoadMetrics,
+  normalizeCopyMatchPart,
+  buildIdenticalCopyKey,
+  computeStandingRowCalibration,
   type CabinetCapacityDefaults,
   type CabinetCapacityInput,
   type CabinetCapacityMetrics,
+  type ThicknessSource,
+  type PlacementOrientation,
+  type ShelfWidthsMap,
+  type ShelfLoadBookInput,
+  type ShelfLoadMetrics,
+  type CalibrationBookInput,
+  type CalibrationBookAllocation,
+  type StandingRowCalibrationResult,
 } from "./cabinetCapacity.ts";

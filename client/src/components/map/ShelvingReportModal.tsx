@@ -171,7 +171,14 @@ export const ShelvingReportModal: React.FC<ShelvingReportModalProps> = ({
                                 <td className="py-2 px-3 font-semibold tabular-nums">
                                   {sh.shelfNumber > 0 ? `מדף ${sh.shelfNumber}` : "ללא מדף"}
                                 </td>
-                                <td className="py-2 px-3 tabular-nums">{sh.booksCount}</td>
+                                <td className="py-2 px-3 tabular-nums">
+                                  <span>{sh.booksCount}</span>
+                                  {(sh.lyingTopCount ?? 0) > 0 && (
+                                    <span className="mr-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                                      שוכבים מעל: {sh.lyingTopCount}
+                                    </span>
+                                  )}
+                                </td>
                                 <td className="py-2 px-3 tabular-nums">
                                   <span>{sh.totalThicknessCm} ס״מ</span>
                                   {sh.estimatedCapacityCm ? (
@@ -179,6 +186,11 @@ export const ShelvingReportModal: React.FC<ShelvingReportModalProps> = ({
                                       / {sh.estimatedCapacityCm} ({sh.fillPercent ?? 0}%)
                                     </span>
                                   ) : null}
+                                  {sh.isWidthMeasured && (
+                                    <span className="mr-1.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                      מדוד
+                                    </span>
+                                  )}
                                 </td>
                                 <td className="py-2 px-3 tabular-nums">
                                   {sh.avgThicknessMm != null ? `${sh.avgThicknessMm} מ״מ` : "—"}

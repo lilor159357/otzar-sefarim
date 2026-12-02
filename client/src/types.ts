@@ -57,6 +57,7 @@ export interface CabinetRow {
   shelf_thickness_cm?: number | null;
   height_cm?: number | null;
   internal_dividers?: number | null;
+  shelf_widths_json?: string | null;
   rotation: number;
   lock_position?: number | boolean | null;
   lock_dimensions?: number | boolean | null;
@@ -89,6 +90,8 @@ export interface BookRow {
   tagsList: string[];
   format_size?: string;
   thickness_mm?: number | null;
+  thickness_source?: "" | "manual" | "photo" | "bulk" | null;
+  placement_orientation?: "standing" | "lying_top" | null;
   pages_count?: number | null;
   barcode_status?: "assigned" | "pending_barcode";
   cabinet_id: number | null;
@@ -286,9 +289,19 @@ export interface AiPoolKeyStatus {
 export interface ShelvingShelfReport {
   shelfNumber: number;
   booksCount: number;
+  standingBooksCount?: number;
+  lyingTopCount?: number;
+  standingOccupiedMm?: number;
+  standingOccupiedCm?: number;
+  estimatedStandingCm?: number;
+  standingFillPercent?: number;
+  standingFreeCm?: number;
   totalThicknessMm: number;
   totalThicknessCm: number;
+  estimatedUsedCm?: number;
   estimatedCapacityCm?: number | null;
+  isWidthMeasured?: boolean;
+  freeCm?: number;
   fillPercent?: number | null;
   isOverloaded?: boolean;
   avgThicknessMm: number | null;

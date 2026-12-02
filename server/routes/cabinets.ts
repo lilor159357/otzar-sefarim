@@ -4,6 +4,7 @@ import { buildNormalizedBookSearch, enqueueSyncOutbox, newSyncId } from "../db/s
 import { requireAdmin } from "../auth/adminAuth.ts";
 import type { StringsTranslateFn } from "../../shared/strings/engine.ts";
 import { parseTagsSafe } from "../../shared/torah/tags.ts";
+import { parseShelfWidthsJson, serializeShelfWidthsJson } from "../../shared/torah/cabinetCapacity.ts";
 import {
   resolveBookAuthors,
   resolveBookCategories,
@@ -28,7 +29,7 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
   });
 
   app.post("/api/cabinets", requireAdmin, (req, res) => {
-    const { code, main_subject = "", shelves_count = 5, x = 60, y = 60, width = 160, height = 64, width_cm = null, depth_cm = null, height_cm = null, wall_thickness_cm = null, shelf_thickness_cm = null, internal_dividers = 0, rotation = 0, lock_position = 0, lock_dimensions = 0 } = req.body || {};
+    const { code, main_subject = "", shelves_count = 5, x = 60, y = 60, width = 160, height = 64, width_cm = null, depth_cm = null, height_cm = null, wall_thickness_cm = null, shelf_thickness_cm = null, internal_dividers = 0, shelf_widths_json = "{}", rotation = 0, lock_position = 0, lock_dimensions = 0 } = req.body || {};
     if (!code || !String(code).trim()) {
       return res.status(400).json({ error: "יש להזין קוד ארון" });
     }
@@ -38,12 +39,13 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
     const parsedWallThick = wall_thickness_cm != null && wall_thickness_cm !== "" && Number(wall_thickness_cm) >= 0 ? Number(wall_thickness_cm) : null;
     const parsedShelfThick = shelf_thickness_cm != null && shelf_thickness_cm !== "" && Number(shelf_thickness_cm) >= 0 ? Number(shelf_thickness_cm) : null;
     const parsedDividers = Math.max(0, Math.min(20, Math.round(Number(internal_dividers) || 0)));
+    const parsedShelfWidthsJson = serializeShelfWidthsJson(parseShelfWidthsJson(shelf_widths_json));
     try {
       const now = new Date().toISOString();
       const syncId = newSyncId();
       const info = db.run(
-        `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, rotation, lock_position, lock_dimensions, sync_id, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, shelf_widths_json, rotation, lock_position, lock_dimensions, sync_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         String(code).trim(),
         String(main_subject).trim(),
         Math.max(1, Math.min(30, Number(shelves_count) || 5)),
@@ -57,6 +59,7 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
         parsedWallThick,
         parsedShelfThick,
         parsedDividers,
+        parsedShelfWidthsJson,
         Number(rotation) || 0,
         toLockBit(lock_position),
         toLockBit(lock_dimensions),
@@ -130,23 +133,24 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
 
   app.put("/api/cabinets/:id", requireAdmin, (req, res) => {
     const id = Number(req.params.id);
-    const { code, main_subject = "", shelves_count = 5, x = 60, y = 60, width = 160, height = 64, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, rotation = 0, lock_position, lock_dimensions } = req.body || {};
+    const { code, main_subject = "", shelves_count = 5, x = 60, y = 60, width = 160, height = 64, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, shelf_widths_json, rotation = 0, lock_position, lock_dimensions } = req.body || {};
     if (!code || !String(code).trim()) {
       return res.status(400).json({ error: "יש להזין קוד ארון" });
     }
-    const existingCab = db.get<{ width_cm: number | null; depth_cm: number | null; height_cm: number | null; wall_thickness_cm: number | null; shelf_thickness_cm: number | null; internal_dividers: number; lock_position: number; lock_dimensions: number }>("SELECT width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, lock_position, lock_dimensions FROM cabinets WHERE id = ?", id);
+    const existingCab = db.get<{ width_cm: number | null; depth_cm: number | null; height_cm: number | null; wall_thickness_cm: number | null; shelf_thickness_cm: number | null; internal_dividers: number; shelf_widths_json: string; lock_position: number; lock_dimensions: number }>("SELECT width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, shelf_widths_json, lock_position, lock_dimensions FROM cabinets WHERE id = ?", id);
     const parsedWidthCm = width_cm !== undefined ? (width_cm != null && width_cm !== "" && Number(width_cm) > 0 ? Number(width_cm) : null) : existingCab?.width_cm ?? null;
     const parsedDepthCm = depth_cm !== undefined ? (depth_cm != null && depth_cm !== "" && Number(depth_cm) > 0 ? Number(depth_cm) : null) : existingCab?.depth_cm ?? null;
     const parsedHeightCm = height_cm !== undefined ? (height_cm != null && height_cm !== "" && Number(height_cm) > 0 ? Number(height_cm) : null) : existingCab?.height_cm ?? null;
     const parsedWallThick = wall_thickness_cm !== undefined ? (wall_thickness_cm != null && wall_thickness_cm !== "" && Number(wall_thickness_cm) >= 0 ? Number(wall_thickness_cm) : null) : existingCab?.wall_thickness_cm ?? null;
     const parsedShelfThick = shelf_thickness_cm !== undefined ? (shelf_thickness_cm != null && shelf_thickness_cm !== "" && Number(shelf_thickness_cm) >= 0 ? Number(shelf_thickness_cm) : null) : existingCab?.shelf_thickness_cm ?? null;
     const parsedDividers = internal_dividers !== undefined ? Math.max(0, Math.min(20, Math.round(Number(internal_dividers) || 0))) : (existingCab?.internal_dividers ?? 0);
+    const parsedShelfWidthsJson = shelf_widths_json !== undefined ? serializeShelfWidthsJson(parseShelfWidthsJson(shelf_widths_json)) : serializeShelfWidthsJson(parseShelfWidthsJson(existingCab?.shelf_widths_json));
     const parsedLockPos = lock_position !== undefined ? toLockBit(lock_position) : toLockBit(existingCab?.lock_position);
     const parsedLockDim = lock_dimensions !== undefined ? toLockBit(lock_dimensions) : toLockBit(existingCab?.lock_dimensions);
     try {
       const now = new Date().toISOString();
       db.run(
-        `UPDATE cabinets SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = ?, depth_cm = ?, height_cm = ?, wall_thickness_cm = ?, shelf_thickness_cm = ?, internal_dividers = ?, rotation = ?, lock_position = ?, lock_dimensions = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE cabinets SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = ?, depth_cm = ?, height_cm = ?, wall_thickness_cm = ?, shelf_thickness_cm = ?, internal_dividers = ?, shelf_widths_json = ?, rotation = ?, lock_position = ?, lock_dimensions = ?, updated_at = ? WHERE id = ?`,
         String(code).trim(),
         String(main_subject).trim(),
         Math.max(1, Math.min(30, Number(shelves_count) || 5)),
@@ -160,6 +164,7 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
         parsedWallThick,
         parsedShelfThick,
         parsedDividers,
+        parsedShelfWidthsJson,
         Number(rotation) || 0,
         parsedLockPos,
         parsedLockDim,
@@ -208,8 +213,8 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
 
     db.transaction(() => {
       const info = db.run(
-        `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, rotation, lock_position, lock_dimensions, sync_id, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, shelf_widths_json, rotation, lock_position, lock_dimensions, sync_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         newCode,
         String(orig.main_subject || ""),
         Math.max(1, Number(orig.shelves_count) || 5),
@@ -223,6 +228,7 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
         orig.wall_thickness_cm != null ? Number(orig.wall_thickness_cm) : null,
         orig.shelf_thickness_cm != null ? Number(orig.shelf_thickness_cm) : null,
         orig.internal_dividers != null ? Math.max(0, Math.round(Number(orig.internal_dividers))) : 0,
+        serializeShelfWidthsJson(parseShelfWidthsJson(typeof orig.shelf_widths_json === "string" ? orig.shelf_widths_json : "{}")),
         Number(orig.rotation) || 0,
         0,
         toLockBit(orig.lock_dimensions),
@@ -351,7 +357,16 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
     if (action === "move_books") {
       db.transaction(() => {
         for (const b of matchingBooks) {
-          db.run("UPDATE books SET cabinet_id = ?, shelf_number = ?, updated_at = ? WHERE barcode = ?", targetCabId, targetShelf, now, String(b.barcode));
+          const moved = Number(b.cabinet_id) !== targetCabId || Number(b.shelf_number) !== targetShelf;
+          db.run(
+            moved
+              ? "UPDATE books SET cabinet_id = ?, shelf_number = ?, placement_orientation = 'standing', updated_at = ? WHERE barcode = ?"
+              : "UPDATE books SET cabinet_id = ?, shelf_number = ?, updated_at = ? WHERE barcode = ?",
+            targetCabId,
+            targetShelf,
+            now,
+            String(b.barcode)
+          );
           if (b.sync_id) enqueueSyncOutbox(db, "book", String(b.sync_id), "upsert", { barcode: String(b.barcode) });
         }
       });

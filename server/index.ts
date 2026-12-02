@@ -13,6 +13,7 @@ import { registerBookRoutes } from "./routes/books.ts";
 import { registerCirculationRoutes } from "./routes/circulation.ts";
 import { registerCatalogAiRoutes } from "./routes/catalogAi.ts";
 import { registerLabelsAndAdminRoutes } from "./routes/labelsAndAdmin.ts";
+import { registerShelfAuditRoutes } from "./routes/shelfAudits.ts";
 import { registerNormalizationRoutes } from "./routes/normalization.ts";
 import { registerCsvPatchRoutes } from "./routes/csvPatch.ts";
 import { registerCsvPendingProposalRoutes } from "./routes/csvPendingProposals.ts";
@@ -163,6 +164,7 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
 
   // Stage 5: A4 Barcode PDF Labels, Backup/Export & Admin PIN Auth
   registerLabelsAndAdminRoutes(app, db, DATA_DIR, stringsStore.t);
+  registerShelfAuditRoutes(app, db, DATA_DIR, notifyLocalMutation);
   registerNormalizationRoutes(app, db, notifyLocalMutation);
   registerCsvPatchRoutes(app, db, DATA_DIR, notifyLocalMutation, stringsStore.t);
   registerCsvPendingProposalRoutes(app, db, DATA_DIR, notifyLocalMutation);

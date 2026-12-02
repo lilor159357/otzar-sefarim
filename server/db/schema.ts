@@ -93,6 +93,7 @@ export function initSchemaAndSeed(db: DbClient): void {
       shelf_thickness_cm REAL,
       height_cm REAL,
       internal_dividers INTEGER NOT NULL DEFAULT 0,
+      shelf_widths_json TEXT NOT NULL DEFAULT '{}',
       rotation REAL NOT NULL DEFAULT 0,
       lock_position INTEGER NOT NULL DEFAULT 0,
       lock_dimensions INTEGER NOT NULL DEFAULT 0,
@@ -128,6 +129,8 @@ export function initSchemaAndSeed(db: DbClient): void {
       created_at TEXT NOT NULL,
       format_size TEXT NOT NULL DEFAULT '',
       thickness_mm REAL,
+      thickness_source TEXT NOT NULL DEFAULT '',
+      placement_orientation TEXT NOT NULL DEFAULT 'standing',
       pages_count INTEGER,
       barcode_status TEXT NOT NULL DEFAULT 'assigned',
       sync_id TEXT,
@@ -215,6 +218,28 @@ export function initSchemaAndSeed(db: DbClient): void {
     CREATE INDEX IF NOT EXISTS idx_sync_outbox_pending ON sync_outbox(synced_at, id);
     CREATE INDEX IF NOT EXISTS idx_book_images_barcode ON book_images(book_barcode);
     CREATE INDEX IF NOT EXISTS idx_book_images_expires ON book_images(expires_at);
+
+    CREATE TABLE IF NOT EXISTS shelf_audits (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_relay_id TEXT,
+      cabinet_id INTEGER REFERENCES cabinets(id) ON DELETE SET NULL,
+      cabinet_code TEXT NOT NULL DEFAULT '',
+      shelf_number INTEGER NOT NULL DEFAULT 1,
+      reported_width_cm REAL,
+      approved_width_cm REAL,
+      image_path TEXT NOT NULL,
+      image_rotation INTEGER NOT NULL DEFAULT 0,
+      audit_items_json TEXT NOT NULL DEFAULT '[]',
+      caliper_anchors_json TEXT NOT NULL DEFAULT '[]',
+      calibration_json TEXT NOT NULL DEFAULT '{}',
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'calibrated', 'archived')),
+      diff_applied_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_shelf_audits_relay_id ON shelf_audits(source_relay_id);
+    CREATE INDEX IF NOT EXISTS idx_shelf_audits_status ON shelf_audits(status, created_at);
   `);
 
   // Safe idempotent migrations for existing databases
@@ -248,6 +273,9 @@ export function initSchemaAndSeed(db: DbClient): void {
   ensureColumn(db, "cabinets", "shelf_thickness_cm", "REAL");
   ensureColumn(db, "cabinets", "height_cm", "REAL");
   ensureColumn(db, "cabinets", "internal_dividers", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "cabinets", "shelf_widths_json", "TEXT NOT NULL DEFAULT '{}'");
+  ensureColumn(db, "books", "thickness_source", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "books", "placement_orientation", "TEXT NOT NULL DEFAULT 'standing'");
   ensureColumn(db, "cabinets", "lock_position", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "cabinets", "lock_dimensions", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "cabinets", "sync_id", "TEXT");

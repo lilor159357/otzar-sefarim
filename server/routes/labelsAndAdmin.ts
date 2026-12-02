@@ -11,7 +11,7 @@ import { formatGeminiError, generateSmartShelfPlanWithAi, getAiConfig } from "..
 import { readCustomVolumeNotationRules } from "../search/torahAuthority.ts";
 import { analyzeMultiShelfSets, compareCabinetCodeNatural, type MultiShelfPrefs } from "../search/multiShelfSetOrganizer.ts";
 import { resolveBookCategories } from "../../shared/torah/volumeAndCoverage.ts";
-import { computeCabinetCapacityMetrics } from "../../shared/torah/volumeAndCoverage.ts";
+import { computeCabinetCapacityMetrics, computeShelfLoadMetrics, getEffectiveShelfWidthCm } from "../../shared/torah/volumeAndCoverage.ts";
 
 function getJsonSetting<T>(db: DbClient, key: string, fallback: T): T {
   const row = db.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", key);
@@ -207,7 +207,8 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
       wall_thickness_cm: number | null;
       shelf_thickness_cm: number | null;
       internal_dividers: number | null;
-    }>("SELECT id, code, main_subject, shelves_count, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers FROM cabinets WHERE deleted_at IS NULL ORDER BY code ASC");
+      shelf_widths_json: string | null;
+    }>("SELECT id, code, main_subject, shelves_count, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, shelf_widths_json FROM cabinets WHERE deleted_at IS NULL ORDER BY code ASC");
     const defWallRaw = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'default_wall_thickness_cm'")?.value;
     const defShelfRaw = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'default_shelf_thickness_cm'")?.value;
     const defHeightRaw = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'default_cabinet_height_cm'")?.value;
@@ -231,10 +232,12 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
       shelf_number: number | null;
       format_size: string;
       thickness_mm: number | null;
+      thickness_source: string | null;
+      placement_orientation: string | null;
       pages_count: number | null;
       status: string;
     }>(
-      "SELECT barcode, title, set_name, sub_series, volume, set_global_number, coverage_range, category, categories_json, cabinet_id, shelf_number, format_size, thickness_mm, pages_count, status FROM books WHERE deleted_at IS NULL"
+      "SELECT barcode, title, set_name, sub_series, volume, set_global_number, coverage_range, category, categories_json, cabinet_id, shelf_number, format_size, thickness_mm, thickness_source, placement_orientation, pages_count, status FROM books WHERE deleted_at IS NULL"
     );
 
     const roomRaw = getJsonSetting<{ width_m?: number; length_m?: number }>(db, "room_dimensions", { width_m: 6, length_m: 5 });
@@ -260,6 +263,7 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
       knownThicknessCount: number;
       missingThicknessCount: number;
       formatCounts: Record<string, number>;
+      loadBooks: Array<{ thickness_mm: number | null; placement_orientation: string | null }>;
     };
 
     const cabMap = new Map<
@@ -275,6 +279,7 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
         wall_thickness_cm: number | null;
         shelf_thickness_cm: number | null;
         internal_dividers: number;
+        shelf_widths_json: string;
         booksCount: number;
         totalThicknessMm: number;
         knownThicknessCount: number;
@@ -303,6 +308,7 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
           knownThicknessCount: 0,
           missingThicknessCount: 0,
           formatCounts: {},
+          loadBooks: [],
         });
       }
       cabMap.set(cab.id, {
@@ -316,6 +322,7 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
         wall_thickness_cm: cab.wall_thickness_cm != null && Number(cab.wall_thickness_cm) >= 0 ? Number(cab.wall_thickness_cm) : null,
         shelf_thickness_cm: cab.shelf_thickness_cm != null && Number(cab.shelf_thickness_cm) >= 0 ? Number(cab.shelf_thickness_cm) : null,
         internal_dividers: cab.internal_dividers != null && Number(cab.internal_dividers) >= 0 ? Math.round(Number(cab.internal_dividers)) : 0,
+        shelf_widths_json: String(cab.shelf_widths_json || "{}"),
         booksCount: 0,
         totalThicknessMm: 0,
         knownThicknessCount: 0,
@@ -365,11 +372,16 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
           knownThicknessCount: 0,
           missingThicknessCount: 0,
           formatCounts: {},
+          loadBooks: [],
         };
         cabEntry.shelves.set(shelfNum, shelfAcc);
       }
       shelfAcc.booksCount += 1;
       shelfAcc.formatCounts[fmt] = (shelfAcc.formatCounts[fmt] || 0) + 1;
+      shelfAcc.loadBooks.push({
+        thickness_mm: thick,
+        placement_orientation: b.placement_orientation === "lying_top" ? "lying_top" : "standing",
+      });
       if (thick != null) {
         shelfAcc.totalThicknessMm += thick;
         shelfAcc.knownThicknessCount += 1;
@@ -390,23 +402,42 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
         },
         thicknessDefaults
       );
-      const estimatedCapacityCm = capMetrics.usableWidthCm;
       const shelfRows = Array.from(cab.shelves.values())
         .sort((a, b) => a.shelfNumber - b.shelfNumber)
         .map((s) => {
-          const usedCm = round1(s.totalThicknessMm / 10);
-          const estUsedCm = s.booksCount > 0 ? round1(usedCm + s.missingThicknessCount * 2.8) : 0;
-          const fillPercent = Math.round((estUsedCm / estimatedCapacityCm) * 100);
+          const { widthCm: shelfCapacityCm, isMeasured: isWidthMeasured } = getEffectiveShelfWidthCm(
+            {
+              width_cm: cab.width_cm,
+              height_cm: cab.height_cm,
+              shelves_count: cab.shelves_count,
+              wall_thickness_cm: cab.wall_thickness_cm,
+              shelf_thickness_cm: cab.shelf_thickness_cm,
+              internal_dividers: cab.internal_dividers,
+              shelf_widths_json: cab.shelf_widths_json,
+            },
+            s.shelfNumber > 0 ? s.shelfNumber : 1,
+            thicknessDefaults
+          );
+          const load = computeShelfLoadMetrics(s.loadBooks, shelfCapacityCm, 28);
+          const usedCm = round1(load.totalLoadMm / 10);
           return {
             shelfNumber: s.shelfNumber,
             booksCount: s.booksCount,
-            totalThicknessMm: round1(s.totalThicknessMm),
+            standingBooksCount: load.standingCount,
+            lyingTopCount: load.lyingTopCount,
+            standingOccupiedMm: load.standingOccupiedMm,
+            standingOccupiedCm: round1(load.standingOccupiedMm / 10),
+            estimatedStandingCm: load.estimatedStandingCm,
+            standingFillPercent: load.standingFillPercent,
+            standingFreeCm: load.standingFreeCm,
+            totalThicknessMm: round1(load.totalLoadMm),
             totalThicknessCm: usedCm,
-            estimatedUsedCm: estUsedCm,
-            estimatedCapacityCm,
-            freeCm: round1(estimatedCapacityCm - estUsedCm),
-            fillPercent,
-            isOverloaded: fillPercent > 100,
+            estimatedUsedCm: load.estimatedTotalLoadCm,
+            estimatedCapacityCm: shelfCapacityCm,
+            isWidthMeasured,
+            freeCm: load.freeCm,
+            fillPercent: load.fillPercent,
+            isOverloaded: load.isOverloaded,
             avgThicknessMm: s.knownThicknessCount > 0 ? round1(s.totalThicknessMm / s.knownThicknessCount) : null,
             knownThicknessCount: s.knownThicknessCount,
             missingThicknessCount: s.missingThicknessCount,
@@ -797,7 +828,7 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
         for (const bc of barcodes) {
           const bk = db.get<{ sync_id: string | null }>("SELECT sync_id FROM books WHERE barcode = ? AND deleted_at IS NULL", bc);
           if (!bk) continue;
-          db.run("UPDATE books SET cabinet_id = ?, shelf_number = ?, updated_at = ? WHERE barcode = ?", cab.id, toShelf, now, bc);
+          db.run("UPDATE books SET cabinet_id = ?, shelf_number = ?, placement_orientation = 'standing', updated_at = ? WHERE barcode = ?", cab.id, toShelf, now, bc);
           if (bk.sync_id) enqueueSyncOutbox(db, "book", bk.sync_id, "upsert", { barcode: bc });
           movedBooks++;
         }

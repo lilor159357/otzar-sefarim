@@ -392,10 +392,24 @@ export function registerBookSetRoutes(
         const nextCategoriesJson = serializeCategoriesJson(nextCategoriesArr);
         const nextCategory = nextCategoriesArr[0] || "";
         const nextFormatSize = "format_size" in fields ? String(fields.format_size ?? "").trim() : String(existing.format_size || "");
-        const nextThickness =
+        const rawNextThickness =
           "thickness_mm" in fields
             ? (fields.thickness_mm !== null && fields.thickness_mm !== "" && Number(fields.thickness_mm) > 0 ? Number(fields.thickness_mm) : null)
             : (existing.thickness_mm != null ? Number(existing.thickness_mm) : null);
+        const existingSrc = String(existing.thickness_source || "");
+        const allowOverwriteManual = fields.allowOverwriteManual === true;
+        let nextThickness = rawNextThickness;
+        let nextThicknessSource = existingSrc === "manual" || existingSrc === "photo" || existingSrc === "bulk" ? existingSrc : "";
+        if ("thickness_mm" in fields) {
+          if (rawNextThickness == null) {
+            nextThicknessSource = "";
+          } else if (existingSrc === "manual" && !allowOverwriteManual) {
+            nextThickness = existing.thickness_mm != null ? Number(existing.thickness_mm) : rawNextThickness;
+            nextThicknessSource = "manual";
+          } else {
+            nextThicknessSource = fields.thickness_source === "manual" || fields.thickness_source === "photo" ? fields.thickness_source : "bulk";
+          }
+        }
         const nextPages =
           "pages_count" in fields
             ? (fields.pages_count !== null && fields.pages_count !== "" && Number(fields.pages_count) > 0 ? Math.round(Number(fields.pages_count)) : null)
@@ -429,6 +443,14 @@ export function registerBookSetRoutes(
           "shelf_number" in fields
             ? (fields.shelf_number !== null && fields.shelf_number !== "" && Number(fields.shelf_number) > 0 ? Math.round(Number(fields.shelf_number)) : null)
             : (existing.shelf_number != null ? Number(existing.shelf_number) : null);
+        const prevCabId = existing.cabinet_id != null ? Number(existing.cabinet_id) : null;
+        const prevShelfNum = existing.shelf_number != null ? Number(existing.shelf_number) : null;
+        const locationMoved = nextCabinetId !== prevCabId || nextShelfNumber !== prevShelfNum;
+        const nextPlacementOrientation = locationMoved
+          ? "standing"
+          : ("placement_orientation" in fields && (fields.placement_orientation === "lying_top" || fields.placement_orientation === "standing")
+              ? fields.placement_orientation
+              : (existing.placement_orientation === "lying_top" ? "lying_top" : "standing"));
 
         // Protect books currently borrowed from bulk status override
         let nextStatus = String(existing.status || "available");
@@ -467,7 +489,7 @@ export function registerBookSetRoutes(
 
         db.run(
           `UPDATE books
-           SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, pages_count = ?, ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ?
+           SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ?
            WHERE barcode = ?`,
           nextTitle || String(existing.title || ""),
           nextTitlesJson,
@@ -491,6 +513,8 @@ export function registerBookSetRoutes(
           nextStatus,
           nextFormatSize,
           nextThickness,
+          nextThicknessSource,
+          nextPlacementOrientation,
           nextPages,
           nextAiCsvStatus,
           nextAiCsvCheckedAt,
