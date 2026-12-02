@@ -196,6 +196,9 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
   // Canvas & Marker Geometry State (normalized 0..1)
   const [imageRotation, setImageRotation] = useState<number>(0);
   const [rotatedImgUrl, setRotatedImgUrl] = useState<string | null>(null);
+  const [imgLoading, setImgLoading] = useState<boolean>(false);
+  const [imgError, setImgError] = useState<string | null>(null);
+  const [imgRetryNonce, setImgRetryNonce] = useState<number>(0);
   const [activeTool, setActiveTool] = useState<MarkerTool>("standing");
   const [direction, setDirection] = useState<"rtl" | "ltr">("rtl");
   const [wallLeftPct, setWallLeftPct] = useState<number>(0.04);
@@ -348,54 +351,108 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
     );
   }, [selectedAudit]);
 
-  // Bake imageRotation visually onto a clean canvas objectURL/dataURL so pointer % is exact
+  // Fetch authenticated shelf image (x-admin-token via fetch -> Blob URL) and apply imageRotation cleanly
   useEffect(() => {
     if (!selectedAudit || !selectedAudit.has_image) {
       setRotatedImgUrl(null);
+      setImgLoading(false);
+      setImgError(null);
       return;
     }
     let cancelled = false;
-    const rawUrl = `/api/shelf-audits/${selectedAudit.id}/image?v=${encodeURIComponent(selectedAudit.updated_at || String(selectedAudit.id))}`;
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      if (cancelled) return;
-      const rot = ((Math.round(imageRotation / 90) * 90) % 360 + 360) % 360;
-      if (rot === 0) {
-        setRotatedImgUrl(rawUrl);
-        return;
+    let activeObjectUrl: string | null = null;
+    const controller = new AbortController();
+    const rawUrl = `/api/shelf-audits/${selectedAudit.id}/image?v=${encodeURIComponent(selectedAudit.updated_at || String(selectedAudit.id))}&r=${imgRetryNonce}`;
+
+    setImgLoading(true);
+    setImgError(null);
+    setRotatedImgUrl(null);
+
+    void (async () => {
+      try {
+        const res = await fetch(rawUrl, { signal: controller.signal });
+        if (!res.ok) {
+          const errBody = await readJsonSafe(res, "טעינת תמונת המדף נכשלה").catch(() => null);
+          throw new Error(errBody?.error || `טעינת תמונת המדף נכשלה (קוד ${res.status})`);
+        }
+        const blob = await res.blob();
+        if (!blob || blob.size === 0) {
+          throw new Error("קובץ התמונה שהתקבל מהשרת ריק");
+        }
+        const objectUrl = URL.createObjectURL(blob);
+        if (cancelled) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+        activeObjectUrl = objectUrl;
+
+        const rot = ((Math.round(imageRotation / 90) * 90) % 360 + 360) % 360;
+        if (rot === 0) {
+          setRotatedImgUrl(objectUrl);
+          setImgLoading(false);
+          return;
+        }
+
+        const img = new Image();
+        img.onload = () => {
+          if (cancelled) return;
+          const w = img.naturalWidth || img.width || 1;
+          const h = img.naturalHeight || img.height || 1;
+          const canvas = document.createElement("canvas");
+          canvas.width = rot === 90 || rot === 270 ? h : w;
+          canvas.height = rot === 90 || rot === 270 ? w : h;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            setRotatedImgUrl(objectUrl);
+            setImgLoading(false);
+            return;
+          }
+          if (rot === 90) {
+            ctx.translate(canvas.width, 0);
+            ctx.rotate(Math.PI / 2);
+          } else if (rot === 180) {
+            ctx.translate(canvas.width, canvas.height);
+            ctx.rotate(Math.PI);
+          } else if (rot === 270) {
+            ctx.translate(0, canvas.height);
+            ctx.rotate((3 * Math.PI) / 2);
+          }
+          ctx.drawImage(img, 0, 0, w, h);
+          setRotatedImgUrl(canvas.toDataURL("image/jpeg", 0.92));
+          setImgLoading(false);
+          if (activeObjectUrl) {
+            URL.revokeObjectURL(activeObjectUrl);
+            activeObjectUrl = null;
+          }
+        };
+        img.onerror = () => {
+          if (cancelled) return;
+          if (activeObjectUrl) {
+            URL.revokeObjectURL(activeObjectUrl);
+            activeObjectUrl = null;
+          }
+          setRotatedImgUrl(null);
+          setImgError("לא ניתן לפענח את קובץ תמונת המדף בתצוגה");
+          setImgLoading(false);
+        };
+        img.src = objectUrl;
+      } catch (err: any) {
+        if (cancelled || err?.name === "AbortError") return;
+        setRotatedImgUrl(null);
+        setImgError(err?.message || "שגיאה בטעינת תמונת המדף");
+        setImgLoading(false);
       }
-      const w = img.naturalWidth || img.width || 1;
-      const h = img.naturalHeight || img.height || 1;
-      const canvas = document.createElement("canvas");
-      canvas.width = rot === 90 || rot === 270 ? h : w;
-      canvas.height = rot === 90 || rot === 270 ? w : h;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        setRotatedImgUrl(rawUrl);
-        return;
-      }
-      if (rot === 90) {
-        ctx.translate(canvas.width, 0);
-        ctx.rotate(Math.PI / 2);
-      } else if (rot === 180) {
-        ctx.translate(canvas.width, canvas.height);
-        ctx.rotate(Math.PI);
-      } else if (rot === 270) {
-        ctx.translate(0, canvas.height);
-        ctx.rotate((3 * Math.PI) / 2);
-      }
-      ctx.drawImage(img, 0, 0, w, h);
-      setRotatedImgUrl(canvas.toDataURL("image/jpeg", 0.92));
-    };
-    img.onerror = () => {
-      if (!cancelled) setRotatedImgUrl(rawUrl);
-    };
-    img.src = rawUrl;
+    })();
+
     return () => {
       cancelled = true;
+      controller.abort();
+      if (activeObjectUrl) {
+        URL.revokeObjectURL(activeObjectUrl);
+        activeObjectUrl = null;
+      }
     };
-  }, [selectedAudit, imageRotation]);
+  }, [selectedAudit, imageRotation, imgRetryNonce]);
 
   // Pointer drag handling on the calibration canvas
   const updateCoordFromPointer = useCallback((clientX: number, clientY: number, target: NonNullable<typeof dragTargetRef.current>) => {
@@ -1105,18 +1162,43 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
                   </div>
 
                   {/* Canvas Container (LTR coordinates for exact 0..1 visual left-to-right %) */}
-                  {rotatedImgUrl ? (
+                  {!selectedAudit.has_image ? (
+                    <div className="min-h-[260px] flex items-center justify-center p-8 text-center text-xs text-[var(--otzar-text-muted)] border border-dashed rounded-xl">
+                      לא צורפה תמונה לבדיקה זו
+                    </div>
+                  ) : imgError ? (
+                    <div className="min-h-[260px] flex flex-col items-center justify-center gap-3 p-8 text-center rounded-xl border border-rose-500/40 bg-rose-500/5 text-xs">
+                      <AlertTriangle className="w-6 h-6 text-rose-500" />
+                      <div className="font-bold text-rose-700 dark:text-rose-300">טעינת תמונת המדף נכשלה</div>
+                      <div className="text-[var(--otzar-text-muted)] max-w-md">{imgError}</div>
+                      <button
+                        type="button"
+                        onClick={() => setImgRetryNonce((n) => n + 1)}
+                        className="px-3 py-1.5 rounded-lg bg-[var(--otzar-accent)] text-white font-semibold cursor-pointer"
+                      >
+                        נסה לטעון שוב
+                      </button>
+                    </div>
+                  ) : imgLoading || !rotatedImgUrl ? (
+                    <div className="min-h-[260px] flex items-center justify-center p-8 text-center text-xs text-[var(--otzar-text-muted)] rounded-xl border border-[var(--otzar-border)] bg-slate-950/60">
+                      טוען תמונת מדף לכיול...
+                    </div>
+                  ) : (
                     <div
                       ref={canvasBoxRef}
                       dir="ltr"
                       onClick={handleCanvasClick}
-                      className="relative mx-auto w-full overflow-hidden rounded-xl border border-[var(--otzar-border)] bg-slate-950 select-none cursor-crosshair"
+                      className="relative mx-auto w-full min-h-[260px] flex items-center justify-center overflow-hidden rounded-xl border border-[var(--otzar-border)] bg-slate-950 select-none cursor-crosshair"
                       style={{ maxHeight: "420px" }}
                     >
                       <img
                         src={rotatedImgUrl}
                         alt="צילום מדף לכיול"
                         draggable={false}
+                        onError={() => {
+                          setRotatedImgUrl(null);
+                          setImgError("לא ניתן להציג את תמונת המדף בקנבס הכיול");
+                        }}
                         className="block w-full max-h-[420px] object-contain mx-auto pointer-events-none"
                       />
 
@@ -1229,10 +1311,6 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
                           ))}
                         </>
                       )}
-                    </div>
-                  ) : (
-                    <div className="p-8 text-center text-xs text-[var(--otzar-text-muted)] border border-dashed rounded-xl">
-                      לא צורפה תמונה לבדיקה זו
                     </div>
                   )}
 

@@ -8,6 +8,7 @@ import { openDatabase, type DbClient } from "../server/db/adapter.ts";
 import { initSchemaAndSeed } from "../server/db/schema.ts";
 import { issueAdminToken, revokeAdminToken } from "../server/auth/adminAuth.ts";
 import { registerShelfAuditRoutes } from "../server/routes/shelfAudits.ts";
+import { OtzarFirebaseSyncService } from "../server/sync/firebaseSync.ts";
 import { parseHebrewSpokenNumber } from "../shared/torah/hebrewVoiceNumber.ts";
 import {
   buildIdenticalCopyKey,
@@ -271,10 +272,126 @@ describe("Shelf audits Express routes end-to-end with SQLite", () => {
     assert.equal(b1?.thickness_mm, 28.4);
     assert.equal(b1?.placement_orientation, "lying_top");
 
+    // Verify authenticated image serving vs unauthenticated 401
+    const unauthImgRes = await fetch(`${baseUrl}/api/shelf-audits/${auditId}/image`);
+    assert.equal(unauthImgRes.status, 401);
+
+    const authHeaderImgRes = await fetch(`${baseUrl}/api/shelf-audits/${auditId}/image`, {
+      headers: { "x-admin-token": adminToken },
+    });
+    assert.equal(authHeaderImgRes.status, 200);
+    assert.match(authHeaderImgRes.headers.get("content-type") || "", /image\/jpeg/);
+    const authBuf = Buffer.from(await authHeaderImgRes.arrayBuffer());
+    assert.equal(authBuf.toString("hex"), "ffd8ffe0");
+
+    const queryTokenImgRes = await fetch(`${baseUrl}/api/shelf-audits/${auditId}/image?adminToken=${encodeURIComponent(adminToken)}`);
+    assert.equal(queryTokenImgRes.status, 200);
+
     const delRes = await fetch(`${baseUrl}/api/shelf-audits/${auditId}`, {
       method: "DELETE",
       headers: { "x-admin-token": adminToken },
     });
     assert.equal(delRes.status, 200);
+  });
+
+  it("ingests data-URI base64 and chunked shelf_audit relay images to disk and serves 200 OK via authenticated fetch and PC upload", async () => {
+    const sampleJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+    const sampleDataUrl = `data:image/jpeg;base64,${sampleJpeg.toString("base64")}`;
+
+    const aiDir = path.join(tmpDir, "ai_images");
+    fs.mkdirSync(aiDir, { recursive: true });
+    const stagedSingle = path.join(aiDir, "relay_single_test.jpg");
+    const cleanB64 = sampleDataUrl.includes(",") ? sampleDataUrl.split(",")[1] : sampleDataUrl;
+    fs.writeFileSync(stagedSingle, Buffer.from(cleanB64, "base64"));
+
+    let ocrTriggered = 0;
+    const syncSvc = new OtzarFirebaseSyncService(db, tmpDir, () => {
+      ocrTriggered += 1;
+    });
+    (syncSvc as any).insertShelfAuditFromRelay(
+      "mobaudit-datauri-1",
+      {
+        relay_type: "shelf_audit",
+        default_cabinet_code: "א-1",
+        default_shelf_number: 1,
+        shelf_audit_json: JSON.stringify({
+          cabinet_code: "א-1",
+          shelf_number: 1,
+          reported_width_cm: 94.5,
+          image_rotation: 0,
+          items: [],
+          caliper_anchors: [],
+        }),
+        created_at: new Date().toISOString(),
+      },
+      stagedSingle
+    );
+    assert.equal(ocrTriggered, 0);
+
+    // Also verify chunked finalize path with shelf_audit
+    const stagedPart0 = path.join(aiDir, "relay_chunk_p0.jpg");
+    fs.writeFileSync(stagedPart0, sampleJpeg);
+    (syncSvc as any).firestore = {}; // mock non-null firestore guard in finalizeChunkedRelay
+    await (syncSvc as any).finalizeChunkedRelay("mobaudit-chunked-1", {
+      parts: new Map([[0, stagedPart0]]),
+      total: 2,
+      meta: {
+        relay_type: "shelf_audit",
+        default_cabinet_code: "א-1",
+        default_shelf_number: 2,
+        shelf_audit_json: JSON.stringify({ cabinet_code: "א-1", shelf_number: 2, reported_width_cm: 95 }),
+        created_at: new Date().toISOString(),
+      },
+    });
+    assert.equal(ocrTriggered, 0);
+
+    const listRes = await fetch(`${baseUrl}/api/shelf-audits`, {
+      headers: { "x-admin-token": adminToken },
+    });
+    assert.equal(listRes.status, 200);
+    const listData = await listRes.json() as any;
+    const rel1 = listData.audits.find((a: any) => a.source_relay_id === "mobaudit-datauri-1");
+    const rel2 = listData.audits.find((a: any) => a.source_relay_id === "mobaudit-chunked-1");
+    assert.ok(rel1?.has_image);
+    assert.ok(rel2?.has_image);
+
+    for (const audit of [rel1, rel2]) {
+      const imgRes = await fetch(`${baseUrl}/api/shelf-audits/${audit.id}/image`, {
+        headers: { "x-admin-token": adminToken },
+      });
+      assert.equal(imgRes.status, 200);
+      assert.match(imgRes.headers.get("content-type") || "", /image\/jpeg/);
+      const received = Buffer.from(await imgRes.arrayBuffer());
+      assert.deepEqual(received, sampleJpeg);
+    }
+
+    // Verify PC upload endpoint also stores and serves valid image with admin auth
+    const samplePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const uploadRes = await fetch(`${baseUrl}/api/shelf-audits/upload`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-admin-token": adminToken },
+      body: JSON.stringify({
+        cabinetId: testCabId,
+        shelfNumber: 1,
+        reportedWidthCm: 92.3,
+        imageBase64: `data:image/png;base64,${samplePng.toString("base64")}`,
+      }),
+    });
+    assert.equal(uploadRes.status, 200);
+    const upData = await uploadRes.json() as any;
+    const pcImgRes = await fetch(`${baseUrl}/api/shelf-audits/${upData.id}/image`, {
+      headers: { "x-admin-token": adminToken },
+    });
+    assert.equal(pcImgRes.status, 200);
+    assert.match(pcImgRes.headers.get("content-type") || "", /image\/png/);
+    assert.deepEqual(Buffer.from(await pcImgRes.arrayBuffer()), samplePng);
+
+    // Missing audit image returns clean JSON 404
+    const missRes = await fetch(`${baseUrl}/api/shelf-audits/999999/image`, {
+      headers: { "x-admin-token": adminToken },
+    });
+    assert.equal(missRes.status, 404);
+    const missJson = await missRes.json() as any;
+    assert.ok(typeof missJson.error === "string" && missJson.error.length > 0);
   });
 });

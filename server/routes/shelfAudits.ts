@@ -177,7 +177,7 @@ export function registerShelfAuditRoutes(
       id
     );
     if (!row || !row.image_path || !fs.existsSync(row.image_path)) {
-      return res.status(404).send("Shelf image not found");
+      return res.status(404).json({ error: "תמונת המדף לא נמצאה בדיסק" });
     }
     res.type(detectMimeFromExt(row.image_path));
     res.sendFile(path.resolve(row.image_path));
@@ -203,7 +203,10 @@ export function registerShelfAuditRoutes(
       return res.status(400).json({ error: "יש לבחור ארון תקין מהמפה" });
     }
 
-    const fileName = `pc_audit_${cab.id}_s${shelfNumber}_${Date.now()}.jpg`;
+    const mimeMatch = /^data:(image\/[a-zA-Z0-9+.-]+);base64,/i.exec(rawB64);
+    const mimeLow = String(mimeMatch?.[1] || "").toLowerCase();
+    const ext = mimeLow.includes("png") ? ".png" : mimeLow.includes("webp") ? ".webp" : ".jpg";
+    const fileName = `pc_audit_${cab.id}_s${shelfNumber}_${Date.now()}${ext}`;
     const filePath = path.join(auditDir, fileName);
     fs.writeFileSync(filePath, Buffer.from(cleanB64, "base64"));
 
