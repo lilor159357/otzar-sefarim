@@ -69,53 +69,6 @@ export function runStartupMigrations(db: DbClient, dbExistedBeforeOpen: boolean,
     console.error("Failed running coverage_normalized_v1025 startup migration:", err);
   }
 
-  // Targeted one-time cleanup strictly for #100316 if coverage_range was mangled by legacy gematria conversion
-  try {
-    const fix100316Done = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'fix_100316_gematria_v1038'")?.value;
-    if (!fix100316Done) {
-      const b100316 = db.get<{ barcode: string; title: string; set_name: string; sub_series: string; author: string; volume: string; coverage_range: string; publisher: string; pub_year: string; edition: string; category: string; tags: string; notes: string; sync_id: string }>(
-        "SELECT barcode, title, set_name, sub_series, author, volume, coverage_range, publisher, pub_year, edition, category, tags, notes, sync_id FROM books WHERE barcode = '100316' AND deleted_at IS NULL"
-      );
-      db.transaction(() => {
-        if (b100316) {
-          const cov = String(b100316.coverage_range || "").trim();
-          const isMangled = cov.includes("רט") && cov.includes("ס") && cov.includes("קל");
-          if (isMangled) {
-            const restoredSub = String(b100316.sub_series || "").trim() || "אורח חיים חלק א׳";
-            const tagsArr = parseTagsSafe(b100316.tags);
-            const nowIso = new Date().toISOString();
-            const norm = buildNormalizedBookSearch([
-              String(b100316.barcode),
-              String(b100316.title || ""),
-              String(b100316.set_name || ""),
-              restoredSub,
-              String(b100316.author || ""),
-              String(b100316.volume || ""),
-              "",
-              String(b100316.publisher || ""),
-              String(b100316.pub_year || ""),
-              String(b100316.edition || ""),
-              String(b100316.category || ""),
-              tagsArr.join(" "),
-              String(b100316.notes || ""),
-            ]);
-            db.run(
-              "UPDATE books SET coverage_range = '', sub_series = ?, normalized_search = ?, updated_at = ? WHERE barcode = '100316'",
-              restoredSub,
-              norm,
-              nowIso
-            );
-            if (b100316.sync_id) {
-              enqueueSyncOutbox(db, "book", String(b100316.sync_id), "upsert", { barcode: "100316" });
-            }
-          }
-        }
-        db.run("INSERT INTO settings (key, value) VALUES ('fix_100316_gematria_v1038', 'done') ON CONFLICT(key) DO UPDATE SET value = 'done'");
-      });
-    }
-  } catch (err) {
-    console.error("Failed running fix_100316_gematria_v1038 startup migration:", err);
-  }
 
   // Automatic one-time migration: move volume index (חלק א'..ה') to set_global_number for consecutive single-book sub-series sets (e.g. Mikraot Gedolot)
   try {
