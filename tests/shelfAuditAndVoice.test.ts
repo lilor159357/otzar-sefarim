@@ -17,6 +17,17 @@ import {
   getEffectiveShelfWidthCm,
   parseShelfWidthsJson,
 } from "../shared/torah/cabinetCapacity.ts";
+import {
+  appendPresentBookToAudit,
+  applyItemVerificationChange,
+  hasAnySeenOrderData,
+  isBorrowedBookStatus,
+  markAllUnverifiedItems,
+  resolveBookAuditMetadata,
+  serializeStep2ItemsForRelay,
+  sortCalibrationRowsBySeenOrder,
+  type AuditOrderItemBase,
+} from "../shared/torah/shelfAuditOrder.ts";
 
 describe("Hebrew spoken number parser", () => {
   it("parses spoken Hebrew decimals and fractions naturally", () => {
@@ -393,5 +404,120 @@ describe("Shelf audits Express routes end-to-end with SQLite", () => {
     assert.equal(missRes.status, 404);
     const missJson = await missRes.json() as any;
     assert.ok(typeof missJson.error === "string" && missJson.error.length > 0);
+  });
+});
+
+describe("Shelf audit Step 2 seen_order & Desktop sorting", () => {
+  interface TestStep2Item extends AuditOrderItemBase {
+    title: string;
+    volume?: string;
+    publisher?: string;
+    original_status?: string;
+    added_from_mobile?: boolean;
+  }
+
+  const makeItems = (): TestStep2Item[] => [
+    { book_sync_id: "s1", barcode: "B001", title: "שולחן ערוך או״ח", volume: "א", original_status: "available", verification_status: "unverified", seen_order: null },
+    { book_sync_id: "s2", barcode: "B002", title: "שולחן ערוך יו״ד", volume: "ב", original_status: "loaned", verification_status: "unverified", seen_order: null },
+    { book_sync_id: "s3", barcode: "B003", title: "שולחן ערוך חו״מ", volume: "ג", original_status: "borrowed", verification_status: "unverified", seen_order: null },
+    { book_sync_id: "s4", barcode: "B004", title: "טור אבן העזר", volume: "ד", original_status: "available", verification_status: "unverified", seen_order: null },
+  ];
+
+  it("assigns seen_order strictly to physically present books and clears it on missing/unverified", () => {
+    assert.equal(isBorrowedBookStatus("loaned"), true);
+    assert.equal(isBorrowedBookStatus("borrowed"), true);
+    assert.equal(isBorrowedBookStatus("available"), false);
+
+    let list = makeItems();
+    // Mark s3 standing -> gets #1
+    list = applyItemVerificationChange(list, { book_sync_id: "s3", barcode: "B003" }, "standing");
+    // Mark s1 lying_top -> gets #2
+    list = applyItemVerificationChange(list, { book_sync_id: "s1", barcode: "B001" }, "lying_top");
+    // Mark s2 missing -> MUST stay seen_order: null
+    list = applyItemVerificationChange(list, { book_sync_id: "s2", barcode: "B002" }, "missing");
+
+    assert.equal(list.find((x) => x.book_sync_id === "s3")?.seen_order, 1);
+    assert.equal(list.find((x) => x.book_sync_id === "s1")?.seen_order, 2);
+    assert.equal(list.find((x) => x.book_sync_id === "s2")?.seen_order, null);
+
+    // Switching standing <-> lying_top preserves seen_order
+    list = applyItemVerificationChange(list, { book_sync_id: "s3", barcode: "B003" }, "lying_top");
+    assert.equal(list.find((x) => x.book_sync_id === "s3")?.seen_order, 1);
+
+    // Unmarking clears seen_order
+    list = applyItemVerificationChange(list, { book_sync_id: "s1", barcode: "B001" }, "unverified");
+    assert.equal(list.find((x) => x.book_sync_id === "s1")?.seen_order, null);
+
+    // Moving a previously present item to missing clears seen_order
+    list = applyItemVerificationChange(list, { book_sync_id: "s3", barcode: "B003" }, "missing");
+    assert.equal(list.find((x) => x.book_sync_id === "s3")?.seen_order, null);
+  });
+
+  it("handles bulk mark-all-standing, remaining resolution, and added books cleanly", () => {
+    let list = makeItems();
+    list = applyItemVerificationChange(list, { book_sync_id: "s4", barcode: "B004" }, "standing"); // #1
+    list = markAllUnverifiedItems(list, "standing"); // s1=#2, s2=#3, s3=#4
+    assert.deepEqual(
+      list.map((x) => [x.book_sync_id, x.verification_status, x.seen_order]),
+      [
+        ["s1", "standing", 2],
+        ["s2", "standing", 3],
+        ["s3", "standing", 4],
+        ["s4", "standing", 1],
+      ]
+    );
+
+    // Remaining missing path leaves unverified items as missing with seen_order=null
+    let list2 = makeItems();
+    list2 = applyItemVerificationChange(list2, { book_sync_id: "s2", barcode: "B002" }, "standing"); // #1
+    list2 = appendPresentBookToAudit(list2, () => ({
+      book_sync_id: "s99",
+      barcode: "B099",
+      title: "ספר נוסף בסריקה",
+    })); // #2
+    list2 = markAllUnverifiedItems(list2, "missing");
+
+    const serialized = serializeStep2ItemsForRelay(list2);
+    assert.equal(serialized.find((x) => x.book_sync_id === "s2")?.seen_order, 1);
+    assert.equal(serialized.find((x) => x.book_sync_id === "s99")?.seen_order, 2);
+    assert.equal(serialized.find((x) => x.book_sync_id === "s1")?.seen_order, null);
+    assert.equal(serialized.find((x) => x.book_sync_id === "s1")?.status_choice, "missing");
+  });
+
+  it("sorts Desktop calibration rows by seen_order with missing placed at the end and preserves legacy compatibility", () => {
+    const legacyAuditItems = [
+      { book_sync_id: "s1", barcode: "B001", status_choice: "standing" as const },
+      { book_sync_id: "s2", barcode: "B002", status_choice: "missing" as const },
+    ];
+    assert.equal(hasAnySeenOrderData(legacyAuditItems), false);
+
+    const newAuditItems = [
+      { book_sync_id: "s1", barcode: "B001", status_choice: "missing" as const, seen_order: 99 }, // coerced null
+      { book_sync_id: "s2", barcode: "B002", status_choice: "lying_top" as const, seen_order: 2 },
+      { book_sync_id: "s3", barcode: "B003", status_choice: "standing" as const, seen_order: 1 },
+    ];
+    assert.equal(hasAnySeenOrderData(newAuditItems), true);
+
+    const desktopRows = [
+      { sync_id: "s1", barcode: "B001", title: "Book 1" },
+      { sync_id: "s2", barcode: "B002", title: "Book 2" },
+      { sync_id: "s3", barcode: "B003", title: "Book 3" },
+      { sync_id: "s4", barcode: "B004", title: "Book 4 (extra catalog)" },
+    ].map((b) => ({
+      ...b,
+      ...resolveBookAuditMetadata(b, newAuditItems),
+    }));
+
+    const sorted = sortCalibrationRowsBySeenOrder(desktopRows);
+    // Found with seen_order (#1 s3, #2 s2), then unmatched non-missing (s4), then missing (s1) at the end
+    assert.deepEqual(
+      sorted.map((r) => [r.sync_id, r.seenOrder, r.auditStatusChoice]),
+      [
+        ["s3", 1, "standing"],
+        ["s2", 2, "lying_top"],
+        ["s4", null, null],
+        ["s1", null, "missing"],
+      ]
+    );
   });
 });

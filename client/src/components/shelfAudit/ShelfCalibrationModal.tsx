@@ -4,16 +4,11 @@ import {
   ArrowLeftRight,
   Camera,
   CheckCircle2,
-  Link2,
-  Link2Off,
-  Lock,
   RotateCcw,
   RotateCw,
   Ruler,
-  Save,
   Sparkles,
   Trash2,
-  Unlock,
   Upload,
   X,
 } from "lucide-react";
@@ -22,6 +17,15 @@ import {
   buildIdenticalCopyKey,
   computeStandingRowCalibration,
 } from "../../lib/torahUtils.ts";
+import {
+  hasAnySeenOrderData,
+  resolveBookAuditMetadata,
+  type AuditStatusChoice,
+} from "../../../../shared/torah/shelfAuditOrder.ts";
+import {
+  CalibrationBooksTable,
+  type DraftBookCalibrationRow,
+} from "./CalibrationBooksTable.tsx";
 
 interface AuditItemEntry {
   book_sync_id: string | null;
@@ -29,7 +33,8 @@ interface AuditItemEntry {
   title: string;
   volume?: string;
   publisher?: string;
-  status_choice: "standing" | "lying_top" | "missing";
+  status_choice: AuditStatusChoice;
+  seen_order?: number | null;
   added_from_mobile?: boolean;
 }
 
@@ -81,21 +86,6 @@ interface ShelfAuditRecord {
   updated_at: string;
 }
 
-interface DraftBookCalibrationRow {
-  barcode: string;
-  title: string;
-  volume: string;
-  publisher: string;
-  set_name: string;
-  copyKey: string;
-  linked: boolean;
-  placementOrientation: "standing" | "lying_top";
-  thicknessMmText: string;
-  thicknessSource: "" | "manual" | "photo" | "bulk";
-  existingWasManual: boolean;
-  forceOverwriteManual: boolean;
-  selectedForGroup: boolean;
-}
 
 interface ShelfCalibrationModalProps {
   cabinets?: CabinetRow[];
@@ -229,6 +219,7 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
 
   // Draft calibration book rows
   const [draftRows, setDraftRows] = useState<DraftBookCalibrationRow[]>([]);
+  const [sortMode, setSortMode] = useState<"seen_order" | "catalog">("seen_order");
   const [groupSpanMmText, setGroupSpanMmText] = useState<string>("");
   const [savingCalibration, setSavingCalibration] = useState(false);
 
@@ -319,6 +310,11 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
       if (anc.barcode && anc.thickness_mm > 0) anchorMap.set(anc.barcode, anc.thickness_mm);
     }
 
+    const auditItems = selectedAudit.audit_items || [];
+    const hasOrderOrMissing =
+      hasAnySeenOrderData(auditItems) || auditItems.some((it) => it.status_choice === "missing");
+    setSortMode(hasOrderOrMissing ? "seen_order" : "catalog");
+
     setDraftRows(
       (selectedAudit.live_shelf_books || []).map((b) => {
         const key = buildIdenticalCopyKey({
@@ -332,6 +328,10 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
             ? (b.thickness_source as "manual" | "photo" | "bulk")
             : "";
         const useThick = ancThick ?? (b.thickness_mm != null ? Number(b.thickness_mm) : null);
+        const auditMeta = resolveBookAuditMetadata(
+          { sync_id: b.sync_id, barcode: b.barcode },
+          auditItems
+        );
         return {
           barcode: b.barcode,
           title: b.title,
@@ -346,6 +346,8 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
           existingWasManual: existingSrc === "manual",
           forceOverwriteManual: false,
           selectedForGroup: false,
+          seenOrder: auditMeta.seenOrder,
+          auditStatusChoice: auditMeta.auditStatusChoice,
         };
       })
     );
@@ -1409,197 +1411,25 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
                 </section>
 
                 {/* 3. Results & Identical-Copy Table */}
-                <section className="rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] overflow-hidden">
-                  <div className="px-4 py-2.5 border-b border-[var(--otzar-border-muted)] flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="font-bold text-sm">
-                      טבלת ספרים במדף וקישור עותקים זהים
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[var(--otzar-text-muted)]">חלוקה לקבוצה מסומנת:</span>
-                      <input
-                        type="number"
-                        step="0.1"
-                        dir="ltr"
-                        value={groupSpanMmText}
-                        onChange={(e) => setGroupSpanMmText(e.target.value)}
-                        placeholder="סה״כ מ״מ"
-                        className="w-24 px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleApplyGroupDivision}
-                        className="px-2.5 py-1 rounded border border-[var(--otzar-border)] bg-[var(--otzar-bg)] font-semibold hover:bg-[var(--otzar-surface-alt)] cursor-pointer"
-                      >
-                        חלק למסומנים
-                      </button>
-                    </div>
-                  </div>
-
-                  {draftRows.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-[var(--otzar-text-muted)]">
-                      אין ספרים משויכים עדיין למדף זה. אשר את השינויים מהמובייל או שייך ספרים למדף.
-                    </div>
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-xs text-right">
-                        <thead className="bg-[var(--otzar-surface-alt)] text-[var(--otzar-text-muted)] border-b border-[var(--otzar-border-muted)]">
-                          <tr>
-                            <th className="py-2 px-3 w-8">בחר</th>
-                            <th className="py-2 px-3">ספר / כרך</th>
-                            <th className="py-2 px-3">הנחה</th>
-                            <th className="py-2 px-3">קישור עותק זהה</th>
-                            <th className="py-2 px-3">עובי (מ״מ)</th>
-                            <th className="py-2 px-3">מקור והגנה</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[var(--otzar-border-muted)]">
-                          {draftRows.map((row) => {
-                            const siblingCount = row.copyKey ? copyCountByKey.get(row.copyKey) || 1 : 1;
-                            const isManualProtected = row.thicknessSource === "manual" && !row.forceOverwriteManual;
-                            return (
-                              <tr key={row.barcode} className="hover:bg-[var(--otzar-surface-alt)]/40">
-                                <td className="py-2 px-3">
-                                  <input
-                                    type="checkbox"
-                                    checked={row.selectedForGroup}
-                                    onChange={(e) => {
-                                      const checked = e.target.checked;
-                                      setDraftRows((prev) =>
-                                        prev.map((r) =>
-                                          r.barcode === row.barcode ? { ...r, selectedForGroup: checked } : r
-                                        )
-                                      );
-                                    }}
-                                  />
-                                </td>
-                                <td className="py-2 px-3">
-                                  <div className="font-bold text-[var(--otzar-text)]">
-                                    {row.title}
-                                    {row.volume ? ` · ${row.volume}` : ""}
-                                  </div>
-                                  <div className="text-[11px] text-[var(--otzar-text-muted)]">
-                                    {row.barcode}
-                                    {row.publisher ? ` · ${row.publisher}` : ""}
-                                  </div>
-                                </td>
-                                <td className="py-2 px-3">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setDraftRows((prev) =>
-                                        prev.map((r) =>
-                                          r.barcode === row.barcode
-                                            ? {
-                                                ...r,
-                                                placementOrientation:
-                                                  r.placementOrientation === "standing" ? "lying_top" : "standing",
-                                              }
-                                            : r
-                                        )
-                                      )
-                                    }
-                                    className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
-                                      row.placementOrientation === "standing"
-                                        ? "bg-emerald-100 text-emerald-800"
-                                        : "bg-amber-100 text-amber-800"
-                                    }`}
-                                  >
-                                    {row.placementOrientation === "standing" ? "עומד" : "שוכב מעל"}
-                                  </button>
-                                </td>
-                                <td className="py-2 px-3">
-                                  {row.copyKey && (siblingCount > 1 || !row.linked) ? (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setDraftRows((prev) =>
-                                          prev.map((r) =>
-                                            r.barcode === row.barcode ? { ...r, linked: !r.linked } : r
-                                          )
-                                        )
-                                      }
-                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-semibold cursor-pointer ${
-                                        row.linked
-                                          ? "bg-sky-100 text-sky-800"
-                                          : "bg-slate-100 text-slate-600"
-                                      }`}
-                                      title={row.linked ? "לחץ לניתוק מקישור עותקים זהים" : "לחץ לחיבור מחדש לעותקים זהים"}
-                                    >
-                                      {row.linked ? <Link2 className="w-3 h-3" /> : <Link2Off className="w-3 h-3" />}
-                                      <span>{row.linked ? "🔗 עותק זהה" : "מנותק"}</span>
-                                    </button>
-                                  ) : (
-                                    <span className="text-[var(--otzar-text-muted)]">—</span>
-                                  )}
-                                </td>
-                                <td className="py-2 px-3">
-                                  <input
-                                    type="number"
-                                    step="0.1"
-                                    dir="ltr"
-                                    value={row.thicknessMmText}
-                                    onChange={(e) => handleManualThicknessChange(row.barcode, e.target.value)}
-                                    className="w-20 px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] font-bold tabular-nums"
-                                  />
-                                </td>
-                                <td className="py-2 px-3">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="text-[11px] font-semibold">
-                                      {row.thicknessSource === "manual"
-                                        ? "ידני"
-                                        : row.thicknessSource === "photo"
-                                        ? "כיול מתמונה"
-                                        : row.thicknessSource === "bulk"
-                                        ? "עדכון גורף"
-                                        : "לא נמדד"}
-                                    </span>
-                                    {row.existingWasManual && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setDraftRows((prev) =>
-                                            prev.map((r) =>
-                                              r.barcode === row.barcode
-                                                ? { ...r, forceOverwriteManual: !r.forceOverwriteManual }
-                                                : r
-                                            )
-                                          )
-                                        }
-                                        title={isManualProtected ? "נעול מדריסה אוטומטית — לחץ לשחרור" : "שוחרר לדריסה"}
-                                        className="p-0.5 rounded hover:bg-[var(--otzar-surface-alt)] cursor-pointer"
-                                      >
-                                        {isManualProtected ? (
-                                          <Lock className="w-3.5 h-3.5 text-amber-600" />
-                                        ) : (
-                                          <Unlock className="w-3.5 h-3.5 text-emerald-600" />
-                                        )}
-                                      </button>
-                                    )}
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-
-                  <div className="px-4 py-3 border-t border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] flex items-center justify-between gap-3">
-                    <span className="text-xs text-[var(--otzar-text-muted)]">
-                      שמירת הכיול מעדכנת את עובי הספרים ב-SQLite ומסנכרנת לענן ולדוחות התפוסה.
-                    </span>
-                    <button
-                      type="button"
-                      disabled={savingCalibration}
-                      onClick={() => void handleSaveCalibration()}
-                      className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[var(--otzar-accent)] hover:bg-[var(--otzar-accent-hover)] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
-                    >
-                      <Save className="w-4 h-4" />
-                      <span>{savingCalibration ? "שומר..." : "שמור כיול ועוביים למאגר"}</span>
-                    </button>
-                  </div>
-                </section>
+                <CalibrationBooksTable
+                  draftRows={draftRows}
+                  setDraftRows={setDraftRows}
+                  copyCountByKey={copyCountByKey}
+                  groupSpanMmText={groupSpanMmText}
+                  setGroupSpanMmText={setGroupSpanMmText}
+                  onApplyGroupDivision={handleApplyGroupDivision}
+                  onManualThicknessChange={handleManualThicknessChange}
+                  onSaveCalibration={() => void handleSaveCalibration()}
+                  savingCalibration={savingCalibration}
+                  sortMode={sortMode}
+                  onToggleSortMode={() =>
+                    setSortMode((prev) => (prev === "seen_order" ? "catalog" : "seen_order"))
+                  }
+                  hasSeenOrderFeature={
+                    hasAnySeenOrderData(selectedAudit.audit_items || []) ||
+                    draftRows.some((r) => r.auditStatusChoice === "missing")
+                  }
+                />
               </>
             )}
           </main>

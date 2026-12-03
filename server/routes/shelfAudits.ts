@@ -20,6 +20,7 @@ interface AuditItemEntry {
   volume?: string;
   publisher?: string;
   status_choice: "standing" | "lying_top" | "missing";
+  seen_order?: number | null;
   added_from_mobile?: boolean;
 }
 
