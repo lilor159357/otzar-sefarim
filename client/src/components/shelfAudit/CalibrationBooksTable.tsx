@@ -7,7 +7,9 @@ import {
 import { useStrings } from "../../lib/stringsContext.tsx";
 
 export interface DraftBookCalibrationRow {
+  rowKey: string;
   barcode: string;
+  tempId?: string;
   title: string;
   volume: string;
   publisher: string;
@@ -22,6 +24,11 @@ export interface DraftBookCalibrationRow {
   selectedForGroup: boolean;
   seenOrder: number | null;
   auditStatusChoice: AuditStatusChoice | null;
+  addedFromMobile?: boolean;
+  pendingCatalogCreation?: boolean;
+  pendingLocationMove?: boolean;
+  previousCabinetCode?: string | null;
+  previousShelfNumber?: number | null;
 }
 
 interface CalibrationBooksTableProps {
@@ -31,7 +38,7 @@ interface CalibrationBooksTableProps {
   groupSpanMmText: string;
   setGroupSpanMmText: (value: string) => void;
   onApplyGroupDivision: () => void;
-  onManualThicknessChange: (barcode: string, value: string) => void;
+  onManualThicknessChange: (rowKey: string, value: string) => void;
   onSaveCalibration: () => void;
   savingCalibration: boolean;
   sortMode: "seen_order" | "catalog";
@@ -130,7 +137,7 @@ export const CalibrationBooksTable: React.FC<CalibrationBooksTableProps> = ({
                 const isMissingInAudit = row.auditStatusChoice === "missing";
                 return (
                   <tr
-                    key={row.barcode}
+                    key={row.rowKey}
                     className={`hover:bg-[var(--otzar-surface-alt)]/40 ${isMissingInAudit ? "opacity-65 bg-slate-50/40 dark:bg-slate-900/20" : ""}`}
                   >
                     <td className="py-2 px-3">
@@ -141,7 +148,7 @@ export const CalibrationBooksTable: React.FC<CalibrationBooksTableProps> = ({
                           const checked = e.target.checked;
                           setDraftRows((prev) =>
                             prev.map((r) =>
-                              r.barcode === row.barcode ? { ...r, selectedForGroup: checked } : r
+                              r.rowKey === row.rowKey ? { ...r, selectedForGroup: checked } : r
                             )
                           );
                         }}
@@ -157,6 +164,23 @@ export const CalibrationBooksTable: React.FC<CalibrationBooksTableProps> = ({
                             {t("mobile.shelfCalibrationSeenOrderBadge", { order: row.seenOrder })}
                           </span>
                         )}
+                        {row.addedFromMobile && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-violet-100 text-violet-800 dark:bg-violet-950/50 dark:text-violet-200 font-bold text-[10px]">
+                            נוסף מהמובייל
+                          </span>
+                        )}
+                        {row.pendingCatalogCreation && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 dark:bg-sky-950/50 dark:text-sky-200 font-bold text-[10px]">
+                            {t("mobile.shelfAuditUncatalogedTag")} (ייווצר בשמירה)
+                          </span>
+                        )}
+                        {row.pendingLocationMove && !row.pendingCatalogCreation && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200 font-bold text-[10px]">
+                            {row.previousCabinetCode
+                              ? `יועבר מארון ${row.previousCabinetCode} מדף ${row.previousShelfNumber ?? 1}`
+                              : "ישויך למדף זה"}
+                          </span>
+                        )}
                         {isMissingInAudit && (
                           <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-slate-300 font-bold text-[10px]">
                             {t("mobile.shelfAuditStatusMissing")}
@@ -168,7 +192,7 @@ export const CalibrationBooksTable: React.FC<CalibrationBooksTableProps> = ({
                         </span>
                       </div>
                       <div className="text-[11px] text-[var(--otzar-text-muted)]">
-                        {row.barcode}
+                        {row.barcode ? row.barcode : "ברקוד יוקצה אוטומטית בשמירה"}
                         {row.publisher ? ` · ${row.publisher}` : ""}
                       </div>
                     </td>
@@ -178,7 +202,7 @@ export const CalibrationBooksTable: React.FC<CalibrationBooksTableProps> = ({
                         onClick={() =>
                           setDraftRows((prev) =>
                             prev.map((r) =>
-                              r.barcode === row.barcode
+                              r.rowKey === row.rowKey
                                 ? {
                                     ...r,
                                     placementOrientation:
@@ -204,7 +228,7 @@ export const CalibrationBooksTable: React.FC<CalibrationBooksTableProps> = ({
                           onClick={() =>
                             setDraftRows((prev) =>
                               prev.map((r) =>
-                                r.barcode === row.barcode ? { ...r, linked: !r.linked } : r
+                                r.rowKey === row.rowKey ? { ...r, linked: !r.linked } : r
                               )
                             )
                           }
@@ -228,7 +252,7 @@ export const CalibrationBooksTable: React.FC<CalibrationBooksTableProps> = ({
                         step="0.1"
                         dir="ltr"
                         value={row.thicknessMmText}
-                        onChange={(e) => onManualThicknessChange(row.barcode, e.target.value)}
+                        onChange={(e) => onManualThicknessChange(row.rowKey, e.target.value)}
                         className="w-20 px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] font-bold tabular-nums"
                       />
                     </td>
@@ -249,7 +273,7 @@ export const CalibrationBooksTable: React.FC<CalibrationBooksTableProps> = ({
                             onClick={() =>
                               setDraftRows((prev) =>
                                 prev.map((r) =>
-                                  r.barcode === row.barcode
+                                  r.rowKey === row.rowKey
                                     ? { ...r, forceOverwriteManual: !r.forceOverwriteManual }
                                     : r
                                 )

@@ -34,6 +34,24 @@ import {
   resolveEntitySyncPlan,
   resolveListenerCursor,
 } from "../shared/torah/mobileSyncStrategy.ts";
+import {
+  applyHomography,
+  computeHomographyMatrix,
+  estimateWarpedDimensionsPx,
+  solveLinearSystem8x8,
+  warpImageDataPerspective,
+  type FourCornersNormalized,
+} from "../shared/torah/perspectiveWarp.ts";
+import {
+  clampDraggedSpineDivider,
+  clampRowBoundaryAgainstDividers,
+  computeClosedSpineMeasurements,
+  getActiveDividerPlacementZone,
+  getOrderedStandingBooksForSpines,
+  isManualThicknessProtected,
+  normalizeSpineDividersForBounds,
+  tryAppendSpineDividerClick,
+} from "../shared/torah/shelfSpineDividers.ts";
 
 describe("Hebrew spoken number parser", () => {
   it("parses spoken Hebrew decimals and fractions naturally", () => {
@@ -411,6 +429,201 @@ describe("Shelf audits Express routes end-to-end with SQLite", () => {
     const missJson = await missRes.json() as any;
     assert.ok(typeof missJson.error === "string" && missJson.error.length > 0);
   });
+
+  it("merges mobile-added & pending_catalog_creation books immediately and creates transactional barcodes + calibration mappings on save without apply-diff", async () => {
+    const now = new Date().toISOString();
+    // Seed a book currently residing on shelf 2 that mobile adds to shelf 1
+    db.run(
+      `INSERT INTO books (barcode, title, volume, publisher, cabinet_id, shelf_number, status, created_at, sync_id, updated_at, placement_orientation)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      "SA-9003", "חזון איש", "מועד", "אח", testCabId, 2, "available", now, "sync-sa-9003", now, "standing"
+    );
+    // Configure barcode_prefix + next_barcode and seed a collision on BK-5001
+    db.run("INSERT INTO settings (key, value) VALUES ('barcode_prefix', 'BK-') ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+    db.run("INSERT INTO settings (key, value) VALUES ('next_barcode', '5001') ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+    db.run(
+      `INSERT INTO books (barcode, title, cabinet_id, shelf_number, status, created_at, sync_id, updated_at, placement_orientation)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      "BK-5001", "ספר מתנגש קיים", testCabId, 2, "available", now, "sync-bk-5001", now, "standing"
+    );
+
+    const imgPath = path.join(tmpDir, "shelf_audits", "mob_uncat_test.jpg");
+    fs.mkdirSync(path.dirname(imgPath), { recursive: true });
+    fs.writeFileSync(imgPath, Buffer.from("ffd8ffe0", "hex"));
+
+    const ins = db.run(
+      `INSERT INTO shelf_audits (
+        source_relay_id, cabinet_id, cabinet_code, shelf_number, reported_width_cm, approved_width_cm,
+        image_path, image_rotation, audit_items_json, caliper_anchors_json, calibration_json, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, '[]', '{}', 'pending', ?, ?)`,
+      "mobaudit-uncataloged-1",
+      testCabId,
+      "א-1",
+      1,
+      95.0,
+      95.0,
+      imgPath,
+      JSON.stringify([
+        {
+          book_sync_id: "sync-sa-9003",
+          barcode: "SA-9003",
+          title: "חזון איש",
+          status_choice: "standing",
+          seen_order: 1,
+          added_from_mobile: true,
+        },
+        {
+          book_sync_id: null,
+          barcode: "",
+          temp_id: "mobnew-auto-1",
+          title: "ספר לא מקוטלג אוטומטי",
+          status_choice: "standing",
+          seen_order: 2,
+          added_from_mobile: true,
+          pending_catalog_creation: true,
+        },
+        {
+          book_sync_id: null,
+          barcode: "EXPLICIT-777",
+          temp_id: "mobnew-exp-2",
+          title: "ספר עם ברקוד מפורש",
+          status_choice: "lying_top",
+          seen_order: 3,
+          added_from_mobile: true,
+          pending_catalog_creation: true,
+        },
+      ]),
+      now,
+      now
+    );
+    const auditId = Number(ins.lastInsertRowid);
+
+    // 1. GET /api/shelf-audits immediately merges SA-9003 (from shelf 2) & both uncataloged mobile books
+    const listRes = await fetch(`${baseUrl}/api/shelf-audits`, {
+      headers: { "x-admin-token": adminToken },
+    });
+    assert.equal(listRes.status, 200);
+    const listData = await listRes.json() as any;
+    const audit = listData.audits.find((a: any) => a.id === auditId);
+    assert.ok(audit);
+
+    const mergedMoved = audit.live_shelf_books.find((b: any) => b.barcode === "SA-9003");
+    assert.ok(mergedMoved, "Mobile-added book from shelf 2 must appear immediately in live_shelf_books");
+    assert.equal(mergedMoved.added_from_mobile, true);
+    assert.equal(mergedMoved.pending_location_move, true);
+    assert.equal(mergedMoved.previous_cabinet_code, "א-1");
+    assert.equal(mergedMoved.previous_shelf_number, 2);
+
+    const mergedAuto = audit.live_shelf_books.find((b: any) => b.temp_id === "mobnew-auto-1");
+    assert.ok(mergedAuto, "Uncataloged mobile book must appear in live_shelf_books");
+    assert.equal(mergedAuto.pending_catalog_creation, true);
+    assert.equal(mergedAuto.barcode, "");
+
+    const mergedExp = audit.live_shelf_books.find((b: any) => b.temp_id === "mobnew-exp-2");
+    assert.ok(mergedExp);
+    assert.equal(mergedExp.barcode, "EXPLICIT-777");
+    assert.equal(mergedExp.placement_orientation, "lying_top");
+
+    // 2. Save directly via /calibrate WITHOUT calling /apply-diff first
+    const calRes = await fetch(`${baseUrl}/api/shelf-audits/${auditId}/calibrate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-admin-token": adminToken },
+      body: JSON.stringify({
+        calibration: {
+          wallLeftPct: 0,
+          wallRightPct: 1,
+          direction: "rtl",
+          spineDividersPct: [0.55],
+          spineDividerRowKeys: ["SA-9003", "mobnew-auto-1"],
+          perspectiveWarp: {
+            enabled: true,
+            corners: [
+              { x: 0.08, y: 0.1 },
+              { x: 0.92, y: 0.12 },
+              { x: 0.95, y: 0.88 },
+              { x: 0.05, y: 0.86 },
+            ],
+            heightCm: 32,
+          },
+        },
+        updates: [
+          { barcode: "SA-9003", thicknessMm: 21.4, thicknessSource: "photo", placementOrientation: "standing" },
+          { barcode: "", tempId: "mobnew-auto-1", thicknessMm: 26.8, thicknessSource: "photo", placementOrientation: "standing" },
+          { barcode: "EXPLICIT-777", tempId: "mobnew-exp-2", thicknessMm: 19.2, thicknessSource: "photo", placementOrientation: "lying_top" },
+        ],
+        approvedWidthCm: 95.0,
+        applyPendingAuditChanges: true,
+      }),
+    });
+    assert.equal(calRes.status, 200);
+    const calData = await calRes.json() as any;
+    assert.equal(calData.ok, true);
+    assert.equal(calData.createdBooksCount, 2);
+    assert.equal(calData.updatedBooks, 3);
+
+    // Verify SA-9003 moved to shelf 1 and thickness applied
+    const movedRow = db.get<Record<string, any>>(
+      "SELECT cabinet_id, shelf_number, thickness_mm, thickness_source FROM books WHERE barcode = ?",
+      "SA-9003"
+    );
+    assert.equal(movedRow?.cabinet_id, testCabId);
+    assert.equal(movedRow?.shelf_number, 1);
+    assert.equal(movedRow?.thickness_mm, 21.4);
+
+    // Verify BK-5001 collision was skipped -> BK-5002 allocated, next_barcode updated to 5003
+    const createdAuto = db.get<Record<string, any>>(
+      "SELECT * FROM books WHERE barcode = ?",
+      "BK-5002"
+    );
+    assert.ok(createdAuto, "Expected BK-5002 to be allocated atomically");
+    assert.equal(createdAuto.title, "ספר לא מקוטלג אוטומטי");
+    assert.equal(createdAuto.cabinet_id, testCabId);
+    assert.equal(createdAuto.shelf_number, 1);
+    assert.equal(createdAuto.placement_orientation, "standing");
+    assert.equal(createdAuto.thickness_mm, 26.8);
+    assert.equal(createdAuto.thickness_source, "photo");
+
+    const nextBarcodeSetting = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'next_barcode'");
+    assert.equal(nextBarcodeSetting?.value, "5003");
+
+    const createdExp = db.get<Record<string, any>>(
+      "SELECT * FROM books WHERE barcode = ?",
+      "EXPLICIT-777"
+    );
+    assert.ok(createdExp);
+    assert.equal(createdExp.placement_orientation, "lying_top");
+    assert.equal(createdExp.thickness_mm, 19.2);
+
+    // Verify sync_outbox entries were queued for moved & newly created books
+    const outboxAuto = db.get<{ entity_type: string; operation: string }>(
+      "SELECT entity_type, operation FROM sync_outbox WHERE sync_id = ?",
+      createdAuto.sync_id
+    );
+    assert.equal(outboxAuto?.entity_type, "book");
+    assert.equal(outboxAuto?.operation, "upsert");
+
+    const outboxMoved = db.get<{ entity_type: string; operation: string }>(
+      "SELECT entity_type, operation FROM sync_outbox WHERE sync_id = ?",
+      "sync-sa-9003"
+    );
+    assert.equal(outboxMoved?.entity_type, "book");
+    assert.equal(outboxMoved?.operation, "upsert");
+
+    // Verify audit_items_json and calibration_json.spineDividerRowKeys updated from tempId -> BK-5002
+    const savedAudit = db.get<{ audit_items_json: string; calibration_json: string; status: string }>(
+      "SELECT audit_items_json, calibration_json, status FROM shelf_audits WHERE id = ?",
+      auditId
+    );
+    assert.equal(savedAudit?.status, "calibrated");
+    const savedItems = JSON.parse(savedAudit!.audit_items_json) as any[];
+    const autoItem = savedItems.find((i) => i.temp_id === "mobnew-auto-1");
+    assert.equal(autoItem?.barcode, "BK-5002");
+    assert.equal(autoItem?.pending_catalog_creation, undefined);
+
+    const savedCal = JSON.parse(savedAudit!.calibration_json) as any;
+    assert.deepEqual(savedCal.spineDividerRowKeys, ["SA-9003", "BK-5002"]);
+    assert.equal(savedCal.perspectiveWarp?.enabled, true);
+  });
 });
 
 describe("Shelf audit Step 2 seen_order & Desktop sorting", () => {
@@ -653,5 +866,325 @@ describe("Mobile IndexedDB hydration race prevention & Delta Sync strategy", () 
       }),
       "2026-12-02T12:00:00.000Z"
     );
+  });
+});
+
+describe("3x3 Homography & Perspective Warp math", () => {
+  it("solves 8x8 linear systems and detects singular matrices", () => {
+    const identity = Array.from({ length: 8 }, (_, r) =>
+      Array.from({ length: 8 }, (__, c) => (r === c ? 1 : 0))
+    );
+    const rhs = [1, 2, 3, 4, 5, 6, 7, 8];
+    assert.deepEqual(solveLinearSystem8x8(identity, rhs), rhs);
+
+    const singular = identity.map((row) => [...row]);
+    singular[7] = [...singular[0]];
+    assert.equal(solveLinearSystem8x8(singular, rhs), null);
+  });
+
+  it("maps a skewed trapezoid quad cleanly to target rectangle corners via 3x3 Homography", () => {
+    const srcQuad = [
+      { x: 150, y: 120 },
+      { x: 850, y: 80 },
+      { x: 940, y: 520 },
+      { x: 60, y: 490 },
+    ] as const;
+    const dstQuad = [
+      { x: 0, y: 0 },
+      { x: 1000, y: 0 },
+      { x: 1000, y: 400 },
+      { x: 0, y: 400 },
+    ] as const;
+
+    const h = computeHomographyMatrix(srcQuad, dstQuad);
+    assert.ok(h && h.length === 9);
+    for (let i = 0; i < 4; i++) {
+      const mapped = applyHomography(h, srcQuad[i].x, srcQuad[i].y);
+      assert.ok(Math.abs(mapped.x - dstQuad[i].x) < 1e-4, `corner ${i} x mismatch: ${mapped.x}`);
+      assert.ok(Math.abs(mapped.y - dstQuad[i].y) < 1e-4, `corner ${i} y mismatch: ${mapped.y}`);
+    }
+  });
+
+  it("estimates warped canvas dimensions using explicit heightCm or quad aspect", () => {
+    const corners: FourCornersNormalized = [
+      { x: 0.1, y: 0.2 },
+      { x: 0.9, y: 0.2 },
+      { x: 0.9, y: 0.6 },
+      { x: 0.1, y: 0.6 },
+    ];
+    const explicit = estimateWarpedDimensionsPx({
+      srcWidth: 1000,
+      srcHeight: 1000,
+      corners,
+      targetWidthCm: 100,
+      targetHeightCm: 40,
+    });
+    assert.equal(explicit.dstWidth, 800);
+    assert.equal(explicit.dstHeight, 320);
+
+    const autoAspect = estimateWarpedDimensionsPx({
+      srcWidth: 1000,
+      srcHeight: 500,
+      corners,
+    });
+    assert.equal(autoAspect.dstWidth, 800);
+    assert.equal(autoAspect.dstHeight, 200);
+  });
+
+  it("warps RGBA image pixels from interior quad to full destination rectangle", () => {
+    const srcW = 20;
+    const srcH = 20;
+    const srcData = new Uint8ClampedArray(srcW * srcH * 4);
+    for (let y = 0; y < srcH; y++) {
+      for (let x = 0; x < srcW; x++) {
+        const i = (y * srcW + x) * 4;
+        const inside = x >= 4 && x <= 15 && y >= 4 && y <= 15;
+        srcData[i] = inside ? 200 : 10;
+        srcData[i + 1] = inside ? 100 : 10;
+        srcData[i + 2] = inside ? 50 : 10;
+        srcData[i + 3] = 255;
+      }
+    }
+    const corners: FourCornersNormalized = [
+      { x: 5 / (srcW - 1), y: 5 / (srcH - 1) },
+      { x: 14 / (srcW - 1), y: 5 / (srcH - 1) },
+      { x: 14 / (srcW - 1), y: 14 / (srcH - 1) },
+      { x: 5 / (srcW - 1), y: 14 / (srcH - 1) },
+    ];
+    const warped = warpImageDataPerspective({
+      srcData,
+      srcWidth: srcW,
+      srcHeight: srcH,
+      dstWidth: 10,
+      dstHeight: 10,
+      corners,
+    });
+    // Center pixel in warped output should match the interior color
+    const midIdx = (5 * 10 + 5) * 4;
+    assert.equal(warped[midIdx], 200);
+    assert.equal(warped[midIdx + 1], 100);
+    assert.equal(warped[midIdx + 2], 50);
+    assert.equal(warped[midIdx + 3], 255);
+  });
+});
+
+describe("Shelf Spine Dividers monotonic & closed-only logic", () => {
+  it("orders standing books by seen_order and excludes missing and lying_top", () => {
+    const ordered = getOrderedStandingBooksForSpines(
+      [
+        { rowKey: "miss", barcode: "M", title: "Missing", placementOrientation: "standing", auditStatusChoice: "missing", seenOrder: 1 },
+        { rowKey: "b2", barcode: "B2", title: "Book 2", placementOrientation: "standing", auditStatusChoice: "standing", seenOrder: 2 },
+        { rowKey: "lie", barcode: "L", title: "Lying", placementOrientation: "lying_top", auditStatusChoice: "lying_top", seenOrder: 3 },
+        { rowKey: "b1", barcode: "B1", title: "Book 1", placementOrientation: "standing", auditStatusChoice: "standing", seenOrder: 1 },
+      ],
+      "seen_order"
+    );
+    assert.deepEqual(
+      ordered.map((b) => b.rowKey),
+      ["b1", "b2"]
+    );
+  });
+
+  it("calculates ONLY closed books 1..k when k < N-1 (never giving remainder to k+1) and closes N only on divider N-1", () => {
+    const keys = ["k1", "k2", "k3", "k4"];
+    // RTL: rowStart 0.90 -> rowEnd 0.10 (span 0.80 = 800mm)
+    const k1 = computeClosedSpineMeasurements({
+      standingRowKeys: keys,
+      dividersPct: [0.70],
+      rowStartPct: 0.90,
+      rowEndPct: 0.10,
+      totalStandingMm: 800,
+    });
+    assert.deepEqual(
+      k1.map((m) => [m.rowKey, m.widthMm]),
+      [["k1", 200]]
+    );
+
+    const k2 = computeClosedSpineMeasurements({
+      standingRowKeys: keys,
+      dividersPct: [0.70, 0.50],
+      rowStartPct: 0.90,
+      rowEndPct: 0.10,
+      totalStandingMm: 800,
+    });
+    assert.deepEqual(
+      k2.map((m) => [m.rowKey, m.widthMm]),
+      [
+        ["k1", 200],
+        ["k2", 200],
+      ]
+    );
+
+    const kFull = computeClosedSpineMeasurements({
+      standingRowKeys: keys,
+      dividersPct: [0.70, 0.50, 0.25],
+      rowStartPct: 0.90,
+      rowEndPct: 0.10,
+      totalStandingMm: 800,
+    });
+    assert.deepEqual(
+      kFull.map((m) => [m.rowKey, m.widthMm]),
+      [
+        ["k1", 200],
+        ["k2", 200],
+        ["k3", 250],
+        ["k4", 150],
+      ]
+    );
+
+    // Verify LTR direction too (0.10 -> 0.90)
+    const ltrPartial = computeClosedSpineMeasurements({
+      standingRowKeys: keys,
+      dividersPct: [0.30],
+      rowStartPct: 0.10,
+      rowEndPct: 0.90,
+      totalStandingMm: 800,
+    });
+    assert.deepEqual(
+      ltrPartial.map((m) => [m.rowKey, m.widthMm]),
+      [["k1", 200]]
+    );
+  });
+
+  it("blocks backward clicks, out-of-zone clicks, 0mm compression, and excess dividers in RTL & LTR", () => {
+    // RTL
+    const zoneRtl = getActiveDividerPlacementZone({
+      rowStartPct: 0.90,
+      rowEndPct: 0.10,
+      direction: "rtl",
+      dividersPct: [0.70],
+    });
+    assert.equal(zoneRtl.valid, true);
+    assert.equal(zoneRtl.maxPct, 0.698);
+
+    const backward = tryAppendSpineDividerClick({
+      clickXPct: 0.75, // behind previous divider 0.70 in RTL
+      rowStartPct: 0.90,
+      rowEndPct: 0.10,
+      direction: "rtl",
+      dividersPct: [0.70],
+      maxDividers: 3,
+    });
+    assert.deepEqual(backward, { ok: false, reason: "out_of_zone" });
+
+    const zeroMm = tryAppendSpineDividerClick({
+      clickXPct: 0.6995, // < MIN_SPINE_DIVIDER_GAP_PCT from 0.70
+      rowStartPct: 0.90,
+      rowEndPct: 0.10,
+      direction: "rtl",
+      dividersPct: [0.70],
+      maxDividers: 3,
+    });
+    assert.deepEqual(zeroMm, { ok: false, reason: "out_of_zone" });
+
+    const pastEnd = tryAppendSpineDividerClick({
+      clickXPct: 0.08,
+      rowStartPct: 0.90,
+      rowEndPct: 0.10,
+      direction: "rtl",
+      dividersPct: [0.70],
+      maxDividers: 3,
+    });
+    assert.deepEqual(pastEnd, { ok: false, reason: "out_of_zone" });
+
+    const validNext = tryAppendSpineDividerClick({
+      clickXPct: 0.50,
+      rowStartPct: 0.90,
+      rowEndPct: 0.10,
+      direction: "rtl",
+      dividersPct: [0.70],
+      maxDividers: 3,
+    });
+    assert.deepEqual(validNext, { ok: true, nextDividersPct: [0.70, 0.50] });
+
+    const complete = tryAppendSpineDividerClick({
+      clickXPct: 0.20,
+      rowStartPct: 0.90,
+      rowEndPct: 0.10,
+      direction: "rtl",
+      dividersPct: [0.70, 0.50, 0.30],
+      maxDividers: 3,
+    });
+    assert.deepEqual(complete, { ok: false, reason: "complete" });
+
+    // LTR backward click check
+    const ltrBack = tryAppendSpineDividerClick({
+      clickXPct: 0.25,
+      rowStartPct: 0.10,
+      rowEndPct: 0.90,
+      direction: "ltr",
+      dividersPct: [0.30],
+      maxDividers: 3,
+    });
+    assert.deepEqual(ltrBack, { ok: false, reason: "out_of_zone" });
+  });
+
+  it("clamps dragged dividers monotonically between neighbors and prevents row bounds from crossing dividers", () => {
+    // Dragging divider 1 past divider 0 (0.70) or divider 2 (0.30) in RTL
+    const clampedHigh = clampDraggedSpineDivider({
+      dividerIndex: 1,
+      targetXPct: 0.85,
+      rowStartPct: 0.90,
+      rowEndPct: 0.10,
+      direction: "rtl",
+      dividersPct: [0.70, 0.50, 0.30],
+    });
+    assert.equal(clampedHigh[1], 0.698);
+
+    const clampedLow = clampDraggedSpineDivider({
+      dividerIndex: 1,
+      targetXPct: 0.15,
+      rowStartPct: 0.90,
+      rowEndPct: 0.10,
+      direction: "rtl",
+      dividersPct: [0.70, 0.50, 0.30],
+    });
+    assert.equal(clampedLow[1], 0.302);
+
+    // Row boundaries cannot cross first/last dividers
+    assert.equal(
+      clampRowBoundaryAgainstDividers({
+        which: "rowStart",
+        targetXPct: 0.50,
+        rowStartPct: 0.90,
+        rowEndPct: 0.10,
+        direction: "rtl",
+        dividersPct: [0.70, 0.50],
+      }),
+      0.702
+    );
+    assert.equal(
+      clampRowBoundaryAgainstDividers({
+        which: "rowEnd",
+        targetXPct: 0.60,
+        rowStartPct: 0.90,
+        rowEndPct: 0.10,
+        direction: "rtl",
+        dividersPct: [0.70, 0.50],
+      }),
+      0.498
+    );
+
+    // Normalization preserves monotonic order and drops out-of-range AI guesses
+    assert.deepEqual(
+      normalizeSpineDividersForBounds({
+        rawDividersPct: [0.95, 0.50, 0.70, 0.30, 0.05],
+        rowStartPct: 0.90,
+        rowEndPct: 0.10,
+        direction: "rtl",
+        maxDividers: 3,
+      }),
+      [0.7, 0.5, 0.3]
+    );
+  });
+
+  it("enforces manual thickness protection unless explicitly unlocked", () => {
+    assert.equal(isManualThicknessProtected({ thicknessSource: "manual" }), true);
+    assert.equal(isManualThicknessProtected({ thicknessSource: "photo", existingWasManual: true }), true);
+    assert.equal(
+      isManualThicknessProtected({ thicknessSource: "manual", existingWasManual: true, forceOverwriteManual: true }),
+      false
+    );
+    assert.equal(isManualThicknessProtected({ thicknessSource: "photo", existingWasManual: false }), false);
   });
 });

@@ -12,33 +12,14 @@ import {
   serializeShelfWidthsJson,
   type CabinetCapacityDefaults,
 } from "../../shared/torah/cabinetCapacity.ts";
-
-interface AuditItemEntry {
-  book_sync_id: string | null;
-  barcode: string;
-  title: string;
-  volume?: string;
-  publisher?: string;
-  status_choice: "standing" | "lying_top" | "missing";
-  seen_order?: number | null;
-  added_from_mobile?: boolean;
-}
-
-interface CaliperAnchorEntry {
-  book_sync_id: string | null;
-  barcode: string;
-  title: string;
-  thickness_mm: number;
-}
-
-function safeParseJson<T>(raw: unknown, fallback: T): T {
-  try {
-    if (typeof raw !== "string" || !raw.trim()) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
+import {
+  applyAuditItemsAndPendingCreationsTx,
+  buildMergedLiveShelfBooks,
+  resolveBookForAuditItem,
+  safeParseJson,
+  type AuditItemEntry,
+  type CaliperAnchorEntry,
+} from "./shelfAuditHelpers.ts";
 
 function readCapacityDefaultsFromDb(db: DbClient): CabinetCapacityDefaults {
   const rows = db.all<{ key: string; value: string }>(
@@ -55,27 +36,6 @@ function readCapacityDefaultsFromDb(db: DbClient): CabinetCapacityDefaults {
     default_shelf_thickness_cm: toNum(map.default_shelf_thickness_cm),
     default_cabinet_height_cm: toNum(map.default_cabinet_height_cm),
   };
-}
-
-function resolveBookForAuditItem(
-  db: DbClient,
-  item: { book_sync_id?: string | null; barcode?: string | null }
-): Record<string, any> | undefined {
-  if (item.book_sync_id) {
-    const bySync = db.get<Record<string, any>>(
-      "SELECT * FROM books WHERE sync_id = ? AND deleted_at IS NULL",
-      String(item.book_sync_id)
-    );
-    if (bySync) return bySync;
-  }
-  const cleanBarcode = String(item.barcode || "").trim();
-  if (cleanBarcode) {
-    return db.get<Record<string, any>>(
-      "SELECT * FROM books WHERE barcode = ? AND deleted_at IS NULL",
-      cleanBarcode
-    );
-  }
-  return undefined;
 }
 
 function detectMimeFromExt(filePath: string): string {
@@ -124,19 +84,13 @@ export function registerShelfAuditRoutes(
       const effWidth = cabInput ? getEffectiveShelfWidthCm(cabInput, shelfNum, defaults) : { widthCm: 0, isMeasured: false };
       const capMetrics = cabInput ? computeCabinetCapacityMetrics(cabInput, defaults) : null;
 
-      const liveShelfBooks = r.cabinet_id
-        ? db.all<Record<string, any>>(
-            `SELECT sync_id, barcode, title, volume, publisher, author, set_name, set_global_number,
-                    format_size, thickness_mm, thickness_source, placement_orientation, status
-             FROM books
-             WHERE cabinet_id = ? AND shelf_number = ? AND deleted_at IS NULL
-             ORDER BY set_name ASC, COALESCE(set_global_number, 999999) ASC, title ASC, barcode ASC`,
-            r.cabinet_id,
-            shelfNum
-          )
-        : [];
-
       const items = safeParseJson<AuditItemEntry[]>(r.audit_items_json, []);
+      const liveShelfBooks = buildMergedLiveShelfBooks(
+        db,
+        r.cabinet_id != null ? Number(r.cabinet_id) : null,
+        shelfNum,
+        items
+      );
       const caliperAnchors = safeParseJson<CaliperAnchorEntry[]>(r.caliper_anchors_json, []);
       const calibration = safeParseJson<Record<string, any>>(r.calibration_json, {});
 
@@ -253,11 +207,11 @@ export function registerShelfAuditRoutes(
     const cabId = row.cabinet_id != null ? Number(row.cabinet_id) : null;
     const shelfNum = Math.max(1, Number(row.shelf_number) || 1);
     const now = new Date().toISOString();
-    const dateHe = now.slice(0, 10);
 
     let updatedWidth = false;
     let movedCount = 0;
     let orientationUpdatedCount = 0;
+    let createdBooksCount = 0;
     let anchorsAppliedCount = 0;
 
     db.transaction(() => {
@@ -284,58 +238,39 @@ export function registerShelfAuditRoutes(
         }
       }
 
-      // 2. Apply item moves & placement orientation states
-      for (const item of items) {
-        const book = resolveBookForAuditItem(db, item);
-        if (!book) continue;
+      // 2. Apply item moves, uncataloged book creations, & placement orientation states
+      const appliedItems = applyAuditItemsAndPendingCreationsTx({
+        db,
+        auditId: id,
+        items,
+        cabId,
+        shelfNum,
+        applyLocationMoves,
+        applyLyingTopStates,
+        appendMissingNote,
+        now,
+      });
+      movedCount = appliedItems.movedCount;
+      orientationUpdatedCount = appliedItems.orientationUpdatedCount;
+      createdBooksCount = appliedItems.createdCount;
 
-        let nextCabId = book.cabinet_id != null ? Number(book.cabinet_id) : null;
-        let nextShelf = book.shelf_number != null ? Number(book.shelf_number) : null;
-        let nextOrientation =
-          String(book.placement_orientation || "") === "lying_top" ? "lying_top" : "standing";
-        let nextNotes = String(book.notes || "");
-        let dirty = false;
-
-        if (applyLocationMoves && cabId && (item.added_from_mobile || item.status_choice === "standing" || item.status_choice === "lying_top")) {
-          if (nextCabId !== cabId || nextShelf !== shelfNum) {
-            nextCabId = cabId;
-            nextShelf = shelfNum;
-            nextOrientation = "standing"; // reset orientation on location move
-            movedCount++;
-            dirty = true;
-          }
-        }
-
-        if (applyLyingTopStates && (item.status_choice === "lying_top" || item.status_choice === "standing")) {
-          if (nextOrientation !== item.status_choice) {
-            nextOrientation = item.status_choice;
-            orientationUpdatedCount++;
-            dirty = true;
-          }
-        }
-
-        if (appendMissingNote && item.status_choice === "missing") {
-          const marker = `[לא נמצא בבדיקת מדף ${dateHe}]`;
-          if (!nextNotes.includes(marker)) {
-            nextNotes = nextNotes ? `${nextNotes} · ${marker}` : marker;
-            dirty = true;
-          }
-        }
-
-        if (dirty) {
-          db.run(
-            "UPDATE books SET cabinet_id = ?, shelf_number = ?, placement_orientation = ?, notes = ?, updated_at = ? WHERE barcode = ?",
-            nextCabId,
-            nextShelf,
-            nextOrientation,
-            nextNotes,
-            now,
-            book.barcode
+      if (appliedItems.createdMappings.length > 0) {
+        const existingCal = safeParseJson<Record<string, any>>(row.calibration_json, {});
+        if (Array.isArray(existingCal.spineDividerRowKeys)) {
+          const mapByTemp = new Map(
+            appliedItems.createdMappings.filter((m) => m.tempId).map((m) => [m.tempId!, m.barcode])
           );
-          if (book.sync_id) {
-            enqueueSyncOutbox(db, "book", String(book.sync_id), "upsert", { barcode: book.barcode });
-          }
+          existingCal.spineDividerRowKeys = existingCal.spineDividerRowKeys.map((k: string) =>
+            mapByTemp.get(k) ?? k
+          );
         }
+        db.run(
+          "UPDATE shelf_audits SET audit_items_json = ?, calibration_json = ?, updated_at = ? WHERE id = ?",
+          JSON.stringify(appliedItems.updatedItems),
+          JSON.stringify(existingCal),
+          now,
+          id
+        );
       }
 
       // 3. Apply caliper anchor measurements as 'manual' and sync to identical standing siblings on this shelf
@@ -410,6 +345,7 @@ export function registerShelfAuditRoutes(
       approvedWidthCm,
       movedCount,
       orientationUpdatedCount,
+      createdBooksCount,
       anchorsAppliedCount,
     });
   });
@@ -433,18 +369,23 @@ export function registerShelfAuditRoutes(
     const markCalibrated = req.body?.markCalibrated !== false;
     const now = new Date().toISOString();
 
+    const applyPendingAuditChanges = req.body?.applyPendingAuditChanges !== false;
     let updatedBooks = 0;
     let skippedManualBooks = 0;
+    let createdBooksCount = 0;
 
     db.transaction(() => {
-      if (row.cabinet_id && approvedWidthCm && approvedWidthCm > 0) {
+      const cabId = row.cabinet_id != null ? Number(row.cabinet_id) : null;
+      const shelfNum = Math.max(1, Number(row.shelf_number) || 1);
+
+      if (cabId && approvedWidthCm && approvedWidthCm > 0) {
         const cab = db.get<{ id: number; sync_id: string; shelf_widths_json: string }>(
           "SELECT id, sync_id, shelf_widths_json FROM cabinets WHERE id = ? AND deleted_at IS NULL",
-          Number(row.cabinet_id)
+          cabId
         );
         if (cab) {
           const widthMap = parseShelfWidthsJson(cab.shelf_widths_json);
-          widthMap[String(Math.max(1, Number(row.shelf_number) || 1))] = approvedWidthCm;
+          widthMap[String(shelfNum)] = approvedWidthCm;
           db.run(
             "UPDATE cabinets SET shelf_widths_json = ?, updated_at = ? WHERE id = ?",
             serializeShelfWidthsJson(widthMap),
@@ -457,8 +398,46 @@ export function registerShelfAuditRoutes(
         }
       }
 
+      const tempToBarcode = new Map<string, string>();
+      if (applyPendingAuditChanges) {
+        const items = safeParseJson<AuditItemEntry[]>(row.audit_items_json, []);
+        const appliedItems = applyAuditItemsAndPendingCreationsTx({
+          db,
+          auditId: id,
+          items,
+          cabId,
+          shelfNum,
+          applyLocationMoves: true,
+          applyLyingTopStates: true,
+          appendMissingNote: false,
+          now,
+        });
+        createdBooksCount = appliedItems.createdCount;
+        for (const m of appliedItems.createdMappings) {
+          if (m.tempId) tempToBarcode.set(m.tempId, m.barcode);
+        }
+        if (appliedItems.createdMappings.length > 0 || !row.diff_applied_at) {
+          db.run(
+            "UPDATE shelf_audits SET audit_items_json = ?, diff_applied_at = COALESCE(diff_applied_at, ?), updated_at = ? WHERE id = ?",
+            JSON.stringify(appliedItems.updatedItems),
+            now,
+            now,
+            id
+          );
+        }
+      }
+
+      if (Array.isArray(calibration.spineDividerRowKeys) && tempToBarcode.size > 0) {
+        calibration.spineDividerRowKeys = calibration.spineDividerRowKeys.map((k: string) =>
+          tempToBarcode.get(k) ?? k
+        );
+      }
+
       for (const u of updates) {
-        const barcode = String(u?.barcode || "").trim();
+        const mappedBarcode = u?.tempId && tempToBarcode.has(String(u.tempId))
+          ? tempToBarcode.get(String(u.tempId))!
+          : String(u?.barcode || "").trim();
+        const barcode = mappedBarcode;
         if (!barcode) continue;
         const book = db.get<Record<string, any>>(
           "SELECT barcode, sync_id, thickness_mm, thickness_source, placement_orientation FROM books WHERE barcode = ? AND deleted_at IS NULL",
@@ -529,7 +508,7 @@ export function registerShelfAuditRoutes(
     });
 
     notifyLocalMutation();
-    res.json({ ok: true, updatedBooks, skippedManualBooks });
+    res.json({ ok: true, updatedBooks, skippedManualBooks, createdBooksCount });
   });
 
   // Archive / Reopen / Delete

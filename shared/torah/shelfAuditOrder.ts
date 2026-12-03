@@ -1,10 +1,10 @@
 export type AuditStatusChoice = "standing" | "lying_top" | "missing";
-
 export type Step2VerificationStatus = "unverified" | AuditStatusChoice;
 
 export interface AuditOrderItemBase {
   book_sync_id: string | null;
   barcode: string;
+  temp_id?: string;
   verification_status: Step2VerificationStatus;
   seen_order: number | null;
 }
@@ -12,9 +12,14 @@ export interface AuditOrderItemBase {
 export interface AuditRelayItemInput {
   book_sync_id?: string | null;
   barcode?: string | null;
+  temp_id?: string | null;
+  title?: string;
+  volume?: string;
+  publisher?: string;
   status_choice?: AuditStatusChoice | string;
   seen_order?: number | null;
   added_from_mobile?: boolean;
+  pending_catalog_creation?: boolean;
 }
 
 export function isBorrowedBookStatus(status: string | null | undefined): boolean {
@@ -55,18 +60,25 @@ export function getNextSeenOrder(
 }
 
 export function matchesAuditBookIdentity(
-  item: { book_sync_id: string | null; barcode: string },
-  target: { book_sync_id: string | null; barcode: string }
+  item: { book_sync_id: string | null; barcode: string; temp_id?: string },
+  target: { book_sync_id: string | null; barcode: string; temp_id?: string }
 ): boolean {
-  if (target.book_sync_id && item.book_sync_id) {
-    return item.book_sync_id === target.book_sync_id;
+  const tTemp = String(target.temp_id || "").trim();
+  const iTemp = String(item.temp_id || "").trim();
+  if (tTemp && iTemp) {
+    return tTemp === iTemp;
+  }
+  const tSync = String(target.book_sync_id || "").trim();
+  const iSync = String(item.book_sync_id || "").trim();
+  if (tSync && iSync) {
+    return iSync === tSync;
   }
   const b1 = String(item.barcode || "").trim();
   const b2 = String(target.barcode || "").trim();
   if (b1 && b2) {
     return b1 === b2;
   }
-  return item.book_sync_id === target.book_sync_id && item.barcode === target.barcode;
+  return false;
 }
 
 /**
@@ -76,7 +88,7 @@ export function matchesAuditBookIdentity(
  */
 export function applyItemVerificationChange<T extends AuditOrderItemBase>(
   items: ReadonlyArray<T>,
-  target: { book_sync_id: string | null; barcode: string },
+  target: { book_sync_id: string | null; barcode: string; temp_id?: string },
   nextStatus: Step2VerificationStatus
 ): T[] {
   const nextOrder = getNextSeenOrder(items);
@@ -129,23 +141,34 @@ export function markAllUnverifiedItems<T extends AuditOrderItemBase>(
 }
 
 /**
- * Appends or upgrades an added/scanned book to "standing" with a valid seen_order.
+ * Appends or upgrades an added/scanned book to "standing" (or "lying_top") with a valid seen_order.
  */
 export function appendPresentBookToAudit<
-  T extends AuditOrderItemBase & { added_from_mobile?: boolean },
+  T extends AuditOrderItemBase & { added_from_mobile?: boolean; pending_catalog_creation?: boolean },
 >(
   items: ReadonlyArray<T>,
-  newItemFactory: () => Omit<T, "verification_status" | "seen_order" | "added_from_mobile">
+  newItemFactory: () => Omit<T, "verification_status" | "seen_order" | "added_from_mobile"> & {
+    initial_status?: "standing" | "lying_top";
+  }
 ): T[] {
-  const candidate = newItemFactory();
+  const rawCandidate = newItemFactory();
+  const initialStatus: "standing" | "lying_top" =
+    rawCandidate.initial_status === "lying_top" ? "lying_top" : "standing";
+  const candidate = { ...rawCandidate };
+  delete (candidate as { initial_status?: unknown }).initial_status;
+
   const existing = items.find((x) =>
-    matchesAuditBookIdentity(x, { book_sync_id: candidate.book_sync_id, barcode: candidate.barcode })
+    matchesAuditBookIdentity(x, {
+      book_sync_id: candidate.book_sync_id,
+      barcode: candidate.barcode,
+      temp_id: candidate.temp_id,
+    })
   );
   if (existing) {
     return applyItemVerificationChange(
       items,
-      { book_sync_id: existing.book_sync_id, barcode: existing.barcode },
-      "standing"
+      { book_sync_id: existing.book_sync_id, barcode: existing.barcode, temp_id: existing.temp_id },
+      initialStatus
     );
   }
   const nextOrder = getNextSeenOrder(items);
@@ -153,10 +176,10 @@ export function appendPresentBookToAudit<
     ...items,
     {
       ...candidate,
-      verification_status: "standing",
+      verification_status: initialStatus,
       seen_order: nextOrder,
       added_from_mobile: true,
-    } as T,
+    } as unknown as T,
   ];
 }
 
@@ -164,22 +187,26 @@ export function serializeStep2ItemsForRelay<
   T extends {
     book_sync_id: string | null;
     barcode: string;
+    temp_id?: string;
     title: string;
     volume?: string;
     publisher?: string;
     verification_status: Step2VerificationStatus;
     seen_order: number | null;
     added_from_mobile?: boolean;
+    pending_catalog_creation?: boolean;
   },
 >(items: ReadonlyArray<T>): Array<{
   book_sync_id: string | null;
   barcode: string;
+  temp_id?: string;
   title: string;
   volume?: string;
   publisher?: string;
   status_choice: AuditStatusChoice;
   seen_order: number | null;
   added_from_mobile?: boolean;
+  pending_catalog_creation?: boolean;
 }> {
   return items.map((item) => {
     const statusChoice: AuditStatusChoice =
@@ -187,31 +214,47 @@ export function serializeStep2ItemsForRelay<
     return {
       book_sync_id: item.book_sync_id,
       barcode: item.barcode,
+      temp_id: item.temp_id || undefined,
       title: item.title,
       volume: item.volume || undefined,
       publisher: item.publisher || undefined,
       status_choice: statusChoice,
       seen_order: isPresentAuditStatus(statusChoice) ? normalizeSeenOrder(item.seen_order, statusChoice) : null,
       added_from_mobile: item.added_from_mobile || undefined,
+      pending_catalog_creation: item.pending_catalog_creation || undefined,
     };
   });
 }
 
 export function resolveBookAuditMetadata(
-  book: { sync_id?: string | null; barcode?: string | null },
+  book: { sync_id?: string | null; barcode?: string | null; temp_id?: string | null },
   auditItems: ReadonlyArray<AuditRelayItemInput>
-): { auditStatusChoice: AuditStatusChoice | null; seenOrder: number | null } {
+): {
+  auditStatusChoice: AuditStatusChoice | null;
+  seenOrder: number | null;
+  addedFromMobile: boolean;
+  pendingCatalogCreation: boolean;
+} {
+  const tempId = String(book.temp_id || "").trim();
   const syncId = String(book.sync_id || "").trim();
   const barcode = String(book.barcode || "").trim();
   let matched: AuditRelayItemInput | undefined;
-  if (syncId) {
+  if (tempId) {
+    matched = auditItems.find((it) => String(it.temp_id || "").trim() === tempId);
+  }
+  if (!matched && syncId) {
     matched = auditItems.find((it) => String(it.book_sync_id || "").trim() === syncId);
   }
   if (!matched && barcode) {
     matched = auditItems.find((it) => String(it.barcode || "").trim() === barcode);
   }
   if (!matched) {
-    return { auditStatusChoice: null, seenOrder: null };
+    return {
+      auditStatusChoice: null,
+      seenOrder: null,
+      addedFromMobile: false,
+      pendingCatalogCreation: false,
+    };
   }
   const choice =
     matched.status_choice === "standing" ||
@@ -222,6 +265,8 @@ export function resolveBookAuditMetadata(
   return {
     auditStatusChoice: choice,
     seenOrder: normalizeSeenOrder(matched.seen_order, choice),
+    addedFromMobile: Boolean(matched.added_from_mobile),
+    pendingCatalogCreation: Boolean(matched.pending_catalog_creation),
   };
 }
 

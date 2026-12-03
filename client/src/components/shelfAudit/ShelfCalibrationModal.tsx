@@ -7,7 +7,7 @@ import {
   RotateCcw,
   RotateCw,
   Ruler,
-  Sparkles,
+  Scissors,
   Trash2,
   Upload,
   X,
@@ -23,19 +23,40 @@ import {
   type AuditStatusChoice,
 } from "../../../../shared/torah/shelfAuditOrder.ts";
 import {
+  DEFAULT_PERSPECTIVE_CORNERS,
+  type FourCornersNormalized,
+} from "../../../../shared/torah/perspectiveWarp.ts";
+import {
+  clampDraggedSpineDivider,
+  clampRowBoundaryAgainstDividers,
+  computeClosedSpineMeasurements,
+  getOrderedStandingBooksForSpines,
+  isManualThicknessProtected,
+  tryAppendSpineDividerClick,
+} from "../../../../shared/torah/shelfSpineDividers.ts";
+import {
   CalibrationBooksTable,
   type DraftBookCalibrationRow,
 } from "./CalibrationBooksTable.tsx";
+import {
+  CalibrationCanvasViewport,
+  type CalibrationMarkerTool,
+} from "./CalibrationCanvasViewport.tsx";
+import { SpineDividerControlsBar } from "./SpineDividerControlsBar.tsx";
+import { PerspectiveWarpBar } from "./PerspectiveWarpBar.tsx";
+import { applyPerspectiveWarpToImageUrl } from "./perspectiveCanvasWarp.ts";
 
 interface AuditItemEntry {
   book_sync_id: string | null;
   barcode: string;
+  temp_id?: string;
   title: string;
   volume?: string;
   publisher?: string;
   status_choice: AuditStatusChoice;
   seen_order?: number | null;
   added_from_mobile?: boolean;
+  pending_catalog_creation?: boolean;
 }
 
 interface CaliperAnchorEntry {
@@ -48,6 +69,7 @@ interface CaliperAnchorEntry {
 interface LiveShelfBook {
   sync_id: string | null;
   barcode: string;
+  temp_id?: string;
   title: string;
   volume: string;
   publisher: string;
@@ -59,6 +81,11 @@ interface LiveShelfBook {
   thickness_source: string;
   placement_orientation: "standing" | "lying_top" | string;
   status: string;
+  added_from_mobile?: boolean;
+  pending_catalog_creation?: boolean;
+  pending_location_move?: boolean;
+  previous_cabinet_code?: string | null;
+  previous_shelf_number?: number | null;
 }
 
 interface ShelfAuditRecord {
@@ -93,7 +120,6 @@ interface ShelfCalibrationModalProps {
   onApplied?: () => Promise<void> | void;
 }
 
-type MarkerTool = "walls" | "standing" | "caliper" | "lying_stack";
 type ScaleSourceMode = "walls" | "caliper";
 
 async function readJsonSafe(res: Response, fallbackError: string): Promise<any> {
@@ -186,10 +212,12 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
   // Canvas & Marker Geometry State (normalized 0..1)
   const [imageRotation, setImageRotation] = useState<number>(0);
   const [rotatedImgUrl, setRotatedImgUrl] = useState<string | null>(null);
+  const [warpedImgUrl, setWarpedImgUrl] = useState<string | null>(null);
+  const [warpingBusy, setWarpingBusy] = useState<boolean>(false);
   const [imgLoading, setImgLoading] = useState<boolean>(false);
   const [imgError, setImgError] = useState<string | null>(null);
   const [imgRetryNonce, setImgRetryNonce] = useState<number>(0);
-  const [activeTool, setActiveTool] = useState<MarkerTool>("standing");
+  const [activeTool, setActiveTool] = useState<CalibrationMarkerTool>("spine_dividers");
   const [direction, setDirection] = useState<"rtl" | "ltr">("rtl");
   const [wallLeftPct, setWallLeftPct] = useState<number>(0.04);
   const [wallRightPct, setWallRightPct] = useState<number>(0.96);
@@ -202,19 +230,15 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
   const [lyingTopY2Pct, setLyingTopY2Pct] = useState<number>(0.24);
   const [scaleSource, setScaleSource] = useState<ScaleSourceMode>("walls");
 
-  // Dragging handles
-  const canvasBoxRef = useRef<HTMLDivElement | null>(null);
-  const dragTargetRef = useRef<
-    | "wallLeft"
-    | "wallRight"
-    | "rowStart"
-    | "rowEnd"
-    | "anchorLeft"
-    | "anchorRight"
-    | "lyingY1"
-    | "lyingY2"
-    | null
-  >(null);
+  // Spine Dividers & Perspective Warp State
+  const [spineDividersPct, setSpineDividersPct] = useState<number[]>([]);
+  const [dividerOutOfZoneNotice, setDividerOutOfZoneNotice] = useState<string | null>(null);
+  const [perspectiveCorners, setPerspectiveCorners] = useState<FourCornersNormalized>(
+    DEFAULT_PERSPECTIVE_CORNERS
+  );
+  const [perspectiveApplied, setPerspectiveApplied] = useState<boolean>(false);
+  const [perspectiveHeightCmText, setPerspectiveHeightCmText] = useState<string>("");
+
   const clickStageRef = useRef<number>(0);
 
   // Draft calibration book rows
@@ -295,6 +319,25 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
     setLyingTopY1Pct(typeof cal.lyingTopY1Pct === "number" ? cal.lyingTopY1Pct : 0.1);
     setLyingTopY2Pct(typeof cal.lyingTopY2Pct === "number" ? cal.lyingTopY2Pct : 0.22);
     setScaleSource(cal.scaleSource === "caliper" ? "caliper" : "walls");
+    setSpineDividersPct(
+      Array.isArray(cal.spineDividersPct)
+        ? cal.spineDividersPct.map((n: unknown) => Number(n)).filter((n: number) => Number.isFinite(n) && n > 0 && n < 1)
+        : []
+    );
+    setDividerOutOfZoneNotice(null);
+
+    const savedWarp = cal.perspectiveWarp;
+    if (savedWarp && Array.isArray(savedWarp.corners) && savedWarp.corners.length === 4) {
+      setPerspectiveCorners(savedWarp.corners as FourCornersNormalized);
+      setPerspectiveApplied(Boolean(savedWarp.enabled));
+      setPerspectiveHeightCmText(
+        typeof savedWarp.heightCm === "number" && savedWarp.heightCm > 0 ? String(savedWarp.heightCm) : ""
+      );
+    } else {
+      setPerspectiveCorners(DEFAULT_PERSPECTIVE_CORNERS);
+      setPerspectiveApplied(false);
+      setPerspectiveHeightCmText("");
+    }
 
     const firstAnchorMm = selectedAudit.caliper_anchors?.[0]?.thickness_mm;
     setCaliperAnchorMmText(
@@ -316,24 +359,27 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
     setSortMode(hasOrderOrMissing ? "seen_order" : "catalog");
 
     setDraftRows(
-      (selectedAudit.live_shelf_books || []).map((b) => {
+      (selectedAudit.live_shelf_books || []).map((b, idx) => {
         const key = buildIdenticalCopyKey({
           title: b.title,
           volume: b.volume,
           publisher: b.publisher,
         });
-        const ancThick = anchorMap.get(b.barcode);
+        const ancThick = b.barcode ? anchorMap.get(b.barcode) : undefined;
         const existingSrc =
           b.thickness_source === "manual" || b.thickness_source === "photo" || b.thickness_source === "bulk"
             ? (b.thickness_source as "manual" | "photo" | "bulk")
             : "";
         const useThick = ancThick ?? (b.thickness_mm != null ? Number(b.thickness_mm) : null);
         const auditMeta = resolveBookAuditMetadata(
-          { sync_id: b.sync_id, barcode: b.barcode },
+          { sync_id: b.sync_id, barcode: b.barcode, temp_id: b.temp_id },
           auditItems
         );
+        const rowKey = b.barcode || b.temp_id || `row-${idx}`;
         return {
-          barcode: b.barcode,
+          rowKey,
+          barcode: b.barcode || "",
+          tempId: b.temp_id,
           title: b.title,
           volume: b.volume || "",
           publisher: b.publisher || "",
@@ -348,6 +394,11 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
           selectedForGroup: false,
           seenOrder: auditMeta.seenOrder,
           auditStatusChoice: auditMeta.auditStatusChoice,
+          addedFromMobile: Boolean(b.added_from_mobile || auditMeta.addedFromMobile),
+          pendingCatalogCreation: Boolean(b.pending_catalog_creation || auditMeta.pendingCatalogCreation),
+          pendingLocationMove: Boolean(b.pending_location_move),
+          previousCabinetCode: b.previous_cabinet_code ?? null,
+          previousShelfNumber: b.previous_shelf_number ?? null,
         };
       })
     );
@@ -456,65 +507,6 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
     };
   }, [selectedAudit, imageRotation, imgRetryNonce]);
 
-  // Pointer drag handling on the calibration canvas
-  const updateCoordFromPointer = useCallback((clientX: number, clientY: number, target: NonNullable<typeof dragTargetRef.current>) => {
-    const el = canvasBoxRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const xPct = Math.max(0.005, Math.min(0.995, (clientX - rect.left) / Math.max(1, rect.width)));
-    const yPct = Math.max(0.005, Math.min(0.995, (clientY - rect.top) / Math.max(1, rect.height)));
-    if (target === "wallLeft") setWallLeftPct(Math.min(xPct, wallRightPct - 0.02));
-    else if (target === "wallRight") setWallRightPct(Math.max(xPct, wallLeftPct + 0.02));
-    else if (target === "rowStart") setRowStartPct(xPct);
-    else if (target === "rowEnd") setRowEndPct(xPct);
-    else if (target === "anchorLeft") setAnchorLeftPct(Math.min(xPct, anchorRightPct - 0.005));
-    else if (target === "anchorRight") setAnchorRightPct(Math.max(xPct, anchorLeftPct + 0.005));
-    else if (target === "lyingY1") setLyingTopY1Pct(Math.min(yPct, lyingTopY2Pct - 0.01));
-    else if (target === "lyingY2") setLyingTopY2Pct(Math.max(yPct, lyingTopY1Pct + 0.01));
-  }, [wallLeftPct, wallRightPct, anchorLeftPct, anchorRightPct, lyingTopY1Pct, lyingTopY2Pct]);
-
-  useEffect(() => {
-    const onMove = (e: PointerEvent) => {
-      if (!dragTargetRef.current) return;
-      updateCoordFromPointer(e.clientX, e.clientY, dragTargetRef.current);
-    };
-    const onUp = () => {
-      dragTargetRef.current = null;
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-  }, [updateCoordFromPointer]);
-
-  const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (dragTargetRef.current) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const xPct = Math.max(0.01, Math.min(0.99, (e.clientX - rect.left) / Math.max(1, rect.width)));
-    const yPct = Math.max(0.01, Math.min(0.99, (e.clientY - rect.top) / Math.max(1, rect.height)));
-    const step = clickStageRef.current % 2;
-    clickStageRef.current += 1;
-
-    if (activeTool === "walls") {
-      if (step === 0) {
-        setWallLeftPct(Math.min(xPct, wallRightPct - 0.02));
-      } else {
-        setWallRightPct(Math.max(xPct, wallLeftPct + 0.02));
-      }
-    } else if (activeTool === "standing") {
-      if (step === 0) setRowStartPct(xPct);
-      else setRowEndPct(xPct);
-    } else if (activeTool === "caliper") {
-      if (step === 0) setAnchorLeftPct(Math.min(xPct, anchorRightPct - 0.005));
-      else setAnchorRightPct(Math.max(xPct, anchorLeftPct + 0.005));
-    } else if (activeTool === "lying_stack") {
-      if (step === 0) setLyingTopY1Pct(Math.min(yPct, lyingTopY2Pct - 0.01));
-      else setLyingTopY2Pct(Math.max(yPct, lyingTopY1Pct + 0.01));
-    }
-  };
-
   // Scale & Standing Width Geometry Calculations
   const scaleMetrics = useMemo(() => {
     const approvedWidthCm = Number(approvedWidthText);
@@ -543,7 +535,6 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
         ? standingRowMmFromCaliper
         : standingRowMmFromWalls ?? standingRowMmFromCaliper ?? 0;
 
-    // Optional vertical lying-top stack measurement (in mm, using walls scale assuming square pixels on normalized image width/height)
     const lyingStackMm =
       hasWalls && lyingTopY2Pct > lyingTopY1Pct
         ? Math.round(((lyingTopY2Pct - lyingTopY1Pct) / wallSpanPct) * (approvedWidthCm * 10) * 10) / 10
@@ -571,6 +562,243 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
     lyingTopY2Pct,
   ]);
 
+  // Perspective Warp Effect (non-destructive: keeps rotatedImgUrl intact!)
+  useEffect(() => {
+    if (!rotatedImgUrl || !perspectiveApplied) {
+      setWarpedImgUrl(null);
+      setWarpingBusy(false);
+      return;
+    }
+    let cancelled = false;
+    setWarpingBusy(true);
+    void applyPerspectiveWarpToImageUrl(rotatedImgUrl, perspectiveCorners, {
+      targetWidthCm: scaleMetrics.approvedWidthCm || selectedAudit?.reported_width_cm || null,
+      targetHeightCm: Number(perspectiveHeightCmText) > 0 ? Number(perspectiveHeightCmText) : null,
+    })
+      .then((url) => {
+        if (!cancelled) setWarpedImgUrl(url);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setNotice({ kind: "err", text: err?.message || "יישור התמונה נכשל" });
+          setPerspectiveApplied(false);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setWarpingBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    rotatedImgUrl,
+    perspectiveApplied,
+    perspectiveCorners,
+    perspectiveHeightCmText,
+    scaleMetrics.approvedWidthCm,
+    selectedAudit?.reported_width_cm,
+  ]);
+
+  // Ordered standing books for individual spine divider measurement
+  const orderedStandingBooks = useMemo(
+    () => getOrderedStandingBooksForSpines(draftRows, sortMode),
+    [draftRows, sortMode]
+  );
+
+  const closedSpineMeasurements = useMemo(
+    () =>
+      computeClosedSpineMeasurements({
+        standingRowKeys: orderedStandingBooks.map((b) => b.rowKey),
+        dividersPct: spineDividersPct,
+        rowStartPct,
+        rowEndPct,
+        totalStandingMm: scaleMetrics.activeStandingMm,
+      }),
+    [orderedStandingBooks, spineDividersPct, rowStartPct, rowEndPct, scaleMetrics.activeStandingMm]
+  );
+
+  // Sync ONLY closed spine widths directly into matching draftRows (no sibling cascade, respects manual lock!)
+  const syncClosedSpinesToDraftRows = useCallback(
+    (
+      nextDividers: ReadonlyArray<number>,
+      nextRowStart: number,
+      nextRowEnd: number,
+      totalMm: number,
+      onlyRowKeys?: ReadonlySet<string>
+    ) => {
+      if (totalMm <= 0) return;
+      const closed = computeClosedSpineMeasurements({
+        standingRowKeys: orderedStandingBooks.map((b) => b.rowKey),
+        dividersPct: nextDividers,
+        rowStartPct: nextRowStart,
+        rowEndPct: nextRowEnd,
+        totalStandingMm: totalMm,
+      });
+      if (closed.length === 0) return;
+      const byKey = new Map(closed.map((m) => [m.rowKey, m.widthMm]));
+      setDraftRows((prev) =>
+        prev.map((row) => {
+          if (onlyRowKeys && !onlyRowKeys.has(row.rowKey)) return row;
+          const nextMm = byKey.get(row.rowKey);
+          if (nextMm == null) return row;
+          if (isManualThicknessProtected(row)) return row;
+          return {
+            ...row,
+            thicknessMmText: String(nextMm),
+            thicknessSource: "photo",
+          };
+        })
+      );
+    },
+    [orderedStandingBooks]
+  );
+
+  const handleCanvasToolClick = useCallback(
+    (xPct: number, yPct: number) => {
+      if (activeTool === "perspective") return;
+      if (activeTool === "spine_dividers") {
+        const res = tryAppendSpineDividerClick({
+          clickXPct: xPct,
+          rowStartPct,
+          rowEndPct,
+          direction,
+          dividersPct: spineDividersPct,
+          maxDividers: Math.max(0, orderedStandingBooks.length - 1),
+        });
+        if (!res.ok) {
+          setDividerOutOfZoneNotice(
+            res.reason === "complete"
+              ? "כל קווי ההפרדה כבר סומנו. גרור קו לדיוק או בטל קו אחרון."
+              : "יש ללחוץ בתוך הטווח המודגש שבין הגבול האחרון לסוף השורה (ללא לחיצה אחורה או דחיסה ל-0 מ״מ)."
+          );
+          return;
+        }
+        setDividerOutOfZoneNotice(null);
+        setSpineDividersPct(res.nextDividersPct);
+        // Only books that just became closed (1..k, or N when k = N-1) are updated
+        syncClosedSpinesToDraftRows(
+          res.nextDividersPct,
+          rowStartPct,
+          rowEndPct,
+          scaleMetrics.activeStandingMm
+        );
+        return;
+      }
+
+      const step = clickStageRef.current % 2;
+      clickStageRef.current += 1;
+      if (activeTool === "walls") {
+        if (step === 0) setWallLeftPct(Math.min(xPct, wallRightPct - 0.02));
+        else setWallRightPct(Math.max(xPct, wallLeftPct + 0.02));
+      } else if (activeTool === "standing") {
+        if (step === 0) {
+          const clamped = clampRowBoundaryAgainstDividers({
+            which: "rowStart",
+            targetXPct: xPct,
+            rowStartPct,
+            rowEndPct,
+            direction,
+            dividersPct: spineDividersPct,
+          });
+          setRowStartPct(clamped);
+          syncClosedSpinesToDraftRows(spineDividersPct, clamped, rowEndPct, scaleMetrics.activeStandingMm);
+        } else {
+          const clamped = clampRowBoundaryAgainstDividers({
+            which: "rowEnd",
+            targetXPct: xPct,
+            rowStartPct,
+            rowEndPct,
+            direction,
+            dividersPct: spineDividersPct,
+          });
+          setRowEndPct(clamped);
+          syncClosedSpinesToDraftRows(spineDividersPct, rowStartPct, clamped, scaleMetrics.activeStandingMm);
+        }
+      } else if (activeTool === "caliper") {
+        if (step === 0) setAnchorLeftPct(Math.min(xPct, anchorRightPct - 0.005));
+        else setAnchorRightPct(Math.max(xPct, anchorLeftPct + 0.005));
+      } else if (activeTool === "lying_stack") {
+        if (step === 0) setLyingTopY1Pct(Math.min(yPct, lyingTopY2Pct - 0.01));
+        else setLyingTopY2Pct(Math.max(yPct, lyingTopY1Pct + 0.01));
+      }
+    },
+    [
+      activeTool,
+      anchorLeftPct,
+      anchorRightPct,
+      direction,
+      lyingTopY1Pct,
+      lyingTopY2Pct,
+      orderedStandingBooks.length,
+      rowEndPct,
+      rowStartPct,
+      scaleMetrics.activeStandingMm,
+      spineDividersPct,
+      syncClosedSpinesToDraftRows,
+      wallLeftPct,
+      wallRightPct,
+    ]
+  );
+
+  const handleDragDivider = useCallback(
+    (dividerIndex: number, targetXPct: number) => {
+      const nextDivs = clampDraggedSpineDivider({
+        dividerIndex,
+        targetXPct,
+        rowStartPct,
+        rowEndPct,
+        direction,
+        dividersPct: spineDividersPct,
+      });
+      setSpineDividersPct(nextDivs);
+      // Update ONLY the two neighboring books adjacent to this divider (no cascading!)
+      const affectedKeys = new Set<string>();
+      if (orderedStandingBooks[dividerIndex]) {
+        affectedKeys.add(orderedStandingBooks[dividerIndex].rowKey);
+      }
+      if (orderedStandingBooks[dividerIndex + 1]) {
+        affectedKeys.add(orderedStandingBooks[dividerIndex + 1].rowKey);
+      }
+      syncClosedSpinesToDraftRows(
+        nextDivs,
+        rowStartPct,
+        rowEndPct,
+        scaleMetrics.activeStandingMm,
+        affectedKeys
+      );
+    },
+    [
+      direction,
+      orderedStandingBooks,
+      rowEndPct,
+      rowStartPct,
+      scaleMetrics.activeStandingMm,
+      spineDividersPct,
+      syncClosedSpinesToDraftRows,
+    ]
+  );
+
+  const handleDragRowBound = useCallback(
+    (which: "rowStart" | "rowEnd", targetXPct: number) => {
+      const clamped = clampRowBoundaryAgainstDividers({
+        which,
+        targetXPct,
+        rowStartPct,
+        rowEndPct,
+        direction,
+        dividersPct: spineDividersPct,
+      });
+      if (which === "rowStart") {
+        setRowStartPct(clamped);
+        syncClosedSpinesToDraftRows(spineDividersPct, clamped, rowEndPct, scaleMetrics.activeStandingMm);
+      } else {
+        setRowEndPct(clamped);
+        syncClosedSpinesToDraftRows(spineDividersPct, rowStartPct, clamped, scaleMetrics.activeStandingMm);
+      }
+    },
+    [direction, rowEndPct, rowStartPct, scaleMetrics.activeStandingMm, spineDividersPct, syncClosedSpinesToDraftRows]
+  );
+
   // Identical copy sibling counts on this shelf (among linked rows)
   const copyCountByKey = useMemo(() => {
     const map = new Map<string, number>();
@@ -581,12 +809,10 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
     return map;
   }, [draftRows]);
 
-  // Live Standing-Row Calibration summary (subtracts manual & linked identical copies first!)
   const liveCalibrationSummary = useMemo(() => {
-    // Pass linked flag via synthetic copy identity: unlinked rows get unique title suffix so math treats them independently
     const mathInputs = draftRows.map((r) => ({
-      barcode: r.barcode,
-      title: r.linked ? r.title : `${r.title}__unlinked_${r.barcode}`,
+      barcode: r.rowKey,
+      title: r.linked ? r.title : `${r.title}__unlinked_${r.rowKey}`,
       volume: r.volume,
       publisher: r.publisher,
       thickness_mm:
@@ -597,49 +823,6 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
     return computeStandingRowCalibration(mathInputs, scaleMetrics.activeStandingMm);
   }, [draftRows, scaleMetrics.activeStandingMm]);
 
-  const handleApplyStandingDivision = () => {
-    if (scaleMetrics.activeStandingMm <= 0) {
-      setNotice({ kind: "err", text: "קבע תחילה רוחב מדף תקין או עוגן קליבר וקווי טווח שורה." });
-      return;
-    }
-    const est = liveCalibrationSummary.estimatedPerBookMm;
-    if (est == null) {
-      setNotice({ kind: "err", text: "סך העובי הידני כבר מכסה את כל רוחב השורה העומדת." });
-      return;
-    }
-
-    const allocByBarcode = new Map(
-      liveCalibrationSummary.allocations.map((a) => [a.barcode, a])
-    );
-
-    setDraftRows((prev) =>
-      prev.map((row) => {
-        if (row.placementOrientation !== "standing") return row;
-        if (row.thicknessSource === "manual" && !row.forceOverwriteManual) {
-          return row;
-        }
-        const alloc = allocByBarcode.get(row.barcode);
-        if (!alloc) return row;
-        if (alloc.isManualLocked && !row.forceOverwriteManual) {
-          return {
-            ...row,
-            thicknessMmText: alloc.thicknessMm != null ? String(alloc.thicknessMm) : row.thicknessMmText,
-            thicknessSource: "manual",
-          };
-        }
-        return {
-          ...row,
-          thicknessMmText: String(est),
-          thicknessSource: "photo",
-        };
-      })
-    );
-    setNotice({
-      kind: "ok",
-      text: `חושב וחולק עובי של ${est} מ״מ לספרים העומדים הנותרים (לאחר קיזוז ${liveCalibrationSummary.manualOccupiedMm} מ״מ ידניים).`,
-    });
-  };
-
   const handleApplyGroupDivision = () => {
     const selected = draftRows.filter((r) => r.selectedForGroup && (!r.existingWasManual || r.forceOverwriteManual));
     const spanMm = Number(groupSpanMmText);
@@ -648,10 +831,10 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
       return;
     }
     const perBook = Math.round((spanMm / selected.length) * 10) / 10;
-    const selectedSet = new Set(selected.map((s) => s.barcode));
+    const selectedSet = new Set(selected.map((s) => s.rowKey));
     setDraftRows((prev) =>
       prev.map((row) =>
-        selectedSet.has(row.barcode)
+        selectedSet.has(row.rowKey)
           ? { ...row, thicknessMmText: String(perBook), thicknessSource: "photo" }
           : row
       )
@@ -659,22 +842,22 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
     setNotice({ kind: "ok", text: `חולק ${perBook} מ״מ לכל אחד מ-${selected.length} הספרים שנבחרו.` });
   };
 
-  // Manual row thickness edit (auto-syncs to linked identical copies!)
-  const handleManualThicknessChange = (barcode: string, nextVal: string) => {
+  // Manual row thickness edit in table (auto-syncs to linked identical copies)
+  const handleManualThicknessChange = (rowKey: string, nextVal: string) => {
     setDraftRows((prev) => {
-      const target = prev.find((r) => r.barcode === barcode);
+      const target = prev.find((r) => r.rowKey === rowKey);
       if (!target) return prev;
       const trimmed = nextVal.trim();
       const nextSource: "" | "manual" = trimmed ? "manual" : "";
       const syncKey = target.linked && target.copyKey ? target.copyKey : "";
 
       return prev.map((row) => {
-        if (row.barcode === barcode) {
+        if (row.rowKey === rowKey) {
           return {
             ...row,
             thicknessMmText: nextVal,
             thicknessSource: nextSource,
-            forceOverwriteManual: trimmed !== "",
+            forceOverwriteManual: false,
           };
         }
         if (syncKey && row.linked && row.copyKey === syncKey) {
@@ -682,7 +865,7 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
             ...row,
             thicknessMmText: nextVal,
             thicknessSource: nextSource,
-            forceOverwriteManual: trimmed !== "",
+            forceOverwriteManual: false,
           };
         }
         return row;
@@ -710,7 +893,9 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
       if (!res.ok) throw new Error(data?.error || "החלת השינויים נכשלה");
       setNotice({
         kind: "ok",
-        text: `אושר בהצלחה: רוחב ${data.approvedWidthCm ?? "—"} ס״מ, הועברו ${data.movedCount} ספרים, עודכנו ${data.orientationUpdatedCount} מצבי הנחה ו-${data.anchorsAppliedCount} עוגני קליבר.`,
+        text: `אושר בהצלחה: רוחב ${data.approvedWidthCm ?? "—"} ס״מ, הועברו ${data.movedCount} ספרים${
+          data.createdBooksCount > 0 ? `, נוצרו ${data.createdBooksCount} ספרים חדשים בקטלוג` : ""
+        }, עודכנו ${data.orientationUpdatedCount} מצבי הנחה ו-${data.anchorsAppliedCount} עוגני קליבר.`,
       });
       await loadAudits(selectedAudit.id);
       await onApplied?.();
@@ -741,9 +926,17 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
         lyingTopY2Pct,
         lyingStackMm: scaleMetrics.lyingStackMm,
         scaleSource,
+        spineDividersPct,
+        spineDividerRowKeys: orderedStandingBooks.map((b) => b.rowKey),
+        perspectiveWarp: {
+          enabled: perspectiveApplied,
+          corners: perspectiveCorners,
+          heightCm: Number(perspectiveHeightCmText) > 0 ? Number(perspectiveHeightCmText) : null,
+        },
       };
       const updates = draftRows.map((r) => ({
         barcode: r.barcode,
+        tempId: r.tempId,
         thicknessMm:
           r.thicknessMmText.trim() && Number(r.thicknessMmText) > 0 ? Number(r.thicknessMmText) : null,
         thicknessSource: r.thicknessSource || "photo",
@@ -759,6 +952,7 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
           updates,
           approvedWidthCm: Number.isFinite(approvedVal) && approvedVal > 0 ? approvedVal : undefined,
           markCalibrated: true,
+          applyPendingAuditChanges: true,
         }),
       });
       const data = await readJsonSafe(res, "שמירת הכיול נכשלה");
@@ -767,6 +961,8 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
       setNotice({
         kind: "ok",
         text: `נשמר בהצלחה! עודכנו ${data.updatedBooks} ספרים${
+          data.createdBooksCount > 0 ? `, נוצרו ${data.createdBooksCount} ספרים חדשים בקטלוג` : ""
+        }${
           data.skippedManualBooks > 0 ? ` (${data.skippedManualBooks} נעולים ידנית נשמרו ללא דריסה)` : ""
         }.`,
       });
@@ -1107,17 +1303,19 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
                   </div>
                 </section>
 
-                {/* 2. Interactive Photo Calibration Canvas & Scale Comparison */}
+                {/* 2. Interactive Photo Calibration Canvas, Perspective Warp, Spine Dividers & Scale */}
                 <section className="p-3.5 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="font-bold ml-1">כלי סימון (לחץ פעמיים או גרור):</span>
+                      <span className="font-bold ml-1">כלי סימון:</span>
                       {(
                         [
+                          { id: "spine_dividers", label: "✂️ הפרדת שדרות (קליק / גרירה)" },
                           { id: "walls", label: "דפנות מדף (כחול)" },
                           { id: "standing", label: "שורה עומדת (ירוק)" },
                           { id: "caliper", label: "עוגן קליבר (סגול)" },
                           { id: "lying_stack", label: "גובה שוכבים (כתום)" },
+                          { id: "perspective", label: "📐 יישור מדף (4 פינות)" },
                         ] as const
                       ).map((tool) => (
                         <button
@@ -1127,7 +1325,7 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
                           className={`px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${
                             activeTool === tool.id
                               ? "border-[var(--otzar-accent)] bg-[var(--otzar-accent)] text-white"
-                              : "border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
+                              : "border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] hover:bg-[var(--otzar-surface-alt)]"
                           }`}
                         >
                           {tool.label}
@@ -1138,7 +1336,14 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <button
                         type="button"
-                        onClick={() => setDirection((d) => (d === "rtl" ? "ltr" : "rtl"))}
+                        onClick={() => {
+                          const nextDir = direction === "rtl" ? "ltr" : "rtl";
+                          setDirection(nextDir);
+                          setSpineDividersPct([]);
+                          setDividerOutOfZoneNotice(null);
+                          setRowStartPct(nextDir === "ltr" ? 0.08 : 0.92);
+                          setRowEndPct(nextDir === "ltr" ? 0.88 : 0.12);
+                        }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] font-semibold cursor-pointer"
                       >
                         <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--otzar-accent)]" />
@@ -1163,7 +1368,50 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Canvas Container (LTR coordinates for exact 0..1 visual left-to-right %) */}
+                  {/* Optional 4-Corner Perspective Warp Controls */}
+                  {(activeTool === "perspective" || perspectiveApplied) && (
+                    <PerspectiveWarpBar
+                      perspectiveApplied={perspectiveApplied}
+                      applyingWarp={warpingBusy}
+                      heightCmText={perspectiveHeightCmText}
+                      onHeightCmChange={setPerspectiveHeightCmText}
+                      onApplyWarp={() => {
+                        setPerspectiveApplied(true);
+                        setWallLeftPct(0);
+                        setWallRightPct(1);
+                        setActiveTool("spine_dividers");
+                      }}
+                      onRevertToOriginal={() => {
+                        setPerspectiveApplied(false);
+                        if (wallLeftPct === 0 && wallRightPct === 1) {
+                          setWallLeftPct(0.04);
+                          setWallRightPct(0.96);
+                        }
+                        setActiveTool("perspective");
+                      }}
+                      onResetCorners={() => setPerspectiveCorners(DEFAULT_PERSPECTIVE_CORNERS)}
+                    />
+                  )}
+
+                  {/* Spine Divider Step-by-Step Guidance Bar */}
+                  <SpineDividerControlsBar
+                    active={activeTool === "spine_dividers"}
+                    orderedStandingBooks={orderedStandingBooks}
+                    dividersPct={spineDividersPct}
+                    closedCount={closedSpineMeasurements.length}
+                    outOfZoneNotice={dividerOutOfZoneNotice}
+                    onActivateTool={() => setActiveTool("spine_dividers")}
+                    onUndoLastDivider={() => {
+                      setDividerOutOfZoneNotice(null);
+                      setSpineDividersPct((prev) => prev.slice(0, -1));
+                    }}
+                    onClearDividers={() => {
+                      setDividerOutOfZoneNotice(null);
+                      setSpineDividersPct([]);
+                    }}
+                  />
+
+                  {/* Canvas Container */}
                   {!selectedAudit.has_image ? (
                     <div className="min-h-[260px] flex items-center justify-center p-8 text-center text-xs text-[var(--otzar-text-muted)] border border-dashed rounded-xl">
                       לא צורפה תמונה לבדיקה זו
@@ -1181,142 +1429,60 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
                         נסה לטעון שוב
                       </button>
                     </div>
-                  ) : imgLoading || !rotatedImgUrl ? (
+                  ) : imgLoading || !rotatedImgUrl || (perspectiveApplied && warpingBusy && !warpedImgUrl) ? (
                     <div className="min-h-[260px] flex items-center justify-center p-8 text-center text-xs text-[var(--otzar-text-muted)] rounded-xl border border-[var(--otzar-border)] bg-slate-950/60">
-                      טוען תמונת מדף לכיול...
+                      {warpingBusy ? "מיישר פרספקטיבה בתמונה..." : "טוען תמונת מדף לכיול..."}
                     </div>
                   ) : (
-                    <div
-                      ref={canvasBoxRef}
-                      dir="ltr"
-                      onClick={handleCanvasClick}
-                      className="relative mx-auto w-full min-h-[260px] flex items-center justify-center overflow-hidden rounded-xl border border-[var(--otzar-border)] bg-slate-950 select-none cursor-crosshair"
-                      style={{ maxHeight: "420px" }}
-                    >
-                      <img
-                        src={rotatedImgUrl}
-                        alt="צילום מדף לכיול"
-                        draggable={false}
-                        onError={() => {
-                          setRotatedImgUrl(null);
-                          setImgError("לא ניתן להציג את תמונת המדף בקנבס הכיול");
-                        }}
-                        className="block w-full max-h-[420px] object-contain mx-auto pointer-events-none"
-                      />
-
-                      {/* Cabinet Inner Walls Overlay */}
-                      <div
-                        className="absolute top-0 bottom-0 bg-sky-500/5 border-x-2 border-dashed border-sky-400 pointer-events-none"
-                        style={{
-                          left: `${wallLeftPct * 100}%`,
-                          width: `${Math.max(0.5, (wallRightPct - wallLeftPct) * 100)}%`,
-                        }}
-                      />
-                      {[
-                        { key: "wallLeft" as const, x: wallLeftPct, label: "דופן שמאל" },
-                        { key: "wallRight" as const, x: wallRightPct, label: "דופן ימין" },
-                      ].map((h) => (
-                        <div
-                          key={h.key}
-                          onPointerDown={(e) => {
-                            e.stopPropagation();
-                            dragTargetRef.current = h.key;
-                          }}
-                          className="absolute top-0 bottom-0 w-3 -ml-1.5 cursor-ew-resize group"
-                          style={{ left: `${h.x * 100}%` }}
-                        >
-                          <div className="mx-auto h-full w-0.5 bg-sky-400" />
-                          <span className="absolute top-1 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-sky-600 px-1 py-0.5 text-[10px] font-bold text-white shadow">
-                            {h.label}
-                          </span>
-                        </div>
-                      ))}
-
-                      {/* Standing Row Overlay */}
-                      <div
-                        className="absolute top-6 bottom-6 bg-emerald-500/10 border-x-2 border-emerald-400 pointer-events-none"
-                        style={{
-                          left: `${Math.min(rowStartPct, rowEndPct) * 100}%`,
-                          width: `${Math.max(0.5, Math.abs(rowStartPct - rowEndPct) * 100)}%`,
-                        }}
-                      />
-                      {[
-                        { key: "rowStart" as const, x: rowStartPct, label: "התחלת שורה" },
-                        { key: "rowEnd" as const, x: rowEndPct, label: "סוף שורה" },
-                      ].map((h) => (
-                        <div
-                          key={h.key}
-                          onPointerDown={(e) => {
-                            e.stopPropagation();
-                            dragTargetRef.current = h.key;
-                          }}
-                          className="absolute top-6 bottom-6 w-3 -ml-1.5 cursor-ew-resize"
-                          style={{ left: `${h.x * 100}%` }}
-                        >
-                          <div className="mx-auto h-full w-1 bg-emerald-400" />
-                          <span className="absolute bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow">
-                            {h.label}
-                          </span>
-                        </div>
-                      ))}
-
-                      {/* Caliper Anchor Overlay (when entered or active) */}
-                      {(activeTool === "caliper" || Number(caliperAnchorMmText) > 0) && (
-                        <>
-                          <div
-                            className="absolute top-12 bottom-12 bg-purple-500/15 border-x-2 border-purple-400 pointer-events-none"
-                            style={{
-                              left: `${anchorLeftPct * 100}%`,
-                              width: `${Math.max(0.2, (anchorRightPct - anchorLeftPct) * 100)}%`,
-                            }}
-                          />
-                          {[
-                            { key: "anchorLeft" as const, x: anchorLeftPct },
-                            { key: "anchorRight" as const, x: anchorRightPct },
-                          ].map((h) => (
-                            <div
-                              key={h.key}
-                              onPointerDown={(e) => {
-                                e.stopPropagation();
-                                dragTargetRef.current = h.key;
-                              }}
-                              className="absolute top-12 bottom-12 w-3 -ml-1.5 cursor-ew-resize"
-                              style={{ left: `${h.x * 100}%` }}
-                            >
-                              <div className="mx-auto h-full w-0.5 bg-purple-400" />
-                            </div>
-                          ))}
-                        </>
-                      )}
-
-                      {/* Lying-Top Vertical Stack Lines */}
-                      {(activeTool === "lying_stack" || draftRows.some((r) => r.placementOrientation === "lying_top")) && (
-                        <>
-                          {[
-                            { key: "lyingY1" as const, y: lyingTopY1Pct, label: "ראש ערימת שוכבים" },
-                            { key: "lyingY2" as const, y: lyingTopY2Pct, label: "בסיס שוכבים" },
-                          ].map((h) => (
-                            <div
-                              key={h.key}
-                              onPointerDown={(e) => {
-                                e.stopPropagation();
-                                dragTargetRef.current = h.key;
-                              }}
-                              className="absolute left-0 right-0 h-3 -mt-1.5 cursor-ns-resize"
-                              style={{ top: `${h.y * 100}%` }}
-                            >
-                              <div className="my-auto w-full h-0.5 bg-amber-400" />
-                              <span className="absolute right-2 -top-4 whitespace-nowrap rounded bg-amber-600 px-1 py-0.5 text-[10px] font-bold text-white">
-                                {h.label}
-                              </span>
-                            </div>
-                          ))}
-                        </>
-                      )}
-                    </div>
+                    <CalibrationCanvasViewport
+                      imageUrl={(perspectiveApplied && warpedImgUrl ? warpedImgUrl : rotatedImgUrl)!}
+                      activeTool={activeTool}
+                      direction={direction}
+                      wallLeftPct={wallLeftPct}
+                      wallRightPct={wallRightPct}
+                      rowStartPct={rowStartPct}
+                      rowEndPct={rowEndPct}
+                      anchorLeftPct={anchorLeftPct}
+                      anchorRightPct={anchorRightPct}
+                      caliperAnchorMm={Number(caliperAnchorMmText) || 0}
+                      lyingTopY1Pct={lyingTopY1Pct}
+                      lyingTopY2Pct={lyingTopY2Pct}
+                      showLyingOverlay={draftRows.some((r) => r.placementOrientation === "lying_top")}
+                      dividersPct={spineDividersPct}
+                      orderedStandingBooks={orderedStandingBooks}
+                      closedMeasurements={closedSpineMeasurements}
+                      perspectiveCorners={perspectiveCorners}
+                      perspectiveApplied={perspectiveApplied}
+                      onImageDisplayError={() => {
+                        setRotatedImgUrl(null);
+                        setImgError("לא ניתן להציג את תמונת המדף בקנבס הכיול");
+                      }}
+                      onCanvasToolClick={handleCanvasToolClick}
+                      onDragWall={(which, xPct) => {
+                        if (which === "wallLeft") setWallLeftPct(Math.min(xPct, wallRightPct - 0.02));
+                        else setWallRightPct(Math.max(xPct, wallLeftPct + 0.02));
+                      }}
+                      onDragRowBound={handleDragRowBound}
+                      onDragAnchor={(which, xPct) => {
+                        if (which === "anchorLeft") setAnchorLeftPct(Math.min(xPct, anchorRightPct - 0.005));
+                        else setAnchorRightPct(Math.max(xPct, anchorLeftPct + 0.005));
+                      }}
+                      onDragLyingY={(which, yPct) => {
+                        if (which === "lyingY1") setLyingTopY1Pct(Math.min(yPct, lyingTopY2Pct - 0.01));
+                        else setLyingTopY2Pct(Math.max(yPct, lyingTopY1Pct + 0.01));
+                      }}
+                      onDragDivider={handleDragDivider}
+                      onDragPerspectiveCorner={(idx, xPct, yPct) => {
+                        setPerspectiveCorners((prev) => {
+                          const next = [...prev] as FourCornersNormalized;
+                          next[idx] = { x: xPct, y: yPct };
+                          return next;
+                        });
+                      }}
+                    />
                   )}
 
-                  {/* Scale Comparison & Standing Division Controls */}
+                  {/* Scale Comparison & Spine Dividers Summary */}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
                     {/* Walls Scale Card */}
                     <button
@@ -1375,17 +1541,19 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
                       )}
                     </div>
 
-                    {/* Division Summary & Trigger */}
+                    {/* Individual Spine Measurement Summary Card */}
                     <div className="p-3 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] flex flex-col justify-between gap-2">
                       <div className="tabular-nums space-y-0.5">
                         <div>
-                          עומדים: <strong>{liveCalibrationSummary.standingCount}</strong> · שוכבים מעל (מוחרגים):{" "}
+                          עומדים: <strong>{orderedStandingBooks.length}</strong> · שוכבים מעל:{" "}
                           <strong>{liveCalibrationSummary.lyingTopCount}</strong>
                         </div>
                         <div className="text-[11px] text-[var(--otzar-text-muted)]">
-                          קוזזו ידניים ({liveCalibrationSummary.manualCount}):{" "}
-                          <strong>{liveCalibrationSummary.manualOccupiedMm} מ״מ</strong> · יתרה לחלוקה:{" "}
-                          <strong>{liveCalibrationSummary.remainingStandingMm} מ״מ</strong>
+                          נסגרו בקווי הפרדה:{" "}
+                          <strong>
+                            {closedSpineMeasurements.length} / {orderedStandingBooks.length}
+                          </strong>{" "}
+                          · ידניים מוגנים: <strong>{liveCalibrationSummary.manualCount}</strong>
                         </div>
                         {scaleMetrics.lyingStackMm != null && selectedAudit.usable_shelf_height_cm != null && (
                           <div className="text-[11px] text-amber-700 dark:text-amber-300">
@@ -1395,15 +1563,14 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={handleApplyStandingDivision}
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+                        onClick={() => setActiveTool("spine_dividers")}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white font-bold cursor-pointer"
                       >
-                        <Sparkles className="w-3.5 h-3.5" />
+                        <Scissors className="w-3.5 h-3.5" />
                         <span>
-                          חלק עובי לשורה העומדת
-                          {liveCalibrationSummary.estimatedPerBookMm != null
-                            ? ` (~${liveCalibrationSummary.estimatedPerBookMm} מ״מ)`
-                            : ""}
+                          {activeTool === "spine_dividers"
+                            ? `הפרדת שדרות פעילה (${spineDividersPct.length} / ${Math.max(0, orderedStandingBooks.length - 1)} קווים)`
+                            : "הפעל הפרדת שדרות על התמונה"}
                         </span>
                       </button>
                     </div>

@@ -381,6 +381,12 @@ export const DEFAULT_STRINGS = {
     shelfCalibrationSortBySeenBtn: "לפי סדר בדיקה במובייל",
     shelfCalibrationSortByCatalogBtn: "לפי סדר הקטלוג",
     shelfCalibrationSeenOrderBadge: "#{order}",
+    shelfAuditUncatalogedTag: "חדש לקטלוג",
+    shelfAuditNewBookSectionTitle: "הוספת ספר חדש שאינו בקטלוג",
+    shelfAuditNewBookTitlePlaceholder: "שם הספר החדש...",
+    shelfAuditNewBookBarcodePlaceholder: "ברקוד (אופציונלי — יוקצה במחשב)",
+    shelfAuditNewBookSubmitBtn: "הוסף למדף",
+    shelfAuditAddedConfirmMsg: "הספר \"{title}\" נוסף למדף (מספר {order}).",
   },
 } as const;
 
