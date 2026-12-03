@@ -28,6 +28,12 @@ import {
   sortCalibrationRowsBySeenOrder,
   type AuditOrderItemBase,
 } from "../shared/torah/shelfAuditOrder.ts";
+import {
+  createSingleFlightHydrator,
+  isSmallEntityReconcileDue,
+  resolveEntitySyncPlan,
+  resolveListenerCursor,
+} from "../shared/torah/mobileSyncStrategy.ts";
 
 describe("Hebrew spoken number parser", () => {
   it("parses spoken Hebrew decimals and fractions naturally", () => {
@@ -518,6 +524,134 @@ describe("Shelf audit Step 2 seen_order & Desktop sorting", () => {
         ["s4", null, null],
         ["s1", null, "missing"],
       ]
+    );
+  });
+});
+
+describe("Mobile IndexedDB hydration race prevention & Delta Sync strategy", () => {
+  it("hydrates cache once before concurrent connect/startListeners callers proceed", async () => {
+    let loadCalls = 0;
+    const state = {
+      booksCount: 0,
+      bookCursor: "",
+    };
+
+    const hydrator = createSingleFlightHydrator(
+      async () => {
+        loadCalls += 1;
+        await new Promise((r) => setTimeout(r, 20));
+        return { booksCount: 4200, bookCursor: "2026-12-03T10:00:00.000Z" };
+      },
+      (loaded) => {
+        state.booksCount = loaded.booksCount;
+        state.bookCursor = loaded.bookCursor;
+      }
+    );
+
+    const observedDuringConnect: string[] = [];
+    const observedDuringListeners: string[] = [];
+
+    await Promise.all([
+      hydrator.ensureHydrated(),
+      hydrator.ensureHydrated().then(() => {
+        observedDuringConnect.push(state.bookCursor);
+      }),
+      hydrator.ensureHydrated().then(() => {
+        observedDuringListeners.push(state.bookCursor);
+      }),
+    ]);
+
+    assert.equal(loadCalls, 1);
+    assert.equal(hydrator.isHydrated(), true);
+    assert.equal(state.booksCount, 4200);
+    assert.deepEqual(observedDuringConnect, ["2026-12-03T10:00:00.000Z"]);
+    assert.deepEqual(observedDuringListeners, ["2026-12-03T10:00:00.000Z"]);
+  });
+
+  it("prevents stale in-flight IndexedDB load from overwriting cleared cache", async () => {
+    let booksCount = 0;
+    const hydrator = createSingleFlightHydrator(
+      async () => {
+        await new Promise((r) => setTimeout(r, 20));
+        return { booksCount: 3000 };
+      },
+      (loaded) => {
+        booksCount = loaded.booksCount;
+      }
+    );
+
+    const pending = hydrator.ensureHydrated();
+    hydrator.markSuperseded();
+    booksCount = 0;
+    await pending;
+
+    assert.equal(booksCount, 0);
+  });
+
+  it("keeps books on strict Delta Sync past 12h while only reconciling small cabinets collection", () => {
+    const now = Date.parse("2026-12-03T20:00:00.000Z");
+    const staleReconcile = "2026-12-03T01:00:00.000Z"; // 19h ago
+    const freshReconcile = "2026-12-03T15:00:00.000Z"; // 5h ago
+
+    assert.equal(isSmallEntityReconcileDue(staleReconcile, now), true);
+    assert.equal(isSmallEntityReconcileDue(freshReconcile, now), false);
+
+    const state = {
+      cursors: {
+        cabinet: "2026-12-03T01:00:00.000Z",
+        borrower: "2026-12-03T01:00:00.000Z",
+        book: "2026-12-03T01:00:00.000Z",
+        loan: "2026-12-03T01:00:00.000Z",
+      },
+      lastSyncAt: "2026-12-03T01:00:00.000Z",
+      lastSmallReconcileAt: staleReconcile,
+      hasCachedCabinets: true,
+      hasCachedBooks: true,
+      hasCachedBorrowers: true,
+      hasCachedLoans: true,
+    };
+
+    // Books, borrowers, loans NEVER reset after 12h -> strict Delta Sync
+    assert.deepEqual(resolveEntitySyncPlan("book", state, { nowMs: now }), {
+      fullScan: false,
+      cursor: "2026-12-03T01:00:00.000Z",
+    });
+    assert.deepEqual(resolveEntitySyncPlan("borrower", state, { nowMs: now }), {
+      fullScan: false,
+      cursor: "2026-12-03T01:00:00.000Z",
+    });
+    assert.deepEqual(resolveEntitySyncPlan("loan", state, { nowMs: now }), {
+      fullScan: false,
+      cursor: "2026-12-03T01:00:00.000Z",
+    });
+
+    // Cabinets reconcile when >12h, and use Delta Sync when <12h
+    assert.deepEqual(resolveEntitySyncPlan("cabinet", state, { nowMs: now }), {
+      fullScan: true,
+      cursor: "",
+    });
+    assert.deepEqual(
+      resolveEntitySyncPlan("cabinet", { ...state, lastSmallReconcileAt: freshReconcile }, { nowMs: now }),
+      {
+        fullScan: false,
+        cursor: "2026-12-03T01:00:00.000Z",
+      }
+    );
+
+    // Explicit fullReconcile forces fullScan on all entities
+    assert.deepEqual(resolveEntitySyncPlan("book", state, { fullReconcile: true, nowMs: now }), {
+      fullScan: true,
+      cursor: "",
+    });
+
+    // Listener cursor falls back to lastSyncAt if cache has books without explicit cursor
+    assert.equal(
+      resolveListenerCursor("book", {
+        cursors: {},
+        lastSyncAt: "2026-12-02T12:00:00.000Z",
+        hasCachedBooks: true,
+      }),
+      "2026-12-02T12:00:00.000Z"
     );
   });
 });
