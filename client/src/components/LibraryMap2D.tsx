@@ -128,10 +128,10 @@ export function adaptCabinetsToCanvas<
     const rad = ((c.rotation || 0) * Math.PI) / 180;
     const halfW = (Math.abs(newW * Math.cos(rad)) + Math.abs(newH * Math.sin(rad))) / 2;
     const halfH = (Math.abs(newW * Math.sin(rad)) + Math.abs(newH * Math.cos(rad))) / 2;
-    const minCx = 15 + halfW;
-    const maxCx = Math.max(minCx, toW - 15 - halfW);
-    const minCy = 15 + halfH;
-    const maxCy = Math.max(minCy, toH - 20 - halfH);
+    const minCx = MAP_PADDING + halfW;
+    const maxCx = Math.max(minCx, toW - MAP_PADDING - halfW);
+    const minCy = MAP_PADDING + halfH;
+    const maxCy = Math.max(minCy, toH - MAP_PADDING - halfH);
     newCx = Math.max(minCx, Math.min(maxCx, newCx));
     newCy = Math.max(minCy, Math.min(maxCy, newCy));
 

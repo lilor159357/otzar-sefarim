@@ -23,8 +23,15 @@ export interface RoomBounds {
   maxY: number;
 }
 
+export const ROOM_WALL_PADDING = 10;
+
 export function getRoomBounds(canvasW: number, canvasH: number): RoomBounds {
-  return { minX: 15, maxX: canvasW - 15, minY: 15, maxY: canvasH - 20 };
+  return {
+    minX: ROOM_WALL_PADDING,
+    maxX: canvasW - ROOM_WALL_PADDING,
+    minY: ROOM_WALL_PADDING,
+    maxY: canvasH - ROOM_WALL_PADDING,
+  };
 }
 
 export const snapVal = (v: number) => Math.round(v / SNAP) * SNAP;

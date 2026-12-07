@@ -11,6 +11,7 @@ import {
   resolveNonOverlappingMove,
 } from "../client/src/components/map/mapGeometryUtils.ts";
 import { computeCabinetCapacityMetrics } from "../shared/torah/cabinetCapacity.ts";
+import { adaptCabinetsToCanvas, getRoomCanvasSize, MAP_PADDING } from "../client/src/components/LibraryMap2D.tsx";
 import type { CabinetRow } from "../client/src/types.ts";
 
 function makeCab(partial: Partial<CabinetRow> & { id: number; code: string }): CabinetRow {
@@ -81,6 +82,39 @@ describe("2D Map geometry utilities", () => {
     assert.equal(m.neighborLeft?.cabinetCode, "א-1");
     assert.equal(m.neighborLeft?.gapPx, 50);
     assert.equal(formatCmFromPx(50, 1), "50");
+  });
+
+  it("aligns getRoomBounds and adaptCabinetsToCanvas with MAP_PADDING = 10 so wall distances sum to room dimensions", () => {
+    const { canvasW, canvasH, pxPerCm } = getRoomCanvasSize({ length_m: 7.62, width_m: 4.65 });
+    const bounds = getRoomBounds(canvasW, canvasH);
+    assert.deepEqual(bounds, {
+      minX: MAP_PADDING,
+      maxX: canvasW - MAP_PADDING,
+      minY: MAP_PADDING,
+      maxY: canvasH - MAP_PADDING,
+    });
+    assert.equal(bounds.maxX - bounds.minX, canvasW - 20);
+    assert.equal(bounds.maxY - bounds.minY, canvasH - 20);
+
+    // 90-deg rotated cabinet (51 x 24.5 cm): vertical & horizontal distances + cabinet footprint must sum to full room span
+    const wPx = Math.round(51 * pxPerCm * 10) / 10;
+    const hPx = Math.round(24.5 * pxPerCm * 10) / 10;
+    const cab = makeCab({ id: 3, code: "ג-1", x: 700, y: 340, width: wPx, height: hPx, width_cm: 51, depth_cm: 24.5, rotation: 90 });
+    const m = computeSelectedMeasurements(cab, [], bounds, { pxPerCm });
+    const totalWidthCm = (m.wallLeftPx + m.bounds.effW + m.wallRightPx) / pxPerCm;
+    const totalHeightCm = (m.wallTopPx + m.bounds.effH + m.wallBottomPx) / pxPerCm;
+    assert.ok(Math.abs(totalWidthCm - 762) < 0.8, `Expected ~762 cm, got ${totalWidthCm}`);
+    assert.ok(Math.abs(totalHeightCm - 465.4) < 0.8, `Expected ~465.4 cm, got ${totalHeightCm}`);
+
+    // adaptCabinetsToCanvas must clamp to MAP_PADDING = 10 on all 4 edges (not 15/20)
+    const topLeftCab = makeCab({ id: 4, code: "ש-1", x: 0, y: 0, width: 50, height: 25, width_cm: 60.9, depth_cm: 30, rotation: 0 });
+    const bottomRightCab = makeCab({ id: 5, code: "ג-1", x: canvasW, y: canvasH, width: 40, height: 20, width_cm: 51, depth_cm: 24.5, rotation: 90 });
+    const [adaptedTL, adaptedBR] = adaptCabinetsToCanvas([topLeftCab, bottomRightCab], canvasW, canvasH, canvasW, canvasH, true, pxPerCm);
+    assert.equal(adaptedTL.x, MAP_PADDING);
+    assert.equal(adaptedTL.y, MAP_PADDING);
+    const brBounds = getCabBounds(adaptedBR);
+    assert.ok(Math.abs(brBounds.right - (canvasW - MAP_PADDING)) < 0.15);
+    assert.ok(Math.abs(brBounds.bottom - (canvasH - MAP_PADDING)) < 0.15);
   });
 });
 
