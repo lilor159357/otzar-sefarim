@@ -15,6 +15,7 @@ files:
   - dist-electron/**/*
   - "!dist-electron/OtzarUpdaterSplash.exe"
   - build/icon.*
+  - build/yeshiva-logo.png
   - build/splash.html
   - package.json
   - "!**/*.map"
