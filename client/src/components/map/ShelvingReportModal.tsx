@@ -1,6 +1,8 @@
-import React from "react";
-import { BarChart3, RefreshCw, X } from "lucide-react";
+import React, { useState } from "react";
+import { BarChart3, Plus, RefreshCw, X } from "lucide-react";
 import type { ShelvingReport } from "../../types.ts";
+import { LibraryPlanningSummaryCard } from "./LibraryPlanningSummaryCard.tsx";
+import { ShelfReportInlineActions } from "./ShelfReportInlineActions.tsx";
 
 interface ShelvingReportModalProps {
   shelvingReport: ShelvingReport | null;
@@ -17,6 +19,29 @@ export const ShelvingReportModal: React.FC<ShelvingReportModalProps> = ({
   onRefresh,
   onClose,
 }) => {
+  const [addingRoofCabId, setAddingRoofCabId] = useState<number | null>(null);
+
+  const handleAddRoofShelf = async (cabId: number, nextShelfNum: number, defaultWidthCm: number) => {
+    setAddingRoofCabId(cabId);
+    try {
+      const res = await fetch(`/api/cabinets/${cabId}/shelves/${nextShelfNum}/measure`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          shelfType: "overflow",
+          widthCm: defaultWidthCm > 0 ? defaultWidthCm : 116,
+          standingCm: 0,
+          lyingCm: 0,
+        }),
+      });
+      if (res.ok) {
+        onRefresh();
+      }
+    } finally {
+      setAddingRoofCabId(null);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
@@ -71,6 +96,8 @@ export const ShelvingReportModal: React.FC<ShelvingReportModalProps> = ({
             <div className="py-12 text-center text-[var(--otzar-text-muted)]">מחשב נתוני מידוף...</div>
           ) : shelvingReport ? (
             <>
+              <LibraryPlanningSummaryCard planning={shelvingReport.planning} />
+
               {shelvingReport.room && (
                 <div className="p-3.5 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] flex flex-wrap items-center justify-between gap-3 text-xs tabular-nums">
                   <span>מידות חדר: <strong className="text-[var(--otzar-text)]">{shelvingReport.room.length_m}מ׳ × {shelvingReport.room.width_m}מ׳ ({shelvingReport.room.areaSqm} מ״ר)</strong></span>
@@ -140,6 +167,14 @@ export const ShelvingReportModal: React.FC<ShelvingReportModalProps> = ({
                               <span aria-hidden="true">·</span>
                             </>
                           )}
+                          {(cab.left_wall_mode && cab.left_wall_mode !== "full") || (cab.right_wall_mode && cab.right_wall_mode !== "full") ? (
+                            <>
+                              <span>
+                                דפנות: {cab.left_wall_mode === "shared" ? "שמ׳ משותפת" : cab.left_wall_mode === "none" ? "שמ׳ ללא" : "שמ׳ מלאה"} / {cab.right_wall_mode === "shared" ? "ימ׳ משותפת" : cab.right_wall_mode === "none" ? "ימ׳ ללא" : "ימ׳ מלאה"}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                            </>
+                          ) : null}
                           <span>{cab.usableShelfHeightCm != null ? `גובה מדף: ${cab.usableShelfHeightCm} ס״מ` : "גובה לא הוגדר"}</span>
                           <span aria-hidden="true">·</span>
                           <span>{cab.booksCount} ספרים</span>
@@ -147,6 +182,18 @@ export const ShelvingReportModal: React.FC<ShelvingReportModalProps> = ({
                           <span>{cab.totalThicknessCm} ס״מ מתועדים</span>
                           <span aria-hidden="true">·</span>
                           <span>חסר עובי: {cab.missingThicknessCount}</span>
+                          <button
+                            type="button"
+                            disabled={addingRoofCabId === cab.id}
+                            onClick={() => {
+                              const nextNum = Math.max(cab.shelves_count || 5, ...cab.shelves.map((s) => s.shelfNumber)) + 1;
+                              void handleAddRoofShelf(cab.id, nextNum, cab.usableWidthCm || 116);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-amber-400/70 text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-950/30 font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>{addingRoofCabId === cab.id ? "מוסיף..." : "גג הארון / מאולתר"}</span>
+                          </button>
                         </div>
                       </div>
 
@@ -155,10 +202,10 @@ export const ShelvingReportModal: React.FC<ShelvingReportModalProps> = ({
                           <tr>
                             <th className="py-2 px-3 font-medium">מדף</th>
                             <th className="py-2 px-3 font-medium">ספרים</th>
-                            <th className="py-2 px-3 font-medium">רוחב מצטבר / תפוסה</th>
-                            <th className="py-2 px-3 font-medium">עובי ממוצע</th>
-                            <th className="py-2 px-3 font-medium">חסר עובי</th>
+                            <th className="py-2 px-3 font-medium">מדידה / תפוסה</th>
+                            <th className="py-2 px-3 font-medium">סטטוס מדידה</th>
                             <th className="py-2 px-3 font-medium">גדלים</th>
+                            <th className="py-2 px-3 font-medium">עריכה / איפוס</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[var(--otzar-border-muted)]">
@@ -166,37 +213,82 @@ export const ShelvingReportModal: React.FC<ShelvingReportModalProps> = ({
                             const fmtSummary = Object.entries(sh.formatCounts)
                               .map(([f, c]) => `${f} (${c})`)
                               .join(" · ");
+                            const isOverflow = sh.shelfType === "overflow";
+                            const effStanding = sh.standingCm ?? sh.totalThicknessCm;
+                            const effLying = sh.lyingCm ?? 0;
+                            const effOccupied = sh.occupiedCm ?? Math.round((effStanding + effLying) * 10) / 10;
+                            const effWidth = sh.widthCm ?? sh.estimatedCapacityCm ?? cab.usableWidthCm ?? 116;
                             return (
                               <tr key={sh.shelfNumber} className="hover:bg-[var(--otzar-surface-alt)]/50">
                                 <td className="py-2 px-3 font-semibold tabular-nums">
-                                  {sh.shelfNumber > 0 ? `מדף ${sh.shelfNumber}` : "ללא מדף"}
+                                  <div>
+                                    {sh.shelfNumber > 0 ? `מדף ${sh.shelfNumber}` : "ללא מדף"}
+                                    {isOverflow && (
+                                      <span className="mr-1.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                                        · גג / מאולתר
+                                      </span>
+                                    )}
+                                  </div>
                                 </td>
                                 <td className="py-2 px-3 tabular-nums">
                                   <span>{sh.booksCount}</span>
                                   {(sh.lyingTopCount ?? 0) > 0 && (
-                                    <span className="mr-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
-                                      שוכבים מעל: {sh.lyingTopCount}
+                                    <span className="mr-1.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                      · שוכבים מעל: {sh.lyingTopCount}
                                     </span>
+                                  )}
+                                  {sh.missingThicknessCount > 0 && !sh.isMeasured && (
+                                    <div className="text-[10px] text-[var(--otzar-text-muted)]">
+                                      חסר עובי: {sh.missingThicknessCount}
+                                    </div>
                                   )}
                                 </td>
                                 <td className="py-2 px-3 tabular-nums">
-                                  <span>{sh.totalThicknessCm} ס״מ</span>
-                                  {sh.estimatedCapacityCm ? (
-                                    <span className={`mr-1.5 ${sh.isOverloaded ? "text-red-600 font-bold" : "text-[var(--otzar-text-muted)]"}`}>
-                                      / {sh.estimatedCapacityCm} ({sh.fillPercent ?? 0}%)
-                                    </span>
-                                  ) : null}
-                                  {sh.isWidthMeasured && (
-                                    <span className="mr-1.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                  {sh.isMeasured ? (
+                                    <div>
+                                      <span className="font-semibold text-[var(--otzar-text)]">{effOccupied} ס״מ</span>
+                                      <span className="text-[11px] text-[var(--otzar-text-muted)] mr-1">
+                                        (עומד {effStanding} + שוכב {effLying})
+                                      </span>
+                                      {!isOverflow && effWidth > 0 && (
+                                        <span className={`mr-1.5 ${sh.isOverloaded ? "text-red-600 font-bold" : "text-sky-700 dark:text-sky-300"}`}>
+                                          · פנוי: {sh.freeCm ?? 0} / {effWidth} ס״מ ({sh.fillPercent ?? 0}%)
+                                        </span>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <div>
+                                      <span>{effOccupied} ס״מ</span>
+                                      {effWidth > 0 && !isOverflow ? (
+                                        <span className={`mr-1.5 ${sh.isOverloaded ? "text-red-600 font-bold" : "text-[var(--otzar-text-muted)]"}`}>
+                                          / {effWidth} ({sh.fillPercent ?? 0}%)
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-2 px-3 tabular-nums">
+                                  {sh.isMeasured ? (
+                                    <span className="text-emerald-700 dark:text-emerald-300 font-semibold">
                                       מדוד
                                     </span>
+                                  ) : (
+                                    <span className="text-[var(--otzar-text-muted)]">טרם נמדד</span>
                                   )}
                                 </td>
-                                <td className="py-2 px-3 tabular-nums">
-                                  {sh.avgThicknessMm != null ? `${sh.avgThicknessMm} מ״מ` : "—"}
-                                </td>
-                                <td className="py-2 px-3 tabular-nums">{sh.missingThicknessCount}</td>
                                 <td className="py-2 px-3 text-[var(--otzar-text-muted)] tabular-nums">{fmtSummary || "—"}</td>
+                                <td className="py-2 px-3">
+                                  <ShelfReportInlineActions
+                                    cabinetId={cab.id}
+                                    shelfNumber={sh.shelfNumber}
+                                    shelfType={isOverflow ? "overflow" : "standard"}
+                                    widthCm={effWidth}
+                                    standingCm={effStanding}
+                                    lyingCm={effLying}
+                                    isMeasured={Boolean(sh.isMeasured)}
+                                    onChanged={onRefresh}
+                                  />
+                                </td>
                               </tr>
                             );
                           })}

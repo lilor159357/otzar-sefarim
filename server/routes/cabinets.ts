@@ -4,7 +4,7 @@ import { buildNormalizedBookSearch, enqueueSyncOutbox, newSyncId } from "../db/s
 import { requireAdmin } from "../auth/adminAuth.ts";
 import type { StringsTranslateFn } from "../../shared/strings/engine.ts";
 import { parseTagsSafe } from "../../shared/torah/tags.ts";
-import { parseShelfWidthsJson, serializeShelfWidthsJson } from "../../shared/torah/cabinetCapacity.ts";
+import { parseShelfWidthsJson, parseSideWallMode, serializeShelfWidthsJson } from "../../shared/torah/cabinetCapacity.ts";
 import {
   resolveBookAuthors,
   resolveBookCategories,
@@ -29,7 +29,7 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
   });
 
   app.post("/api/cabinets", requireAdmin, (req, res) => {
-    const { code, main_subject = "", shelves_count = 5, x = 60, y = 60, width = 160, height = 64, width_cm = null, depth_cm = null, height_cm = null, wall_thickness_cm = null, shelf_thickness_cm = null, internal_dividers = 0, shelf_widths_json = "{}", rotation = 0, lock_position = 0, lock_dimensions = 0 } = req.body || {};
+    const { code, main_subject = "", shelves_count = 5, x = 60, y = 60, width = 160, height = 64, width_cm = null, depth_cm = null, height_cm = null, wall_thickness_cm = null, shelf_thickness_cm = null, internal_dividers = 0, left_wall_mode = "full", right_wall_mode = "full", shelf_widths_json = "{}", rotation = 0, lock_position = 0, lock_dimensions = 0 } = req.body || {};
     if (!code || !String(code).trim()) {
       return res.status(400).json({ error: "יש להזין קוד ארון" });
     }
@@ -39,13 +39,15 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
     const parsedWallThick = wall_thickness_cm != null && wall_thickness_cm !== "" && Number(wall_thickness_cm) >= 0 ? Number(wall_thickness_cm) : null;
     const parsedShelfThick = shelf_thickness_cm != null && shelf_thickness_cm !== "" && Number(shelf_thickness_cm) >= 0 ? Number(shelf_thickness_cm) : null;
     const parsedDividers = Math.max(0, Math.min(20, Math.round(Number(internal_dividers) || 0)));
+    const parsedLeftWall = parseSideWallMode(left_wall_mode);
+    const parsedRightWall = parseSideWallMode(right_wall_mode);
     const parsedShelfWidthsJson = serializeShelfWidthsJson(parseShelfWidthsJson(shelf_widths_json));
     try {
       const now = new Date().toISOString();
       const syncId = newSyncId();
       const info = db.run(
-        `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, shelf_widths_json, rotation, lock_position, lock_dimensions, sync_id, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, left_wall_mode, right_wall_mode, shelf_widths_json, rotation, lock_position, lock_dimensions, sync_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         String(code).trim(),
         String(main_subject).trim(),
         Math.max(1, Math.min(30, Number(shelves_count) || 5)),
@@ -59,6 +61,8 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
         parsedWallThick,
         parsedShelfThick,
         parsedDividers,
+        parsedLeftWall,
+        parsedRightWall,
         parsedShelfWidthsJson,
         Number(rotation) || 0,
         toLockBit(lock_position),
@@ -91,20 +95,24 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
           wall_thickness_cm: number | null;
           shelf_thickness_cm: number | null;
           internal_dividers: number;
+          left_wall_mode: string | null;
+          right_wall_mode: string | null;
           lock_position: number;
           lock_dimensions: number;
-        }>("SELECT sync_id, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, lock_position, lock_dimensions FROM cabinets WHERE id = ?", cabId);
+        }>("SELECT sync_id, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, left_wall_mode, right_wall_mode, lock_position, lock_dimensions FROM cabinets WHERE id = ?", cabId);
         const wCm = c.width_cm != null && c.width_cm !== "" && Number(c.width_cm) > 0 ? Number(c.width_cm) : null;
         const dCm = c.depth_cm != null && c.depth_cm !== "" && Number(c.depth_cm) > 0 ? Number(c.depth_cm) : null;
         const hCm = "height_cm" in c ? (c.height_cm != null && c.height_cm !== "" && Number(c.height_cm) > 0 ? Number(c.height_cm) : null) : (existingCab?.height_cm ?? null);
         const wallThick = "wall_thickness_cm" in c ? (c.wall_thickness_cm != null && c.wall_thickness_cm !== "" && Number(c.wall_thickness_cm) >= 0 ? Number(c.wall_thickness_cm) : null) : (existingCab?.wall_thickness_cm ?? null);
         const shelfThick = "shelf_thickness_cm" in c ? (c.shelf_thickness_cm != null && c.shelf_thickness_cm !== "" && Number(c.shelf_thickness_cm) >= 0 ? Number(c.shelf_thickness_cm) : null) : (existingCab?.shelf_thickness_cm ?? null);
         const dividers = "internal_dividers" in c ? Math.max(0, Math.min(20, Math.round(Number(c.internal_dividers) || 0))) : (existingCab?.internal_dividers ?? 0);
+        const leftWall = "left_wall_mode" in c ? parseSideWallMode(c.left_wall_mode) : parseSideWallMode(existingCab?.left_wall_mode);
+        const rightWall = "right_wall_mode" in c ? parseSideWallMode(c.right_wall_mode) : parseSideWallMode(existingCab?.right_wall_mode);
         const lockPos = "lock_position" in c ? toLockBit(c.lock_position) : toLockBit(existingCab?.lock_position);
         const lockDim = "lock_dimensions" in c ? toLockBit(c.lock_dimensions) : toLockBit(existingCab?.lock_dimensions);
         db.run(
           `UPDATE cabinets
-           SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = COALESCE(?, width_cm), depth_cm = COALESCE(?, depth_cm), height_cm = ?, wall_thickness_cm = ?, shelf_thickness_cm = ?, internal_dividers = ?, rotation = ?, lock_position = ?, lock_dimensions = ?, updated_at = ?
+           SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = COALESCE(?, width_cm), depth_cm = COALESCE(?, depth_cm), height_cm = ?, wall_thickness_cm = ?, shelf_thickness_cm = ?, internal_dividers = ?, left_wall_mode = ?, right_wall_mode = ?, rotation = ?, lock_position = ?, lock_dimensions = ?, updated_at = ?
            WHERE id = ?`,
           String(c.code || "").trim(),
           String(c.main_subject || "").trim(),
@@ -119,6 +127,8 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
           wallThick,
           shelfThick,
           dividers,
+          leftWall,
+          rightWall,
           Number(c.rotation) || 0,
           lockPos,
           lockDim,
@@ -133,24 +143,26 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
 
   app.put("/api/cabinets/:id", requireAdmin, (req, res) => {
     const id = Number(req.params.id);
-    const { code, main_subject = "", shelves_count = 5, x = 60, y = 60, width = 160, height = 64, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, shelf_widths_json, rotation = 0, lock_position, lock_dimensions } = req.body || {};
+    const { code, main_subject = "", shelves_count = 5, x = 60, y = 60, width = 160, height = 64, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, left_wall_mode, right_wall_mode, shelf_widths_json, rotation = 0, lock_position, lock_dimensions } = req.body || {};
     if (!code || !String(code).trim()) {
       return res.status(400).json({ error: "יש להזין קוד ארון" });
     }
-    const existingCab = db.get<{ width_cm: number | null; depth_cm: number | null; height_cm: number | null; wall_thickness_cm: number | null; shelf_thickness_cm: number | null; internal_dividers: number; shelf_widths_json: string; lock_position: number; lock_dimensions: number }>("SELECT width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, shelf_widths_json, lock_position, lock_dimensions FROM cabinets WHERE id = ?", id);
+    const existingCab = db.get<{ width_cm: number | null; depth_cm: number | null; height_cm: number | null; wall_thickness_cm: number | null; shelf_thickness_cm: number | null; internal_dividers: number; left_wall_mode: string | null; right_wall_mode: string | null; shelf_widths_json: string; lock_position: number; lock_dimensions: number }>("SELECT width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, left_wall_mode, right_wall_mode, shelf_widths_json, lock_position, lock_dimensions FROM cabinets WHERE id = ?", id);
     const parsedWidthCm = width_cm !== undefined ? (width_cm != null && width_cm !== "" && Number(width_cm) > 0 ? Number(width_cm) : null) : existingCab?.width_cm ?? null;
     const parsedDepthCm = depth_cm !== undefined ? (depth_cm != null && depth_cm !== "" && Number(depth_cm) > 0 ? Number(depth_cm) : null) : existingCab?.depth_cm ?? null;
     const parsedHeightCm = height_cm !== undefined ? (height_cm != null && height_cm !== "" && Number(height_cm) > 0 ? Number(height_cm) : null) : existingCab?.height_cm ?? null;
     const parsedWallThick = wall_thickness_cm !== undefined ? (wall_thickness_cm != null && wall_thickness_cm !== "" && Number(wall_thickness_cm) >= 0 ? Number(wall_thickness_cm) : null) : existingCab?.wall_thickness_cm ?? null;
     const parsedShelfThick = shelf_thickness_cm !== undefined ? (shelf_thickness_cm != null && shelf_thickness_cm !== "" && Number(shelf_thickness_cm) >= 0 ? Number(shelf_thickness_cm) : null) : existingCab?.shelf_thickness_cm ?? null;
     const parsedDividers = internal_dividers !== undefined ? Math.max(0, Math.min(20, Math.round(Number(internal_dividers) || 0))) : (existingCab?.internal_dividers ?? 0);
+    const parsedLeftWall = left_wall_mode !== undefined ? parseSideWallMode(left_wall_mode) : parseSideWallMode(existingCab?.left_wall_mode);
+    const parsedRightWall = right_wall_mode !== undefined ? parseSideWallMode(right_wall_mode) : parseSideWallMode(existingCab?.right_wall_mode);
     const parsedShelfWidthsJson = shelf_widths_json !== undefined ? serializeShelfWidthsJson(parseShelfWidthsJson(shelf_widths_json)) : serializeShelfWidthsJson(parseShelfWidthsJson(existingCab?.shelf_widths_json));
     const parsedLockPos = lock_position !== undefined ? toLockBit(lock_position) : toLockBit(existingCab?.lock_position);
     const parsedLockDim = lock_dimensions !== undefined ? toLockBit(lock_dimensions) : toLockBit(existingCab?.lock_dimensions);
     try {
       const now = new Date().toISOString();
       db.run(
-        `UPDATE cabinets SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = ?, depth_cm = ?, height_cm = ?, wall_thickness_cm = ?, shelf_thickness_cm = ?, internal_dividers = ?, shelf_widths_json = ?, rotation = ?, lock_position = ?, lock_dimensions = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE cabinets SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = ?, depth_cm = ?, height_cm = ?, wall_thickness_cm = ?, shelf_thickness_cm = ?, internal_dividers = ?, left_wall_mode = ?, right_wall_mode = ?, shelf_widths_json = ?, rotation = ?, lock_position = ?, lock_dimensions = ?, updated_at = ? WHERE id = ?`,
         String(code).trim(),
         String(main_subject).trim(),
         Math.max(1, Math.min(30, Number(shelves_count) || 5)),
@@ -164,6 +176,8 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
         parsedWallThick,
         parsedShelfThick,
         parsedDividers,
+        parsedLeftWall,
+        parsedRightWall,
         parsedShelfWidthsJson,
         Number(rotation) || 0,
         parsedLockPos,
@@ -182,9 +196,19 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
   app.delete("/api/cabinets/:id", requireAdmin, (req, res) => {
     const id = Number(req.params.id);
     const existing = db.get<{ sync_id: string }>("SELECT sync_id FROM cabinets WHERE id = ?", id);
+    const shelvesToDelete = db.all<{ sync_id: string }>(
+      "SELECT sync_id FROM cabinet_shelves WHERE cabinet_id = ? AND deleted_at IS NULL",
+      id
+    );
+    const delNow = new Date().toISOString();
     db.transaction(() => {
+      for (const sh of shelvesToDelete) {
+        if (sh.sync_id) {
+          enqueueSyncOutbox(db, "cabinet_shelf", sh.sync_id, "delete", { deleted_at: delNow });
+        }
+      }
       if (existing?.sync_id) {
-        enqueueSyncOutbox(db, "cabinet", existing.sync_id, "delete", { id, deleted_at: new Date().toISOString() });
+        enqueueSyncOutbox(db, "cabinet", existing.sync_id, "delete", { id, deleted_at: delNow });
       }
       db.run("DELETE FROM cabinets WHERE id = ?", id);
     });
@@ -213,8 +237,8 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
 
     db.transaction(() => {
       const info = db.run(
-        `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, shelf_widths_json, rotation, lock_position, lock_dimensions, sync_id, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, left_wall_mode, right_wall_mode, shelf_widths_json, rotation, lock_position, lock_dimensions, sync_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         newCode,
         String(orig.main_subject || ""),
         Math.max(1, Number(orig.shelves_count) || 5),
@@ -228,6 +252,8 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
         orig.wall_thickness_cm != null ? Number(orig.wall_thickness_cm) : null,
         orig.shelf_thickness_cm != null ? Number(orig.shelf_thickness_cm) : null,
         orig.internal_dividers != null ? Math.max(0, Math.round(Number(orig.internal_dividers))) : 0,
+        parseSideWallMode(orig.left_wall_mode),
+        parseSideWallMode(orig.right_wall_mode),
         serializeShelfWidthsJson(parseShelfWidthsJson(typeof orig.shelf_widths_json === "string" ? orig.shelf_widths_json : "{}")),
         Number(orig.rotation) || 0,
         0,

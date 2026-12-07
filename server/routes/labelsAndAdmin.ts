@@ -11,7 +11,9 @@ import { formatGeminiError, generateSmartShelfPlanWithAi, getAiConfig } from "..
 import { readCustomVolumeNotationRules } from "../search/torahAuthority.ts";
 import { analyzeMultiShelfSets, compareCabinetCodeNatural, type MultiShelfPrefs } from "../search/multiShelfSetOrganizer.ts";
 import { resolveBookCategories } from "../../shared/torah/volumeAndCoverage.ts";
-import { computeCabinetCapacityMetrics, computeShelfLoadMetrics, getEffectiveShelfWidthCm } from "../../shared/torah/volumeAndCoverage.ts";
+import { computeCabinetCapacityMetrics, computeShelfLoadMetrics, getEffectiveShelfWidthCm, parseSideWallMode } from "../../shared/torah/volumeAndCoverage.ts";
+import { parseShelfType, type ShelfType } from "../../shared/torah/shelfModel.ts";
+import { computeLibraryPlanningSummary, resolveShelfEffectiveTruth, type PlanningShelfRowInput } from "../../shared/torah/libraryPlanning.ts";
 
 function getJsonSetting<T>(db: DbClient, key: string, fallback: T): T {
   const row = db.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", key);
@@ -207,8 +209,26 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
       wall_thickness_cm: number | null;
       shelf_thickness_cm: number | null;
       internal_dividers: number | null;
+      left_wall_mode: string | null;
+      right_wall_mode: string | null;
       shelf_widths_json: string | null;
-    }>("SELECT id, code, main_subject, shelves_count, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, shelf_widths_json FROM cabinets WHERE deleted_at IS NULL ORDER BY code ASC");
+    }>("SELECT id, code, main_subject, shelves_count, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, left_wall_mode, right_wall_mode, shelf_widths_json FROM cabinets WHERE deleted_at IS NULL ORDER BY code ASC");
+
+    const unifiedShelvesRaw = db.all<{
+      cabinet_id: number;
+      shelf_number: number;
+      shelf_type: string | null;
+      width_cm: number | null;
+      standing_cm: number | null;
+      lying_cm: number | null;
+      measured_at: string | null;
+      sync_id: string | null;
+      updated_at: string | null;
+    }>("SELECT cabinet_id, shelf_number, shelf_type, width_cm, standing_cm, lying_cm, measured_at, sync_id, updated_at FROM cabinet_shelves WHERE deleted_at IS NULL");
+    const unifiedByCabShelf = new Map<string, (typeof unifiedShelvesRaw)[number]>();
+    for (const us of unifiedShelvesRaw) {
+      unifiedByCabShelf.set(`${us.cabinet_id}:${us.shelf_number}`, us);
+    }
     const defWallRaw = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'default_wall_thickness_cm'")?.value;
     const defShelfRaw = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'default_shelf_thickness_cm'")?.value;
     const defHeightRaw = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'default_cabinet_height_cm'")?.value;
@@ -279,6 +299,8 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
         wall_thickness_cm: number | null;
         shelf_thickness_cm: number | null;
         internal_dividers: number;
+        left_wall_mode: "full" | "shared" | "none";
+        right_wall_mode: "full" | "shared" | "none";
         shelf_widths_json: string;
         booksCount: number;
         totalThicknessMm: number;
@@ -322,6 +344,8 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
         wall_thickness_cm: cab.wall_thickness_cm != null && Number(cab.wall_thickness_cm) >= 0 ? Number(cab.wall_thickness_cm) : null,
         shelf_thickness_cm: cab.shelf_thickness_cm != null && Number(cab.shelf_thickness_cm) >= 0 ? Number(cab.shelf_thickness_cm) : null,
         internal_dividers: cab.internal_dividers != null && Number(cab.internal_dividers) >= 0 ? Math.round(Number(cab.internal_dividers)) : 0,
+        left_wall_mode: parseSideWallMode(cab.left_wall_mode),
+        right_wall_mode: parseSideWallMode(cab.right_wall_mode),
         shelf_widths_json: String(cab.shelf_widths_json || "{}"),
         booksCount: 0,
         totalThicknessMm: 0,
@@ -330,6 +354,23 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
         formatCounts: {},
         shelves,
       });
+    }
+
+    for (const us of unifiedShelvesRaw) {
+      const cabEntry = cabMap.get(us.cabinet_id);
+      if (!cabEntry) continue;
+      const shelfNum = Number(us.shelf_number) > 0 ? Number(us.shelf_number) : 1;
+      if (!cabEntry.shelves.has(shelfNum)) {
+        cabEntry.shelves.set(shelfNum, {
+          shelfNumber: shelfNum,
+          booksCount: 0,
+          totalThicknessMm: 0,
+          knownThicknessCount: 0,
+          missingThicknessCount: 0,
+          formatCounts: {},
+          loadBooks: [],
+        });
+      }
     }
 
     for (const b of books) {
@@ -390,6 +431,7 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
       }
     }
 
+    const planningRows: PlanningShelfRowInput[] = [];
     const cabinetReports = Array.from(cabMap.values()).map((cab) => {
       const capMetrics = computeCabinetCapacityMetrics(
         {
@@ -399,6 +441,8 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
           wall_thickness_cm: cab.wall_thickness_cm,
           shelf_thickness_cm: cab.shelf_thickness_cm,
           internal_dividers: cab.internal_dividers,
+          left_wall_mode: cab.left_wall_mode,
+          right_wall_mode: cab.right_wall_mode,
         },
         thicknessDefaults
       );
@@ -413,31 +457,71 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
               wall_thickness_cm: cab.wall_thickness_cm,
               shelf_thickness_cm: cab.shelf_thickness_cm,
               internal_dividers: cab.internal_dividers,
+              left_wall_mode: cab.left_wall_mode,
+              right_wall_mode: cab.right_wall_mode,
               shelf_widths_json: cab.shelf_widths_json,
             },
             s.shelfNumber > 0 ? s.shelfNumber : 1,
             thicknessDefaults
           );
-          const load = computeShelfLoadMetrics(s.loadBooks, shelfCapacityCm, 28);
+          const unified = s.shelfNumber > 0 ? unifiedByCabShelf.get(`${cab.id}:${s.shelfNumber}`) : undefined;
+          const shelfType: ShelfType = unified
+            ? parseShelfType(unified.shelf_type)
+            : s.shelfNumber > cab.shelves_count
+            ? "overflow"
+            : "standard";
+          const effectiveCapacityCm =
+            unified && Number(unified.width_cm) > 0 ? round1(Number(unified.width_cm)) : shelfCapacityCm;
+          const load = computeShelfLoadMetrics(s.loadBooks, effectiveCapacityCm, 28);
           const usedCm = round1(load.totalLoadMm / 10);
+          const catalogEstimatedLyingCm = round1(Math.max(0, load.estimatedTotalLoadCm - load.estimatedStandingCm));
+          const planInput: PlanningShelfRowInput = {
+            shelfNumber: s.shelfNumber,
+            shelfType,
+            widthCm: effectiveCapacityCm,
+            standingCm: unified ? Number(unified.standing_cm) : 0,
+            lyingCm: unified ? Number(unified.lying_cm) : 0,
+            measuredAt: unified?.measured_at ?? null,
+            catalogEstimatedStandingCm: load.estimatedStandingCm,
+            catalogEstimatedLyingCm,
+          };
+          planningRows.push(planInput);
+          const truth = resolveShelfEffectiveTruth(planInput);
+          const shelfFillPercent = truth.isMeasured
+            ? effectiveCapacityCm > 0
+              ? Math.min(999, Math.round((truth.effectiveStandingCm / effectiveCapacityCm) * 100))
+              : 0
+            : load.fillPercent;
+          const isOverloaded = truth.isMeasured
+            ? shelfType === "standard" && truth.effectiveStandingCm > effectiveCapacityCm + 0.1
+            : load.isOverloaded;
           return {
             shelfNumber: s.shelfNumber,
+            shelfType,
             booksCount: s.booksCount,
             standingBooksCount: load.standingCount,
             lyingTopCount: load.lyingTopCount,
             standingOccupiedMm: load.standingOccupiedMm,
             standingOccupiedCm: round1(load.standingOccupiedMm / 10),
             estimatedStandingCm: load.estimatedStandingCm,
-            standingFillPercent: load.standingFillPercent,
-            standingFreeCm: load.standingFreeCm,
+            standingFillPercent: truth.isMeasured ? shelfFillPercent : load.standingFillPercent,
+            standingFreeCm: truth.freeCm,
             totalThicknessMm: round1(load.totalLoadMm),
             totalThicknessCm: usedCm,
             estimatedUsedCm: load.estimatedTotalLoadCm,
-            estimatedCapacityCm: shelfCapacityCm,
-            isWidthMeasured,
-            freeCm: load.freeCm,
-            fillPercent: load.fillPercent,
-            isOverloaded: load.isOverloaded,
+            estimatedCapacityCm: effectiveCapacityCm,
+            widthCm: effectiveCapacityCm,
+            standingCm: truth.effectiveStandingCm,
+            lyingCm: truth.effectiveLyingCm,
+            occupiedCm: truth.effectiveOccupiedCm,
+            measuredAt: unified?.measured_at ?? null,
+            isMeasured: truth.isMeasured,
+            syncId: unified?.sync_id ?? null,
+            updatedAt: unified?.updated_at ?? null,
+            isWidthMeasured: isWidthMeasured || Boolean(unified && Math.abs(effectiveCapacityCm - capMetrics.usableWidthCm) >= 0.05),
+            freeCm: truth.freeCm,
+            fillPercent: shelfFillPercent,
+            isOverloaded,
             avgThicknessMm: s.knownThicknessCount > 0 ? round1(s.totalThicknessMm / s.knownThicknessCount) : null,
             knownThicknessCount: s.knownThicknessCount,
             missingThicknessCount: s.missingThicknessCount,
@@ -447,7 +531,10 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
 
       const footprintSqm = cab.width_cm && cab.depth_cm ? round2((cab.width_cm / 100) * (cab.depth_cm / 100)) : null;
       const realShelves = shelfRows.filter((s) => s.shelfNumber > 0);
-      const avgFillPercent = realShelves.length > 0 ? Math.round(realShelves.reduce((acc, s) => acc + s.fillPercent, 0) / realShelves.length) : 0;
+      const standardShelves = realShelves.filter((s) => s.shelfType === "standard");
+      const fillSource = standardShelves.length > 0 ? standardShelves : realShelves;
+      const avgFillPercent =
+        fillSource.length > 0 ? Math.round(fillSource.reduce((acc, s) => acc + s.fillPercent, 0) / fillSource.length) : 0;
 
       return {
         id: cab.id,
@@ -460,11 +547,14 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
         wall_thickness_cm: cab.wall_thickness_cm,
         shelf_thickness_cm: cab.shelf_thickness_cm,
         internal_dividers: cab.internal_dividers,
+        left_wall_mode: cab.left_wall_mode,
+        right_wall_mode: cab.right_wall_mode,
         effectiveWallCm: capMetrics.effectiveWallCm,
         effectiveShelfCm: capMetrics.effectiveShelfCm,
         effectiveHeightCm: capMetrics.effectiveHeightCm,
         usableWidthCm: capMetrics.usableWidthCm,
         usableShelfHeightCm: capMetrics.usableShelfHeightCm,
+        measuredShelvesCount: realShelves.filter((s) => s.isMeasured).length,
         footprintSqm,
         avgFillPercent,
         booksCount: cab.booksCount,
@@ -507,8 +597,12 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
         unassigned: {
           booksCount: unassignedBooks,
           totalThicknessCm: round1(unassignedThicknessMm / 10),
+          estimatedCm: round1(unassignedThicknessMm / 10 + unassignedMissingThickness * 2.8),
           missingThicknessCount: unassignedMissingThickness,
         },
+        planning: computeLibraryPlanningSummary(planningRows, {
+          unassignedBooksCm: round1(unassignedThicknessMm / 10 + unassignedMissingThickness * 2.8),
+        }),
         cabinets: cabinetReports,
       },
       books,

@@ -1,4 +1,4 @@
-export type MobileSyncEntity = "cabinet" | "borrower" | "book" | "loan";
+export type MobileSyncEntity = "cabinet" | "cabinet_shelf" | "borrower" | "book" | "loan";
 
 export const SMALL_ENTITY_RECONCILE_INTERVAL_MS = 12 * 60 * 60 * 1000;
 
@@ -7,6 +7,7 @@ export interface SyncCursorState {
   lastSyncAt: string | null;
   lastSmallReconcileAt?: string | null;
   hasCachedCabinets?: boolean;
+  hasCachedCabinetShelves?: boolean;
   hasCachedBooks?: boolean;
   hasCachedBorrowers?: boolean;
   hasCachedLoans?: boolean;
@@ -29,6 +30,7 @@ export function isSmallEntityReconcileDue(
 
 function hasCachedEntries(entity: MobileSyncEntity, state: SyncCursorState): boolean {
   if (entity === "cabinet") return Boolean(state.hasCachedCabinets);
+  if (entity === "cabinet_shelf") return Boolean(state.hasCachedCabinetShelves);
   if (entity === "book") return Boolean(state.hasCachedBooks);
   if (entity === "borrower") return Boolean(state.hasCachedBorrowers);
   return Boolean(state.hasCachedLoans);
@@ -67,7 +69,7 @@ export function resolveEntitySyncPlan(
     return { fullScan: true, cursor: "" };
   }
 
-  if (entity === "cabinet" && isSmallEntityReconcileDue(state.lastSmallReconcileAt, options?.nowMs)) {
+  if ((entity === "cabinet" || entity === "cabinet_shelf") && isSmallEntityReconcileDue(state.lastSmallReconcileAt, options?.nowMs)) {
     return { fullScan: true, cursor: "" };
   }
 

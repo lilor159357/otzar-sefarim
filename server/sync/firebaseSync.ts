@@ -39,6 +39,7 @@ import {
   normalizeAuthorsList,
   normalizeCategoriesList,
   normalizeTitlesList,
+  parseSideWallMode,
   resolveBookAuthors,
   resolveBookCategories,
   resolveBookTitles,
@@ -46,6 +47,11 @@ import {
   serializeCategoriesJson,
   serializeTitlesJson,
 } from "../../shared/torah/volumeAndCoverage.ts";
+import {
+  buildCabinetShelfSyncId,
+  normalizeShelfNumber,
+  parseShelfType,
+} from "../../shared/torah/shelfModel.ts";
 import type { DesktopStringsStore } from "../strings/stringsStore.ts";
 import type { StringOverrideRecord } from "../../shared/strings/engine.ts";
 import {
@@ -218,6 +224,12 @@ service cloud.firestore {
     }
 
     match /cabinets/{syncId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidSyncDoc();
+      allow delete: if isSignedIn();
+    }
+
+    match /cabinet_shelves/{syncId} {
       allow read: if isSignedIn();
       allow create, update: if isSignedIn() && isValidSyncDoc();
       allow delete: if isSignedIn();
@@ -863,8 +875,9 @@ export class OtzarFirebaseSyncService {
     this.unsubscribers.push(unsubRelay);
 
     // 2. Economical incremental listeners (only documents changed AFTER current cursor -> 0 idle reads)
-    const entities: Array<{ col: string; entity: "cabinet" | "book" | "borrower" | "loan" }> = [
+    const entities: Array<{ col: string; entity: "cabinet" | "cabinet_shelf" | "book" | "borrower" | "loan" }> = [
       { col: "cabinets", entity: "cabinet" },
+      { col: "cabinet_shelves", entity: "cabinet_shelf" },
       { col: "borrowers", entity: "borrower" },
       { col: "books", entity: "book" },
       { col: "loans", entity: "loan" },
@@ -1309,6 +1322,25 @@ export class OtzarFirebaseSyncService {
         }
       }
 
+      const cabShelves = this.db.all<{ id: number; cabinet_id: number; shelf_number: number; sync_id: string }>(
+        "SELECT cs.id, cs.cabinet_id, cs.shelf_number, cs.sync_id FROM cabinet_shelves cs WHERE cs.deleted_at IS NULL"
+      );
+      for (const cs of cabShelves) {
+        let sid = String(cs.sync_id || "").trim();
+        if (!sid) {
+          const parentCab = this.db.get<{ sync_id: string }>("SELECT sync_id FROM cabinets WHERE id = ?", cs.cabinet_id);
+          sid = buildCabinetShelfSyncId(String(parentCab?.sync_id || cs.cabinet_id), cs.shelf_number);
+          this.db.run("UPDATE cabinet_shelves SET sync_id = ? WHERE id = ?", sid, cs.id);
+        }
+        if (!pendingSet.has(`cabinet_shelf:${sid}`)) {
+          enqueueSyncOutbox(this.db, "cabinet_shelf", sid, "upsert", {
+            cabinet_id: cs.cabinet_id,
+            shelf_number: cs.shelf_number,
+          });
+          queued++;
+        }
+      }
+
       const borrowers = this.db.all<{ id: number; sync_id: string }>(
         "SELECT id, sync_id FROM borrowers WHERE deleted_at IS NULL"
       );
@@ -1589,7 +1621,7 @@ export class OtzarFirebaseSyncService {
     for (let round = 0; round < 200; round++) {
       const rows = this.db.all<{
         id: number;
-        entity_type: "book" | "cabinet" | "borrower" | "loan";
+        entity_type: "book" | "cabinet" | "cabinet_shelf" | "borrower" | "loan";
         sync_id: string;
         operation: "upsert" | "delete";
         payload_json: string;
@@ -1601,7 +1633,7 @@ export class OtzarFirebaseSyncService {
       const dedup = new Map<
         string,
         {
-          entity_type: "book" | "cabinet" | "borrower" | "loan";
+          entity_type: "book" | "cabinet" | "cabinet_shelf" | "borrower" | "loan";
           sync_id: string;
           operation: "upsert" | "delete";
           payload_json: string;
@@ -1621,6 +1653,8 @@ export class OtzarFirebaseSyncService {
         const colName =
           item.entity_type === "cabinet"
             ? "cabinets"
+            : item.entity_type === "cabinet_shelf"
+            ? "cabinet_shelves"
             : item.entity_type === "book"
             ? "books"
             : item.entity_type === "borrower"
@@ -1671,11 +1705,55 @@ export class OtzarFirebaseSyncService {
                 wall_thickness_cm: cab.wall_thickness_cm != null ? Number(cab.wall_thickness_cm) : null,
                 shelf_thickness_cm: cab.shelf_thickness_cm != null ? Number(cab.shelf_thickness_cm) : null,
                 internal_dividers: cab.internal_dividers != null ? Math.max(0, Math.round(Number(cab.internal_dividers))) : 0,
+                left_wall_mode: parseSideWallMode(cab.left_wall_mode),
+                right_wall_mode: parseSideWallMode(cab.right_wall_mode),
                 shelf_widths_json: String(cab.shelf_widths_json || "{}"),
                 rotation: Number(cab.rotation) || 0,
                 lock_position: cab.lock_position === true || Number(cab.lock_position) === 1 ? 1 : 0,
                 lock_dimensions: cab.lock_dimensions === true || Number(cab.lock_dimensions) === 1 ? 1 : 0,
                 updated_at: String(cab.updated_at || nowIso),
+                deleted_at: null,
+                source_device: this.deviceId,
+              },
+              { merge: true }
+            );
+          }
+          batchOps++;
+        } else if (item.entity_type === "cabinet_shelf") {
+          const cs = this.db.get<Record<string, unknown>>(
+            `SELECT cs.*, c.sync_id AS cabinet_sync_id, c.code AS cabinet_code
+             FROM cabinet_shelves cs
+             LEFT JOIN cabinets c ON cs.cabinet_id = c.id
+             WHERE cs.sync_id = ?`,
+            item.sync_id
+          );
+          if (!cs || cs.deleted_at) {
+            const delAt = String(cs?.deleted_at || nowIso);
+            batch.set(
+              ref,
+              {
+                sync_id: item.sync_id,
+                deleted_at: delAt,
+                updated_at: delAt,
+                source_device: this.deviceId,
+              },
+              { merge: true }
+            );
+          } else {
+            const cabSid = String(cs.cabinet_sync_id || "").trim();
+            batch.set(
+              ref,
+              {
+                sync_id: item.sync_id,
+                cabinet_sync_id: cabSid,
+                cabinet_code: String(cs.cabinet_code || ""),
+                shelf_number: normalizeShelfNumber(cs.shelf_number),
+                shelf_type: parseShelfType(cs.shelf_type),
+                width_cm: Math.max(1, Number(cs.width_cm) || 80),
+                standing_cm: Math.max(0, Number(cs.standing_cm) || 0),
+                lying_cm: Math.max(0, Number(cs.lying_cm) || 0),
+                measured_at: cs.measured_at ? String(cs.measured_at) : null,
+                updated_at: String(cs.updated_at || nowIso),
                 deleted_at: null,
                 source_device: this.deviceId,
               },
@@ -1825,8 +1903,9 @@ export class OtzarFirebaseSyncService {
     if (!this.firestore) return 0;
     let totalPulled = 0;
     const fullReconcile = Boolean(options?.fullReconcile);
-    const order: Array<{ col: string; entity: "cabinet" | "borrower" | "book" | "loan" }> = [
+    const order: Array<{ col: string; entity: "cabinet" | "cabinet_shelf" | "borrower" | "book" | "loan" }> = [
       { col: "cabinets", entity: "cabinet" },
+      { col: "cabinet_shelves", entity: "cabinet_shelf" },
       { col: "borrowers", entity: "borrower" },
       { col: "books", entity: "book" },
       { col: "loans", entity: "loan" },
@@ -1880,7 +1959,7 @@ export class OtzarFirebaseSyncService {
   }
 
   private applyRemoteDoc(
-    entity: "cabinet" | "borrower" | "book" | "loan",
+    entity: "cabinet" | "cabinet_shelf" | "borrower" | "book" | "loan",
     docId: string,
     data: Record<string, unknown>
   ): boolean {
@@ -1959,6 +2038,8 @@ export class OtzarFirebaseSyncService {
       const rShelfThick = hasShelfThick ? (data.shelf_thickness_cm != null && Number(data.shelf_thickness_cm) >= 0 ? Number(data.shelf_thickness_cm) : null) : (existing?.shelf_thickness_cm != null ? Number(existing.shelf_thickness_cm) : null);
       const hasDividers = "internal_dividers" in data;
       const rDividers = hasDividers ? (data.internal_dividers != null && Number(data.internal_dividers) >= 0 ? Math.min(20, Math.round(Number(data.internal_dividers))) : 0) : (existing?.internal_dividers != null ? Math.round(Number(existing.internal_dividers)) : 0);
+      const rLeftWallMode = "left_wall_mode" in data ? parseSideWallMode(data.left_wall_mode) : parseSideWallMode(existing?.left_wall_mode);
+      const rRightWallMode = "right_wall_mode" in data ? parseSideWallMode(data.right_wall_mode) : parseSideWallMode(existing?.right_wall_mode);
       const hasShelfWidths = "shelf_widths_json" in data && typeof data.shelf_widths_json === "string";
       const rShelfWidthsJson = hasShelfWidths ? String(data.shelf_widths_json || "{}") : String(existing?.shelf_widths_json || "{}");
       const hasLockPos = "lock_position" in data;
@@ -1969,7 +2050,7 @@ export class OtzarFirebaseSyncService {
       if (existing) {
         this.db.run(
           `UPDATE cabinets
-           SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = COALESCE(?, width_cm), depth_cm = COALESCE(?, depth_cm), height_cm = ?, wall_thickness_cm = ?, shelf_thickness_cm = ?, internal_dividers = ?, shelf_widths_json = ?, rotation = ?, lock_position = ?, lock_dimensions = ?, sync_id = ?, updated_at = ?, deleted_at = NULL
+           SET code = ?, main_subject = ?, shelves_count = ?, x = ?, y = ?, width = ?, height = ?, width_cm = COALESCE(?, width_cm), depth_cm = COALESCE(?, depth_cm), height_cm = ?, wall_thickness_cm = ?, shelf_thickness_cm = ?, internal_dividers = ?, left_wall_mode = ?, right_wall_mode = ?, shelf_widths_json = ?, rotation = ?, lock_position = ?, lock_dimensions = ?, sync_id = ?, updated_at = ?, deleted_at = NULL
            WHERE id = ?`,
           code,
           String(data.main_subject || ""),
@@ -1984,6 +2065,8 @@ export class OtzarFirebaseSyncService {
           rWallThick,
           rShelfThick,
           rDividers,
+          rLeftWallMode,
+          rRightWallMode,
           rShelfWidthsJson,
           Number(data.rotation) || 0,
           rLockPos,
@@ -1994,8 +2077,8 @@ export class OtzarFirebaseSyncService {
         );
       } else {
         this.db.run(
-          `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, shelf_widths_json, rotation, lock_position, lock_dimensions, sync_id, updated_at, deleted_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+          `INSERT INTO cabinets (code, main_subject, shelves_count, x, y, width, height, width_cm, depth_cm, height_cm, wall_thickness_cm, shelf_thickness_cm, internal_dividers, left_wall_mode, right_wall_mode, shelf_widths_json, rotation, lock_position, lock_dimensions, sync_id, updated_at, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
           code,
           String(data.main_subject || ""),
           Math.max(1, Number(data.shelves_count) || 5),
@@ -2009,6 +2092,8 @@ export class OtzarFirebaseSyncService {
           rWallThick,
           rShelfThick,
           rDividers,
+          rLeftWallMode,
+          rRightWallMode,
           rShelfWidthsJson,
           Number(data.rotation) || 0,
           rLockPos,
@@ -2017,6 +2102,82 @@ export class OtzarFirebaseSyncService {
           remoteUpdated
         );
       }
+      return true;
+    }
+
+    if (entity === "cabinet_shelf") {
+      let cabRow: { id: number; sync_id: string | null } | undefined;
+      const cabSyncId = String(data.cabinet_sync_id || "").trim();
+      const cabCode = String(data.cabinet_code || "").trim();
+      if (cabSyncId) {
+        cabRow = this.db.get<{ id: number; sync_id: string | null }>(
+          "SELECT id, sync_id FROM cabinets WHERE sync_id = ? AND deleted_at IS NULL",
+          cabSyncId
+        );
+      }
+      if (!cabRow && cabCode) {
+        cabRow = this.db.get<{ id: number; sync_id: string | null }>(
+          "SELECT id, sync_id FROM cabinets WHERE code = ? AND deleted_at IS NULL LIMIT 1",
+          cabCode
+        );
+      }
+      const shelfNum = normalizeShelfNumber(data.shelf_number);
+      let existing = this.db.get<Record<string, unknown>>(
+        "SELECT * FROM cabinet_shelves WHERE sync_id = ?",
+        syncId
+      );
+      if (!existing && cabRow) {
+        existing = this.db.get<Record<string, unknown>>(
+          "SELECT * FROM cabinet_shelves WHERE cabinet_id = ? AND shelf_number = ?",
+          cabRow.id,
+          shelfNum
+        );
+      }
+      if (existing && String(existing.updated_at || "") >= remoteUpdated) {
+        return false;
+      }
+      if (deletedAt) {
+        if (existing) {
+          this.db.run(
+            "UPDATE cabinet_shelves SET deleted_at = ?, updated_at = ?, sync_id = ? WHERE id = ?",
+            deletedAt,
+            remoteUpdated,
+            syncId,
+            existing.id as number
+          );
+          return true;
+        }
+        return false;
+      }
+      if (!cabRow) return false;
+      const shelfType = parseShelfType(data.shelf_type);
+      const widthCm = Math.max(1, Number(data.width_cm) || 80);
+      const standingCm = Math.max(0, Number(data.standing_cm) || 0);
+      const lyingCm = Math.max(0, Number(data.lying_cm) || 0);
+      const measuredAt = data.measured_at ? String(data.measured_at) : null;
+      this.db.run(
+        `INSERT INTO cabinet_shelves (
+          cabinet_id, shelf_number, shelf_type, width_cm, standing_cm, lying_cm, measured_at, sync_id, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+        ON CONFLICT(cabinet_id, shelf_number) DO UPDATE SET
+          shelf_type = excluded.shelf_type,
+          width_cm = excluded.width_cm,
+          standing_cm = excluded.standing_cm,
+          lying_cm = excluded.lying_cm,
+          measured_at = excluded.measured_at,
+          sync_id = excluded.sync_id,
+          updated_at = excluded.updated_at,
+          deleted_at = NULL`,
+        cabRow.id,
+        shelfNum,
+        shelfType,
+        widthCm,
+        standingCm,
+        lyingCm,
+        measuredAt,
+        syncId,
+        remoteUpdated
+      );
       return true;
     }
 

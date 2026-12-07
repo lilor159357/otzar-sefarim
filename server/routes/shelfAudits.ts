@@ -9,9 +9,11 @@ import {
   computeCabinetCapacityMetrics,
   getEffectiveShelfWidthCm,
   parseShelfWidthsJson,
+  parseSideWallMode,
   serializeShelfWidthsJson,
   type CabinetCapacityDefaults,
 } from "../../shared/torah/cabinetCapacity.ts";
+import { upsertUnifiedShelfInDb } from "../db/cabinetShelvesRepo.ts";
 import {
   applyAuditItemsAndPendingCreationsTx,
   buildMergedLiveShelfBooks,
@@ -61,7 +63,9 @@ export function registerShelfAuditRoutes(
       `SELECT sa.*, c.code AS cab_code, c.main_subject AS cab_subject, c.shelves_count AS cab_shelves_count,
               c.width_cm AS cab_width_cm, c.height_cm AS cab_height_cm,
               c.wall_thickness_cm AS cab_wall_thickness_cm, c.shelf_thickness_cm AS cab_shelf_thickness_cm,
-              c.internal_dividers AS cab_internal_dividers, c.shelf_widths_json AS cab_shelf_widths_json
+              c.internal_dividers AS cab_internal_dividers,
+              c.left_wall_mode AS cab_left_wall_mode, c.right_wall_mode AS cab_right_wall_mode,
+              c.shelf_widths_json AS cab_shelf_widths_json
        FROM shelf_audits sa
        LEFT JOIN cabinets c ON sa.cabinet_id = c.id AND c.deleted_at IS NULL
        ORDER BY CASE sa.status WHEN 'pending' THEN 0 WHEN 'calibrated' THEN 1 ELSE 2 END, sa.created_at DESC`
@@ -77,6 +81,8 @@ export function registerShelfAuditRoutes(
             wall_thickness_cm: r.cab_wall_thickness_cm,
             shelf_thickness_cm: r.cab_shelf_thickness_cm,
             internal_dividers: r.cab_internal_dividers,
+            left_wall_mode: parseSideWallMode(r.cab_left_wall_mode),
+            right_wall_mode: parseSideWallMode(r.cab_right_wall_mode),
             shelf_widths_json: r.cab_shelf_widths_json,
           }
         : null;
@@ -505,6 +511,50 @@ export function registerShelfAuditRoutes(
         now,
         id
       );
+
+      if (markCalibrated && cabId) {
+        const shelfBooks = db.all<{ thickness_mm: number | null; placement_orientation: string | null }>(
+          "SELECT thickness_mm, placement_orientation FROM books WHERE cabinet_id = ? AND shelf_number = ? AND deleted_at IS NULL",
+          cabId,
+          shelfNum
+        );
+        const bodyStandingRaw = Number(req.body?.standingCm);
+        let standingCm = 0;
+        if (Number.isFinite(bodyStandingRaw) && bodyStandingRaw >= 0) {
+          standingCm = Math.round(bodyStandingRaw * 10) / 10;
+        } else {
+          const sumStandingMm = shelfBooks
+            .filter((b) => b.placement_orientation !== "lying_top" && b.thickness_mm != null && Number(b.thickness_mm) > 0)
+            .reduce((acc, b) => acc + Number(b.thickness_mm), 0);
+          standingCm = Math.round((sumStandingMm / 10) * 10) / 10;
+        }
+
+        const bodyLyingRaw = Number(req.body?.lyingCm);
+        const calLyingMm = Number(calibration?.lyingStackMm);
+        let lyingCm = 0;
+        if (Number.isFinite(bodyLyingRaw) && bodyLyingRaw >= 0) {
+          lyingCm = Math.round(bodyLyingRaw * 10) / 10;
+        } else if (Number.isFinite(calLyingMm) && calLyingMm > 0) {
+          lyingCm = Math.round((calLyingMm / 10) * 10) / 10;
+        } else {
+          const sumLyingMm = shelfBooks
+            .filter((b) => b.placement_orientation === "lying_top" && b.thickness_mm != null && Number(b.thickness_mm) > 0)
+            .reduce((acc, b) => acc + Number(b.thickness_mm), 0);
+          lyingCm = Math.round((sumLyingMm / 10) * 10) / 10;
+        }
+
+        upsertUnifiedShelfInDb(db, {
+          cabinetId: cabId,
+          shelfNumber: shelfNum,
+          shelfType: "standard",
+          widthCm: approvedWidthCm ?? undefined,
+          standingCm,
+          lyingCm,
+          measuredAt: now,
+          updatedAt: now,
+          syncWidthToCabinetJson: false,
+        });
+      }
     });
 
     notifyLocalMutation();

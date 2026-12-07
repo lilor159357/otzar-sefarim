@@ -2,7 +2,8 @@ import React from "react";
 import { AlertTriangle, ArrowLeftRight, Copy, Lock, Plus, RotateCw, Trash2, Unlock } from "lucide-react";
 import type { StringsTranslateFn } from "../../../../shared/strings/engine.ts";
 import type { CabinetRow, ShelvingReport } from "../../types.ts";
-import { computeCabinetCapacityMetrics, type CabinetCapacityDefaults } from "../../lib/torahUtils.ts";
+import { computeCabinetCapacityMetrics, parseSideWallMode, type CabinetCapacityDefaults } from "../../lib/torahUtils.ts";
+import { SideWallModeSelector } from "./SideWallModeSelector.tsx";
 import type { SelectedMeasurements } from "./mapGeometryUtils.ts";
 
 export interface DistInputsState {
@@ -338,6 +339,8 @@ export const CabinetInspectorPanel: React.FC<CabinetInspectorPanelProps> = ({
             {/* Structural Wall/Shelf Thickness, Optional Height & Dividers */}
             {(() => {
               const effWidthCm = Number(selectedCab.width_cm) > 0 ? Number(selectedCab.width_cm) : Math.round((selectedCab.width / pxPerCm) * 10) / 10;
+              const leftWallMode = parseSideWallMode(selectedCab.left_wall_mode);
+              const rightWallMode = parseSideWallMode(selectedCab.right_wall_mode);
               const liveMetrics = computeCabinetCapacityMetrics({
                 width_cm: effWidthCm,
                 height_cm: selectedCab.height_cm,
@@ -345,6 +348,8 @@ export const CabinetInspectorPanel: React.FC<CabinetInspectorPanelProps> = ({
                 wall_thickness_cm: selectedCab.wall_thickness_cm,
                 shelf_thickness_cm: selectedCab.shelf_thickness_cm,
                 internal_dividers: selectedCab.internal_dividers,
+                left_wall_mode: leftWallMode,
+                right_wall_mode: rightWallMode,
               }, thicknessDefaults);
               const defWallLabel = thicknessDefaults?.default_wall_thickness_cm ?? 2;
               const defShelfLabel = thicknessDefaults?.default_shelf_thickness_cm ?? 2;
@@ -373,9 +378,16 @@ export const CabinetInspectorPanel: React.FC<CabinetInspectorPanelProps> = ({
                       <input id="map-sel-dividers" type="number" min={0} max={20} disabled={selectedDimLocked} readOnly={selectedDimLocked} value={cabDividersInput} onFocus={() => { editingCabFieldRef.current = "dividers"; }} onChange={(e) => setCabDividersInput(e.target.value)} onBlur={() => { editingCabFieldRef.current = null; if (selectedDimLocked) return; const p = Math.round(Number(cabDividersInput)); const safe = Number.isFinite(p) && p >= 0 ? Math.min(20, p) : 0; setCabDividersInput(String(safe)); updateSelectedField({ internal_dividers: safe }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className={`w-full px-2.5 py-1 text-xs rounded-lg border border-[var(--otzar-border-muted)] tabular-nums ${selectedDimLocked ? "bg-[var(--otzar-surface-alt)] opacity-60 cursor-not-allowed" : "bg-[var(--otzar-bg)]"}`} />
                     </div>
                   </div>
-                  <div className="text-[11px] text-[var(--otzar-text-muted)] tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span>רוחב מדף נטו: <strong className="text-[var(--otzar-text)]">{liveMetrics.usableWidthCm} ס״מ</strong></span>
-                    <span aria-hidden="true">·</span>
+                  <SideWallModeSelector
+                    leftWallMode={selectedCab.left_wall_mode}
+                    rightWallMode={selectedCab.right_wall_mode}
+                    netInternalWidthCm={liveMetrics.usableWidthCm}
+                    disabled={selectedDimLocked}
+                    onChangeLeft={(mode) => updateSelectedField({ left_wall_mode: mode })}
+                    onChangeRight={(mode) => updateSelectedField({ right_wall_mode: mode })}
+                    t={t}
+                  />
+                  <div className="text-[11px] text-[var(--otzar-text-muted)] tabular-nums">
                     <span>גובה פנוי למדף: <strong className="text-[var(--otzar-text)]">{liveMetrics.usableShelfHeightCm != null ? `${liveMetrics.usableShelfHeightCm} ס״מ` : "גובה לא הוגדר"}</strong></span>
                   </div>
                 </div>

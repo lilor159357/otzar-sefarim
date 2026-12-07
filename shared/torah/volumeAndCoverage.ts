@@ -110,6 +110,11 @@ export {
 } from "./multiFieldNormalizers.ts";
 
 export {
+  parseSideWallMode,
+  getSideWallFactor,
+  getCabinetWallSidesGeometry,
+  type SideWallMode,
+  type WallCardinalEdge,
   computeCabinetCapacityMetrics,
   parseShelfWidthsJson,
   serializeShelfWidthsJson,

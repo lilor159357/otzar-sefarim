@@ -1,3 +1,7 @@
+import type { SideWallMode } from "../../shared/torah/cabinetCapacity.ts";
+import type { LibraryPlanningSummary } from "../../shared/torah/libraryPlanning.ts";
+import type { ShelfType } from "../../shared/torah/shelfModel.ts";
+
 export type ModuleKey = "search" | "circulation" | "catalog" | "labels" | "admin";
 
 export interface MapEntrance {
@@ -57,6 +61,8 @@ export interface CabinetRow {
   shelf_thickness_cm?: number | null;
   height_cm?: number | null;
   internal_dividers?: number | null;
+  left_wall_mode?: SideWallMode | null;
+  right_wall_mode?: SideWallMode | null;
   shelf_widths_json?: string | null;
   rotation: number;
   lock_position?: number | boolean | null;
@@ -288,6 +294,7 @@ export interface AiPoolKeyStatus {
 
 export interface ShelvingShelfReport {
   shelfNumber: number;
+  shelfType?: ShelfType;
   booksCount: number;
   standingBooksCount?: number;
   lyingTopCount?: number;
@@ -300,6 +307,14 @@ export interface ShelvingShelfReport {
   totalThicknessCm: number;
   estimatedUsedCm?: number;
   estimatedCapacityCm?: number | null;
+  widthCm?: number;
+  standingCm?: number;
+  lyingCm?: number;
+  occupiedCm?: number;
+  measuredAt?: string | null;
+  isMeasured?: boolean;
+  syncId?: string | null;
+  updatedAt?: string | null;
   isWidthMeasured?: boolean;
   freeCm?: number;
   fillPercent?: number | null;
@@ -321,11 +336,14 @@ export interface ShelvingCabinetReport {
   shelf_thickness_cm?: number | null;
   height_cm?: number | null;
   internal_dividers?: number | null;
+  left_wall_mode?: SideWallMode;
+  right_wall_mode?: SideWallMode;
   effectiveWallCm?: number;
   effectiveShelfCm?: number;
   effectiveHeightCm?: number | null;
   usableWidthCm?: number;
   usableShelfHeightCm?: number | null;
+  measuredShelvesCount?: number;
   footprintSqm?: number | null;
   booksCount: number;
   totalThicknessMm: number;
@@ -361,8 +379,10 @@ export interface ShelvingReport {
   unassigned: {
     booksCount: number;
     totalThicknessCm: number;
+    estimatedCm?: number;
     missingThicknessCount: number;
   };
+  planning?: LibraryPlanningSummary;
   cabinets: ShelvingCabinetReport[];
 }
 

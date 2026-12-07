@@ -1,6 +1,7 @@
 import React from "react";
 import { Lock } from "lucide-react";
 import type { StringsTranslateFn } from "../../../../shared/strings/engine.ts";
+import { parseSideWallMode } from "../../../../shared/torah/cabinetCapacity.ts";
 import type { CabinetRow, MapEntrance } from "../../types.ts";
 import { EntranceMarker } from "../LibraryMap2D.tsx";
 import {
@@ -90,9 +91,13 @@ export const MapCanvasStage: React.FC<MapCanvasStageProps> = ({
                 : dimLocked
                   ? t("map.dimensionsLocked")
                   : "";
+          const leftWallMode = parseSideWallMode(cab.left_wall_mode);
+          const rightWallMode = parseSideWallMode(cab.right_wall_mode);
           const cx = cab.x + cab.width / 2;
           const cy = cab.y + cab.height / 2;
           const transform = cab.rotation ? `rotate(${cab.rotation} ${cx} ${cy})` : undefined;
+          const counterRotateAt = (px: number, py: number) =>
+            cab.rotation ? `rotate(${-cab.rotation} ${px} ${py})` : undefined;
           const lockBoxSize = Math.max(12, Math.min(18, Math.min(cab.width, cab.height) * 0.45));
           const lockBoxX = cab.x + cab.width - lockBoxSize - 3;
           const lockBoxY = cab.y + 3;
@@ -115,6 +120,84 @@ export const MapCanvasStage: React.FC<MapCanvasStageProps> = ({
                   stroke={isOverlapping ? "#dc2626" : isSel ? "var(--otzar-accent-hover)" : "var(--otzar-text-muted)"}
                   strokeWidth={isOverlapping || isSel ? "2.5" : "1.5"}
                 />
+                {/* Rotated Front & Shared/None Side-Wall Indicators (bottom = front at 0°) */}
+                <g transform={transform} className="pointer-events-none">
+                  {leftWallMode !== "full" && (
+                    <line
+                      x1={cab.x + 1}
+                      y1={cab.y + 4}
+                      x2={cab.x + 1}
+                      y2={cab.y + cab.height - 4}
+                      stroke={leftWallMode === "shared" ? "#06b6d4" : "#a855f7"}
+                      strokeWidth="3.2"
+                      strokeDasharray={leftWallMode === "shared" ? "5 3" : "2 3"}
+                    />
+                  )}
+                  {rightWallMode !== "full" && (
+                    <line
+                      x1={cab.x + cab.width - 1}
+                      y1={cab.y + 4}
+                      x2={cab.x + cab.width - 1}
+                      y2={cab.y + cab.height - 4}
+                      stroke={rightWallMode === "shared" ? "#f59e0b" : "#a855f7"}
+                      strokeWidth="3.2"
+                      strokeDasharray={rightWallMode === "shared" ? "5 3" : "2 3"}
+                    />
+                  )}
+                  {isSel && (
+                    <>
+                      {/* Front edge highlight (local bottom edge) */}
+                      <line
+                        x1={cab.x + 6}
+                        y1={cab.y + cab.height - 1.5}
+                        x2={cab.x + cab.width - 6}
+                        y2={cab.y + cab.height - 1.5}
+                        stroke="#fde68a"
+                        strokeWidth="3.5"
+                        strokeLinecap="round"
+                      />
+                      {cab.height >= 36 && cab.width >= 48 && (
+                        <text
+                          x={cx}
+                          y={cab.y + cab.height - 6}
+                          transform={counterRotateAt(cx, cab.y + cab.height - 6)}
+                          textAnchor="middle"
+                          fontSize="8.5"
+                          fontWeight="800"
+                          fill="#fef3c7"
+                        >
+                          חזית
+                        </text>
+                      )}
+                      {cab.width >= 54 && cab.height >= 28 && (
+                        <>
+                          <text
+                            x={cab.x + 9}
+                            y={cy + 3}
+                            transform={counterRotateAt(cab.x + 9, cy + 3)}
+                            textAnchor="middle"
+                            fontSize="8.5"
+                            fontWeight="800"
+                            fill={leftWallMode === "full" ? "#e0f2fe" : "#67e8f9"}
+                          >
+                            ש׳
+                          </text>
+                          <text
+                            x={cab.x + cab.width - 9}
+                            y={cy + 3}
+                            transform={counterRotateAt(cab.x + cab.width - 9, cy + 3)}
+                            textAnchor="middle"
+                            fontSize="8.5"
+                            fontWeight="800"
+                            fill={rightWallMode === "full" ? "#e0f2fe" : "#fcd34d"}
+                          >
+                            י׳
+                          </text>
+                        </>
+                      )}
+                    </>
+                  )}
+                </g>
                 <text
                   x={cx}
                   y={cy - 4}

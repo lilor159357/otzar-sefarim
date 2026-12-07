@@ -951,6 +951,14 @@ export const ShelfCalibrationModal: React.FC<ShelfCalibrationModalProps> = ({
           calibration: calPayload,
           updates,
           approvedWidthCm: Number.isFinite(approvedVal) && approvedVal > 0 ? approvedVal : undefined,
+          standingCm:
+            scaleMetrics.activeStandingMm > 0
+              ? Math.round((scaleMetrics.activeStandingMm / 10) * 10) / 10
+              : undefined,
+          lyingCm:
+            scaleMetrics.lyingStackMm != null
+              ? Math.round((scaleMetrics.lyingStackMm / 10) * 10) / 10
+              : undefined,
           markCalibrated: true,
           applyPendingAuditChanges: true,
         }),

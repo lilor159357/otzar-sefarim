@@ -8,6 +8,46 @@ export interface CabinetCapacityDefaults {
   default_cabinet_height_cm?: number | null;
 }
 
+export type SideWallMode = "full" | "shared" | "none";
+export type WallCardinalEdge = "bottom" | "left" | "top" | "right";
+
+export function parseSideWallMode(raw?: unknown): SideWallMode {
+  if (raw === "shared") return "shared";
+  if (raw === "none") return "none";
+  return "full";
+}
+
+export function getSideWallFactor(mode?: unknown): number {
+  const parsed = parseSideWallMode(mode);
+  if (parsed === "none") return 0;
+  if (parsed === "shared") return 0.5;
+  return 1;
+}
+
+/**
+ * Cabinet local orientation at rotation=0 deg:
+ * front = bottom edge (y + height), back = top edge (y),
+ * left wall = left edge (x), right wall = right edge (x + width) when facing front.
+ */
+export function getCabinetWallSidesGeometry(rotationDeg?: number | null): {
+  front: WallCardinalEdge;
+  back: WallCardinalEdge;
+  left: WallCardinalEdge;
+  right: WallCardinalEdge;
+} {
+  const normalized = ((Math.round((Number(rotationDeg) || 0) / 90) * 90) % 360 + 360) % 360;
+  if (normalized === 90) {
+    return { front: "left", back: "right", left: "top", right: "bottom" };
+  }
+  if (normalized === 180) {
+    return { front: "top", back: "bottom", left: "right", right: "left" };
+  }
+  if (normalized === 270) {
+    return { front: "right", back: "left", left: "bottom", right: "top" };
+  }
+  return { front: "bottom", back: "top", left: "left", right: "right" };
+}
+
 export interface CabinetCapacityInput {
   width_cm?: number | null;
   height_cm?: number | null;
@@ -15,6 +55,8 @@ export interface CabinetCapacityInput {
   wall_thickness_cm?: number | null;
   shelf_thickness_cm?: number | null;
   internal_dividers?: number | null;
+  left_wall_mode?: SideWallMode | string | null;
+  right_wall_mode?: SideWallMode | string | null;
 }
 
 export interface CabinetCapacityMetrics {
@@ -22,6 +64,9 @@ export interface CabinetCapacityMetrics {
   effectiveShelfCm: number;
   effectiveHeightCm: number | null;
   dividersCount: number;
+  leftWallMode: SideWallMode;
+  rightWallMode: SideWallMode;
+  sideWallTotalUnits: number;
   usableWidthCm: number;
   usableShelfHeightCm: number | null;
 }
@@ -62,11 +107,14 @@ export function computeCabinetCapacityMetrics(
 
   const dividersCount = Math.max(0, Math.floor(Number(cab.internal_dividers) || 0));
   const shelvesCount = Math.max(1, Math.floor(Number(cab.shelves_count) || 5));
+  const leftWallMode = parseSideWallMode(cab.left_wall_mode);
+  const rightWallMode = parseSideWallMode(cab.right_wall_mode);
+  const sideWallTotalUnits = getSideWallFactor(leftWallMode) + getSideWallFactor(rightWallMode);
 
   const cabWidth = cab.width_cm != null ? Number(cab.width_cm) : Number.NaN;
   const usableWidthCm =
     Number.isFinite(cabWidth) && cabWidth > 0
-      ? Math.max(10, round1(cabWidth - (2 + dividersCount) * effectiveWallCm))
+      ? Math.max(10, round1(cabWidth - (sideWallTotalUnits + dividersCount) * effectiveWallCm))
       : 116;
 
   const usableShelfHeightCm =
@@ -79,6 +127,9 @@ export function computeCabinetCapacityMetrics(
     effectiveShelfCm,
     effectiveHeightCm,
     dividersCount,
+    leftWallMode,
+    rightWallMode,
+    sideWallTotalUnits,
     usableWidthCm,
     usableShelfHeightCm,
   };

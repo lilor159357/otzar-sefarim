@@ -29,5 +29,6 @@ electron_install.log
 *.log
 logs/
 *.bak
+.backups/
 .DS_Store
 Thumbs.db

@@ -8,6 +8,7 @@ import { initSchemaAndSeed } from "./db/schema.ts";
 import { runStartupMigrations } from "./db/startupMigrations.ts";
 import { registerHealthAndSettingsRoutes } from "./routes/healthAndSettings.ts";
 import { registerCabinetRoutes } from "./routes/cabinets.ts";
+import { registerCabinetShelvesRoutes } from "./routes/cabinetShelves.ts";
 import { registerBookSetRoutes } from "./routes/bookSets.ts";
 import { registerBookRoutes } from "./routes/books.ts";
 import { registerCirculationRoutes } from "./routes/circulation.ts";
@@ -149,6 +150,7 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
 
   // Cabinets (/api/cabinets/layout/batch strictly before /api/cabinets/:id)
   registerCabinetRoutes(app, db, stringsStore.t);
+  registerCabinetShelvesRoutes(app, db, notifyLocalMutation);
 
   // Specific /api/books/* set & bulk routes strictly BEFORE parameterized /api/books/:barcode
   registerBookSetRoutes(app, db, notifyLocalMutation, () => syncService);

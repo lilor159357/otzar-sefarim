@@ -33,7 +33,7 @@ export function newSyncId(): string {
 
 export function enqueueSyncOutbox(
   db: DbClient,
-  entityType: "book" | "cabinet" | "borrower" | "loan",
+  entityType: "book" | "cabinet" | "cabinet_shelf" | "borrower" | "loan",
   syncId: string,
   operation: "upsert" | "delete",
   payload: Record<string, unknown> = {}
@@ -94,6 +94,8 @@ export function initSchemaAndSeed(db: DbClient): void {
       height_cm REAL,
       internal_dividers INTEGER NOT NULL DEFAULT 0,
       shelf_widths_json TEXT NOT NULL DEFAULT '{}',
+      left_wall_mode TEXT NOT NULL DEFAULT 'full',
+      right_wall_mode TEXT NOT NULL DEFAULT 'full',
       rotation REAL NOT NULL DEFAULT 0,
       lock_position INTEGER NOT NULL DEFAULT 0,
       lock_dimensions INTEGER NOT NULL DEFAULT 0,
@@ -240,6 +242,23 @@ export function initSchemaAndSeed(db: DbClient): void {
 
     CREATE UNIQUE INDEX IF NOT EXISTS idx_shelf_audits_relay_id ON shelf_audits(source_relay_id);
     CREATE INDEX IF NOT EXISTS idx_shelf_audits_status ON shelf_audits(status, created_at);
+
+    CREATE TABLE IF NOT EXISTS cabinet_shelves (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      cabinet_id INTEGER NOT NULL REFERENCES cabinets(id) ON DELETE CASCADE,
+      shelf_number INTEGER NOT NULL,
+      shelf_type TEXT NOT NULL DEFAULT 'standard' CHECK (shelf_type IN ('standard', 'overflow')),
+      width_cm REAL NOT NULL DEFAULT 116,
+      standing_cm REAL NOT NULL DEFAULT 0,
+      lying_cm REAL NOT NULL DEFAULT 0,
+      measured_at TEXT,
+      sync_id TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL DEFAULT '',
+      deleted_at TEXT,
+      UNIQUE(cabinet_id, shelf_number)
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_cabinet_shelves_sync_id ON cabinet_shelves(sync_id);
+    CREATE INDEX IF NOT EXISTS idx_cabinet_shelves_cab ON cabinet_shelves(cabinet_id, shelf_number);
   `);
 
   // Safe idempotent migrations for existing databases
@@ -274,6 +293,8 @@ export function initSchemaAndSeed(db: DbClient): void {
   ensureColumn(db, "cabinets", "height_cm", "REAL");
   ensureColumn(db, "cabinets", "internal_dividers", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "cabinets", "shelf_widths_json", "TEXT NOT NULL DEFAULT '{}'");
+  ensureColumn(db, "cabinets", "left_wall_mode", "TEXT NOT NULL DEFAULT 'full'");
+  ensureColumn(db, "cabinets", "right_wall_mode", "TEXT NOT NULL DEFAULT 'full'");
   ensureColumn(db, "books", "thickness_source", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "books", "placement_orientation", "TEXT NOT NULL DEFAULT 'standing'");
   ensureColumn(db, "cabinets", "lock_position", "INTEGER NOT NULL DEFAULT 0");

@@ -434,6 +434,8 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
           delete safePatch.wall_thickness_cm;
           delete safePatch.shelf_thickness_cm;
           delete safePatch.internal_dividers;
+          delete safePatch.left_wall_mode;
+          delete safePatch.right_wall_mode;
           delete safePatch.shelves_count;
         }
         const merged = { ...c, ...safePatch };
