@@ -15,10 +15,22 @@ import { FIRESTORE_RULES_TEMPLATE } from "../server/sync/firebaseSync.ts";
 import { fallbackT } from "../shared/strings/engine.ts";
 import {
   computeCabinetCapacityMetrics,
+  computeSharedWallOverlapBetweenEdgesCm,
   getCabinetWallSidesGeometry,
   getEffectiveShelfWidthCm,
+  getSharedWallPairOverlapDirections,
   parseSideWallMode,
 } from "../shared/torah/cabinetCapacity.ts";
+import {
+  analyzeCabinetPairOverlap,
+  applyMagneticSnap,
+  collectSharedOverlapSeams,
+  computeSelectedMeasurements,
+  getCabBounds,
+  getRoomBounds,
+  resolveNonOverlappingMove,
+} from "../client/src/components/map/mapGeometryUtils.ts";
+import type { CabinetRow } from "../client/src/types.ts";
 import {
   buildCabinetShelfSyncId,
   buildResetShelfPayload,
@@ -44,14 +56,14 @@ describe("Cabinet side walls and rotated orientation geometry", () => {
     assert.equal(fullBoth.rightWallMode, "full");
     assert.equal(fullBoth.usableWidthCm, 116);
 
-    // Full + shared (end unit next to shared center partition): 120 - 1.5*2 = 117
+    // Full + shared (full outer measurement includes shared partition): 120 - 2*2 = 116
     const fullShared = computeCabinetCapacityMetrics(
       { width_cm: 120, wall_thickness_cm: 2, left_wall_mode: "full", right_wall_mode: "shared" },
       {}
     );
-    assert.equal(fullShared.usableWidthCm, 117);
+    assert.equal(fullShared.usableWidthCm, 116);
 
-    // Shared + shared with 1 divider: 120 - (1 + 1) * 2 = 116
+    // Shared + shared with 1 divider: 120 - (2 + 1) * 2 = 114
     const sharedBothDiv = computeCabinetCapacityMetrics(
       {
         width_cm: 120,
@@ -62,7 +74,20 @@ describe("Cabinet side walls and rotated orientation geometry", () => {
       },
       {}
     );
-    assert.equal(sharedBothDiv.usableWidthCm, 116);
+    assert.equal(sharedBothDiv.usableWidthCm, 114);
+
+    // Real field measurement: 60.9 cm cabinet with 1.78 cm wall thickness -> 60.9 - 1.78 - 1.78 = 57.34 cm
+    const fieldMeasured = computeCabinetCapacityMetrics(
+      {
+        width_cm: 60.9,
+        wall_thickness_cm: 1.78,
+        left_wall_mode: "shared",
+        right_wall_mode: "shared",
+      },
+      {}
+    );
+    assert.equal(fieldMeasured.effectiveWallCm, 1.78);
+    assert.equal(fieldMeasured.usableWidthCm, 57.34);
 
     // None + none: 120 - 0 = 120
     const noneBoth = computeCabinetCapacityMetrics(
@@ -108,8 +133,76 @@ describe("Cabinet side walls and rotated orientation geometry", () => {
       right_wall_mode: "shared",
       shelf_widths_json: "{}",
     }, 1, {});
-    // 100 - 0.5*2 = 99
-    assert.deepEqual(eff, { widthCm: 99, isMeasured: false });
+    // 100 - 1.0*2 = 98
+    assert.deepEqual(eff, { widthCm: 98, isMeasured: false });
+  });
+
+  it("computes 2D map shared-wall overlap across combinations and cabinet rotations", () => {
+    const makeMapCab = (partial: Partial<CabinetRow> & { id: number; code: string }): CabinetRow => ({
+      main_subject: "",
+      shelves_count: 5,
+      x: 50,
+      y: 100,
+      width: 60.9,
+      height: 35,
+      width_cm: 60.9,
+      depth_cm: 35,
+      wall_thickness_cm: 1.78,
+      rotation: 0,
+      ...partial,
+    });
+    const room = getRoomBounds(800, 600);
+    const ctx = { pxPerCm: 1 };
+
+    // 1) shared + shared: 1.78 cm overlap -> two 60.9 cm cabinets occupy ~120.02 cm
+    const leftShared = makeMapCab({ id: 1, code: "א-1", x: 50, y: 100, left_wall_mode: "full", right_wall_mode: "shared" });
+    const rightSharedNear = makeMapCab({ id: 2, code: "א-2", x: 113, y: 100, left_wall_mode: "shared", right_wall_mode: "full" });
+    const dirsSS = getSharedWallPairOverlapDirections(rightSharedNear, leftShared, 1);
+    assert.equal(dirsSS.rightOfOtherCm, 1.78);
+    const snappedSS = applyMagneticSnap(rightSharedNear, [leftShared], room, ctx);
+    assert.ok(Math.abs(snappedSS.x - (50 + 60.9 - 1.78)) < 0.15);
+    const placedRight = { ...rightSharedNear, x: snappedSS.x, y: snappedSS.y };
+    const resolvedSS = resolveNonOverlappingMove(placedRight, rightSharedNear, [leftShared], room, ctx);
+    assert.ok(Math.abs(resolvedSS.x - snappedSS.x) < 0.01);
+    const pairSS = analyzeCabinetPairOverlap(leftShared, placedRight, ctx);
+    assert.equal(pairSS.isAllowedSharedOverlap, true);
+    assert.equal(pairSS.excessArea, 0);
+    const totalSpanCm = getCabBounds(placedRight).right - getCabBounds(leftShared).left;
+    assert.ok(totalSpanCm > 119.9 && totalSpanCm < 120.2);
+    const seams = collectSharedOverlapSeams([leftShared, placedRight], ctx);
+    assert.equal(seams.length, 1);
+    const meas = computeSelectedMeasurements(placedRight, [leftShared], room, ctx);
+    assert.equal(meas.neighborLeft?.cabinetId, 1);
+    assert.equal(meas.neighborLeft?.gapPx, 0);
+
+    // 2) shared + full -> overlaps by min(wallThicknessA, wallThicknessB)
+    const rightFull = makeMapCab({ id: 3, code: "א-3", x: 112, y: 100, wall_thickness_cm: 2, left_wall_mode: "full", right_wall_mode: "full" });
+    assert.equal(computeSharedWallOverlapBetweenEdgesCm(leftShared, "right", rightFull, "left"), 1.78);
+
+    // 3) full + full -> 0 overlap allowed
+    const leftFull = makeMapCab({ id: 4, code: "א-4", x: 50, y: 100, left_wall_mode: "full", right_wall_mode: "full" });
+    assert.equal(computeSharedWallOverlapBetweenEdgesCm(leftFull, "right", rightFull, "left"), 0);
+    const pushedFF = resolveNonOverlappingMove({ ...rightFull, x: 109.1 }, { ...rightFull, x: 120 }, [leftFull], room, ctx);
+    assert.equal(analyzeCabinetPairOverlap(leftFull, { ...rightFull, x: pushedFF.x }, ctx).excessArea, 0);
+    assert.ok(pushedFF.x >= 50 + 60.9 - 0.1);
+
+    // 4) shared + none -> 0 overlap allowed
+    const rightNone = makeMapCab({ id: 5, code: "א-5", x: 112, y: 100, left_wall_mode: "none", right_wall_mode: "full" });
+    assert.equal(computeSharedWallOverlapBetweenEdgesCm(leftShared, "right", rightNone, "left"), 0);
+
+    // 5) Rotated 90 deg cabinets stacked vertically (right wall at 90° is bottom edge, left wall at 90° is top edge)
+    const topRot90 = makeMapCab({ id: 6, code: "ב-1", x: 200, y: 120, rotation: 90, left_wall_mode: "full", right_wall_mode: "shared" });
+    const botRot90 = makeMapCab({ id: 7, code: "ב-2", x: 200, y: 183, rotation: 90, left_wall_mode: "shared", right_wall_mode: "full" });
+    const dirsRot90 = getSharedWallPairOverlapDirections(botRot90, topRot90, 1);
+    assert.equal(dirsRot90.belowOtherCm, 1.78);
+    assert.equal(dirsRot90.rightOfOtherCm, 0); // front/back edges do not share side walls
+    const snappedRot90 = applyMagneticSnap(botRot90, [topRot90], room, ctx);
+    const expectedBotTopY = getCabBounds(topRot90).bottom - 1.78;
+    assert.ok(Math.abs(getCabBounds({ ...botRot90, y: snappedRot90.y }).top - expectedBotTopY) < 0.15);
+
+    // 6) Rotated 180 deg neighbor (right_wall_mode maps to world left edge)
+    const rightRot180 = makeMapCab({ id: 8, code: "ג-1", x: 112, y: 100, rotation: 180, left_wall_mode: "none", right_wall_mode: "shared" });
+    assert.equal(computeSharedWallOverlapBetweenEdgesCm(leftShared, "right", rightRot180, "left"), 1.78);
   });
 });
 
@@ -344,15 +437,15 @@ describe("End-to-end DB, Express routes, Firestore rules & sync outbox", () => {
     assert.equal(cab.left_wall_mode, "shared");
     assert.equal(cab.right_wall_mode, "none");
 
-    // Effective width = 120 - 0.5*2 = 119
+    // Effective width = 120 - 1.0*2 = 118
     const mRes = await fetch(`${baseUrl}/api/cabinets/${cabId}/shelves/1/measure`, {
       method: "PUT",
       headers: authHeaders,
-      body: JSON.stringify({ shelfType: "standard", freeCm: 19, lyingCm: 6 }),
+      body: JSON.stringify({ shelfType: "standard", freeCm: 18, lyingCm: 6 }),
     });
     assert.equal(mRes.status, 200);
     const mData = await mRes.json();
-    assert.equal(mData.shelf.width_cm, 119);
+    assert.equal(mData.shelf.width_cm, 118);
     assert.equal(mData.shelf.standing_cm, 100);
     assert.equal(mData.shelf.lying_cm, 6);
     assert.ok(mData.shelf.measured_at);
@@ -362,7 +455,7 @@ describe("End-to-end DB, Express routes, Firestore rules & sync outbox", () => {
     const roofRes = await fetch(`${baseUrl}/api/cabinets/${cabId}/shelves/6/measure`, {
       method: "PUT",
       headers: authHeaders,
-      body: JSON.stringify({ shelfType: "overflow", widthCm: 119, standingCm: 0, lyingCm: 4 }),
+      body: JSON.stringify({ shelfType: "overflow", widthCm: 118, standingCm: 0, lyingCm: 4 }),
     });
     assert.equal(roofRes.status, 200);
     const roofData = await roofRes.json();
@@ -375,11 +468,11 @@ describe("End-to-end DB, Express routes, Firestore rules & sync outbox", () => {
     const rep = await repRes.json();
     const t1 = rep.cabinets.find((c: any) => c.id === cabId);
     assert.ok(t1);
-    assert.equal(t1.usableWidthCm, 119);
+    assert.equal(t1.usableWidthCm, 118);
     const s1 = t1.shelves.find((s: any) => s.shelfNumber === 1);
     assert.equal(s1.isMeasured, true);
     assert.equal(s1.occupiedCm, 106);
-    assert.equal(s1.freeCm, 19);
+    assert.equal(s1.freeCm, 18);
 
     // Outbox verification
     const outboxRow = db.get<{ entity_type: string; sync_id: string }>(

@@ -12,6 +12,7 @@ import {
   type ResizeDir,
   type RoomBounds,
   type SelectedMeasurements,
+  type SharedOverlapSeam,
 } from "./mapGeometryUtils.ts";
 
 interface MapCanvasStageProps {
@@ -24,6 +25,7 @@ interface MapCanvasStageProps {
   draftCabinets: CabinetRow[];
   selectedId: number | null;
   overlappingIds: Set<number>;
+  sharedOverlapSeams?: SharedOverlapSeam[];
   snapGuides: { x: number[]; y: number[] };
   showRulers: boolean;
   selectedMeasurements: SelectedMeasurements | null;
@@ -45,6 +47,7 @@ export const MapCanvasStage: React.FC<MapCanvasStageProps> = ({
   draftCabinets,
   selectedId,
   overlappingIds,
+  sharedOverlapSeams = [],
   snapGuides,
   showRulers,
   selectedMeasurements,
@@ -80,6 +83,7 @@ export const MapCanvasStage: React.FC<MapCanvasStageProps> = ({
         {draftCabinets.map((cab) => {
           const isSel = cab.id === selectedId;
           const isOverlapping = overlappingIds.has(cab.id);
+          const hasSharedOverlap = sharedOverlapSeams.some((s) => s.cabAId === cab.id || s.cabBId === cab.id);
           const posLocked = isCabPositionLocked(cab);
           const dimLocked = isCabDimensionsLocked(cab);
           const anyLocked = posLocked || dimLocked;
@@ -117,6 +121,7 @@ export const MapCanvasStage: React.FC<MapCanvasStageProps> = ({
                   height={cab.height}
                   rx="6"
                   fill={isSel ? "var(--otzar-accent)" : isOverlapping ? "#fef2f2" : "var(--otzar-bg)"}
+                  fillOpacity={!isSel && !isOverlapping && hasSharedOverlap ? 0.9 : undefined}
                   stroke={isOverlapping ? "#dc2626" : isSel ? "var(--otzar-accent-hover)" : "var(--otzar-text-muted)"}
                   strokeWidth={isOverlapping || isSel ? "2.5" : "1.5"}
                 />
@@ -321,6 +326,23 @@ export const MapCanvasStage: React.FC<MapCanvasStageProps> = ({
             </g>
           );
         })}
+
+        {/* Visual Shared-Wall Overlap Seams */}
+        {sharedOverlapSeams.map((seam) => (
+          <g key={`shared-seam-${seam.cabAId}-${seam.cabBId}`} className="pointer-events-none">
+            <title>{`חפיפת דופן משותפת (${seam.overlapCm} ס״מ)`}</title>
+            <rect
+              x={seam.x}
+              y={seam.y}
+              width={seam.width}
+              height={seam.height}
+              fill="rgba(6, 182, 212, 0.28)"
+              stroke="#0891b2"
+              strokeWidth="1.2"
+              strokeDasharray="3 2"
+            />
+          </g>
+        ))}
 
         {/* Magnetic SNAP alignment guide lines */}
         {snapGuides.x.map((gx) => (

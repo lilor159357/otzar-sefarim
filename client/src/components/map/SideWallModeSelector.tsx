@@ -50,6 +50,7 @@ export const SideWallModeSelector: React.FC<SideWallModeSelectorProps> = ({
               type="button"
               disabled={disabled}
               aria-pressed={isActive}
+              title={m.value === "shared" ? t("map.wallModeSharedHint") : undefined}
               onClick={() => onSelect(m.value)}
               className={`px-1.5 py-1 rounded border text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                 isActive
@@ -85,6 +86,9 @@ export const SideWallModeSelector: React.FC<SideWallModeSelectorProps> = ({
           "border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200 font-semibold"
         )}
       </div>
+      <p className="text-[11px] leading-snug text-[var(--otzar-text-muted)]">
+        {t("map.wallModeSharedHint")}
+      </p>
       <div className="px-2.5 py-1.5 rounded-lg bg-[var(--otzar-surface-alt)] border border-[var(--otzar-border-muted)] flex items-center justify-between text-xs">
         <span className="text-[var(--otzar-text-muted)]">{t("map.netInternalShelfWidthLabel")}</span>
         <strong className="tabular-nums text-[var(--otzar-accent)]">{netInternalWidthCm} ס״מ</strong>

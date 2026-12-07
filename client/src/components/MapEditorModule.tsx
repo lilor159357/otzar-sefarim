@@ -5,15 +5,16 @@ import { adaptCabinetsToCanvas, DEFAULT_ENTRANCE, getRoomCanvasSize, getSourceCa
 import { SmartShelfOrganizerModal } from "./SmartShelfOrganizerModal.tsx";
 import { useStrings } from "../lib/stringsContext.tsx";
 import type { CabinetCapacityDefaults } from "../lib/torahUtils.ts";
+import { getSharedWallPairOverlapDirections } from "../../../shared/torah/cabinetCapacity.ts";
 import {
+  analyzeCabinetPairOverlap,
   applyMagneticSnap,
   clampRotatedCabinet,
+  collectSharedOverlapSeams,
   collectSnapGuides,
   computeSelectedMeasurements,
   findFreeSpotInRoom,
   formatCmFromPx,
-  getCabBounds,
-  getOverlapArea,
   getRoomBounds,
   isCabDimensionsLocked,
   isCabPositionLocked,
@@ -21,6 +22,7 @@ import {
   resolveNonOverlappingMove,
   snapVal,
   totalOverlapWithOthers,
+  type MapOverlapContext,
   type ResizeDir,
 } from "./map/mapGeometryUtils.ts";
 import { MapToolbarAndAddForm } from "./map/MapToolbarAndAddForm.tsx";
@@ -152,6 +154,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
   const selectedDimLocked = isCabDimensionsLocked(selectedCab);
   const { canvasW, canvasH, pxPerCm } = getRoomCanvasSize(draftRoom);
   const roomBounds = getRoomBounds(canvasW, canvasH);
+  const mapOverlapCtx: MapOverlapContext = { pxPerCm, thicknessDefaults };
 
   useEffect(() => {
     if (!selectedCab) {
@@ -356,16 +359,16 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
       const clamped = clampRotatedCabinet(candidate, candidate.x, candidate.y, roomBounds);
       const nextCand: CabinetRow = { ...candidate, x: clamped.x, y: clamped.y };
       const others = draftCabinets.filter((c) => c.id !== id);
-      const startOverlap = totalOverlapWithOthers(startCab, others);
-      const nextOverlap = totalOverlapWithOthers(nextCand, others);
+      const startOverlap = totalOverlapWithOthers(startCab, others, mapOverlapCtx);
+      const nextOverlap = totalOverlapWithOthers(nextCand, others, mapOverlapCtx);
 
       if (snapEnabled && startOverlap <= 0 && nextOverlap > 0) {
-        setSnapGuides(collectSnapGuides(dragRef.current.lastValidCab, others, roomBounds));
+        setSnapGuides(collectSnapGuides(dragRef.current.lastValidCab, others, roomBounds, mapOverlapCtx));
         return;
       }
 
       dragRef.current.lastValidCab = nextCand;
-      setSnapGuides(snapEnabled ? collectSnapGuides(nextCand, others, roomBounds) : { x: [], y: [] });
+      setSnapGuides(snapEnabled ? collectSnapGuides(nextCand, others, roomBounds, mapOverlapCtx) : { x: [], y: [] });
       setDraftCabinets((prev) =>
         prev.map((c) => (c.id === id ? nextCand : c))
       );
@@ -386,15 +389,16 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
 
     let finalPos: { x: number; y: number };
     if (snapEnabled) {
-      const snapped = applyMagneticSnap(rawCandidate, others, roomBounds);
+      const snapped = applyMagneticSnap(rawCandidate, others, roomBounds, mapOverlapCtx);
       finalPos = resolveNonOverlappingMove(
         { ...currentCab, x: snapped.x, y: snapped.y },
         lastValidCab,
         others,
-        roomBounds
+        roomBounds,
+        mapOverlapCtx
       );
       const finalCab = { ...currentCab, x: finalPos.x, y: finalPos.y };
-      setSnapGuides(collectSnapGuides(finalCab, others, roomBounds));
+      setSnapGuides(collectSnapGuides(finalCab, others, roomBounds, mapOverlapCtx));
       dragInfo.lastValidCab = finalCab;
     } else {
       finalPos = clampRotatedCabinet(currentCab, snapVal(rawCandidate.x), snapVal(rawCandidate.y), roomBounds);
@@ -445,9 +449,9 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
         const clamped = clampRotatedCabinet(merged, merged.x, merged.y, roomBounds);
         if (
           snapEnabled &&
-          ("rotation" in safePatch || "width" in safePatch || "height" in safePatch || "width_cm" in safePatch || "depth_cm" in safePatch)
+          ("rotation" in safePatch || "width" in safePatch || "height" in safePatch || "width_cm" in safePatch || "depth_cm" in safePatch || "left_wall_mode" in safePatch || "right_wall_mode" in safePatch || "wall_thickness_cm" in safePatch)
         ) {
-          const resolved = resolveNonOverlappingMove({ ...merged, x: clamped.x, y: clamped.y }, c, others, roomBounds);
+          const resolved = resolveNonOverlappingMove({ ...merged, x: clamped.x, y: clamped.y }, c, others, roomBounds, mapOverlapCtx);
           return { ...merged, x: resolved.x, y: resolved.y };
         }
         return { ...merged, x: clamped.x, y: clamped.y };
@@ -462,11 +466,11 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
         if (isCabPositionLocked(c)) return c;
         const cl = clampRotatedCabinet(c, c.x, c.y, roomBounds);
         const cand = { ...c, x: cl.x, y: cl.y };
-        if (totalOverlapWithOthers(cand, placed) <= 0.5) {
+        if (totalOverlapWithOthers(cand, placed, mapOverlapCtx) <= 0.5) {
           placed.push(cand);
           return cand;
         }
-        const pushed = pushOutOfOverlaps(cand, placed, roomBounds);
+        const pushed = pushOutOfOverlaps(cand, placed, roomBounds, mapOverlapCtx);
         const resolved = !pushed.hasOverlap
           ? { ...cand, x: pushed.x, y: pushed.y }
           : (() => {
@@ -595,8 +599,8 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
         if (isCabPositionLocked(merged)) return merged;
         const clamped = clampRotatedCabinet(merged, merged.x, merged.y, roomBounds);
         const cand = { ...merged, x: clamped.x, y: clamped.y };
-        if (snapEnabled && totalOverlapWithOthers(cand, placed) > 0.5) {
-          const pushed = pushOutOfOverlaps(cand, placed, roomBounds);
+        if (snapEnabled && totalOverlapWithOthers(cand, placed, mapOverlapCtx) > 0.5) {
+          const pushed = pushOutOfOverlaps(cand, placed, roomBounds, mapOverlapCtx);
           const resolved = !pushed.hasOverlap
             ? { ...cand, x: pushed.x, y: pushed.y }
             : (() => {
@@ -697,8 +701,8 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
 
   const selectedMeasurements = React.useMemo(() => {
     if (!selectedCab) return null;
-    return computeSelectedMeasurements(selectedCab, draftCabinets.filter((c) => c.id !== selectedCab.id), roomBounds);
-  }, [selectedCab, draftCabinets, roomBounds.minX, roomBounds.maxX, roomBounds.minY, roomBounds.maxY]);
+    return computeSelectedMeasurements(selectedCab, draftCabinets.filter((c) => c.id !== selectedCab.id), roomBounds, mapOverlapCtx);
+  }, [selectedCab, draftCabinets, roomBounds.minX, roomBounds.maxX, roomBounds.minY, roomBounds.maxY, pxPerCm, thicknessDefaults?.default_wall_thickness_cm]);
 
   useEffect(() => {
     if (!selectedMeasurements) {
@@ -746,10 +750,26 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
     else if (field === "right") targetX = roomBounds.maxX - dPx - bS.effW / 2 - selectedCab.width / 2;
     else if (field === "top") targetY = roomBounds.minY + dPx + bS.effH / 2 - selectedCab.height / 2;
     else if (field === "bottom") targetY = roomBounds.maxY - dPx - bS.effH / 2 - selectedCab.height / 2;
-    else if (field === "nLeft" && selectedMeasurements.neighborLeft) targetX = selectedMeasurements.neighborLeft.bounds.right + dPx + bS.effW / 2 - selectedCab.width / 2;
-    else if (field === "nRight" && selectedMeasurements.neighborRight) targetX = selectedMeasurements.neighborRight.bounds.left - dPx - bS.effW / 2 - selectedCab.width / 2;
-    else if (field === "nTop" && selectedMeasurements.neighborTop) targetY = selectedMeasurements.neighborTop.bounds.bottom + dPx + bS.effH / 2 - selectedCab.height / 2;
-    else if (field === "nBottom" && selectedMeasurements.neighborBottom) targetY = selectedMeasurements.neighborBottom.bounds.top - dPx - bS.effH / 2 - selectedCab.height / 2;
+    else if (field === "nLeft" && selectedMeasurements.neighborLeft) {
+      const nCab = draftCabinets.find((c) => c.id === selectedMeasurements.neighborLeft?.cabinetId);
+      const ov = snapEnabled && dPx === 0 && nCab ? getSharedWallPairOverlapDirections(selectedCab, nCab, pxPerCm, thicknessDefaults).rightOfOtherPx : 0;
+      targetX = selectedMeasurements.neighborLeft.bounds.right - ov + dPx + bS.effW / 2 - selectedCab.width / 2;
+    }
+    else if (field === "nRight" && selectedMeasurements.neighborRight) {
+      const nCab = draftCabinets.find((c) => c.id === selectedMeasurements.neighborRight?.cabinetId);
+      const ov = snapEnabled && dPx === 0 && nCab ? getSharedWallPairOverlapDirections(selectedCab, nCab, pxPerCm, thicknessDefaults).leftOfOtherPx : 0;
+      targetX = selectedMeasurements.neighborRight.bounds.left + ov - dPx - bS.effW / 2 - selectedCab.width / 2;
+    }
+    else if (field === "nTop" && selectedMeasurements.neighborTop) {
+      const nCab = draftCabinets.find((c) => c.id === selectedMeasurements.neighborTop?.cabinetId);
+      const ov = snapEnabled && dPx === 0 && nCab ? getSharedWallPairOverlapDirections(selectedCab, nCab, pxPerCm, thicknessDefaults).belowOtherPx : 0;
+      targetY = selectedMeasurements.neighborTop.bounds.bottom - ov + dPx + bS.effH / 2 - selectedCab.height / 2;
+    }
+    else if (field === "nBottom" && selectedMeasurements.neighborBottom) {
+      const nCab = draftCabinets.find((c) => c.id === selectedMeasurements.neighborBottom?.cabinetId);
+      const ov = snapEnabled && dPx === 0 && nCab ? getSharedWallPairOverlapDirections(selectedCab, nCab, pxPerCm, thicknessDefaults).aboveOtherPx : 0;
+      targetY = selectedMeasurements.neighborBottom.bounds.top + ov - dPx - bS.effH / 2 - selectedCab.height / 2;
+    }
     updateSelectedField({ x: targetX, y: targetY });
   };
 
@@ -767,12 +787,16 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
   const overlappingIds = new Set<number>();
   for (let i = 0; i < draftCabinets.length; i++) {
     for (let j = i + 1; j < draftCabinets.length; j++) {
-      if (getOverlapArea(getCabBounds(draftCabinets[i]), getCabBounds(draftCabinets[j])) > 0) {
+      if (analyzeCabinetPairOverlap(draftCabinets[i], draftCabinets[j], mapOverlapCtx).excessArea > 0) {
         overlappingIds.add(draftCabinets[i].id);
         overlappingIds.add(draftCabinets[j].id);
       }
     }
   }
+  const sharedOverlapSeams = React.useMemo(
+    () => collectSharedOverlapSeams(draftCabinets, { pxPerCm, thicknessDefaults }),
+    [draftCabinets, pxPerCm, thicknessDefaults?.default_wall_thickness_cm]
+  );
 
   return (
     <div className="space-y-5">
@@ -875,6 +899,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
           draftCabinets={draftCabinets}
           selectedId={selectedId}
           overlappingIds={overlappingIds}
+          sharedOverlapSeams={sharedOverlapSeams}
           snapGuides={snapGuides}
           showRulers={showRulers}
           selectedMeasurements={selectedMeasurements}

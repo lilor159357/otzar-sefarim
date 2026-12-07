@@ -20,7 +20,6 @@ export function parseSideWallMode(raw?: unknown): SideWallMode {
 export function getSideWallFactor(mode?: unknown): number {
   const parsed = parseSideWallMode(mode);
   if (parsed === "none") return 0;
-  if (parsed === "shared") return 0.5;
   return 1;
 }
 
@@ -46,6 +45,72 @@ export function getCabinetWallSidesGeometry(rotationDeg?: number | null): {
     return { front: "right", back: "left", left: "bottom", right: "top" };
   }
   return { front: "bottom", back: "top", left: "left", right: "right" };
+}
+
+export function getCabinetWallModeOnCardinalEdge(
+  cab: {
+    rotation?: number | null;
+    left_wall_mode?: SideWallMode | string | null;
+    right_wall_mode?: SideWallMode | string | null;
+  },
+  edge: WallCardinalEdge
+): SideWallMode | null {
+  const geom = getCabinetWallSidesGeometry(cab.rotation);
+  if (edge === geom.left) return parseSideWallMode(cab.left_wall_mode);
+  if (edge === geom.right) return parseSideWallMode(cab.right_wall_mode);
+  return null;
+}
+
+export function computeSharedWallOverlapBetweenEdgesCm(
+  cabA: CabinetCapacityInput & { rotation?: number | null },
+  edgeA: WallCardinalEdge,
+  cabB: CabinetCapacityInput & { rotation?: number | null },
+  edgeB: WallCardinalEdge,
+  defaults?: CabinetCapacityDefaults
+): number {
+  const modeA = getCabinetWallModeOnCardinalEdge(cabA, edgeA);
+  const modeB = getCabinetWallModeOnCardinalEdge(cabB, edgeB);
+  if (!modeA || !modeB) return 0;
+  if (modeA === "none" || modeB === "none") return 0;
+  if (modeA !== "shared" && modeB !== "shared") return 0;
+  const wallA = computeCabinetCapacityMetrics(cabA, defaults).effectiveWallCm;
+  const wallB = computeCabinetCapacityMetrics(cabB, defaults).effectiveWallCm;
+  return Math.max(0, Math.round(Math.min(wallA, wallB) * 100) / 100);
+}
+
+export interface SharedWallPairOverlapDirections {
+  leftOfOtherCm: number;
+  leftOfOtherPx: number;
+  rightOfOtherCm: number;
+  rightOfOtherPx: number;
+  aboveOtherCm: number;
+  aboveOtherPx: number;
+  belowOtherCm: number;
+  belowOtherPx: number;
+}
+
+export function getSharedWallPairOverlapDirections(
+  cabA: CabinetCapacityInput & { rotation?: number | null },
+  cabB: CabinetCapacityInput & { rotation?: number | null },
+  pxPerCm = 1,
+  defaults?: CabinetCapacityDefaults
+): SharedWallPairOverlapDirections {
+  const safePxPerCm = Number.isFinite(pxPerCm) && pxPerCm > 0 ? pxPerCm : 1;
+  const toPx = (cm: number) => Math.round(cm * safePxPerCm * 1000) / 1000;
+  const leftOfOtherCm = computeSharedWallOverlapBetweenEdgesCm(cabA, "right", cabB, "left", defaults);
+  const rightOfOtherCm = computeSharedWallOverlapBetweenEdgesCm(cabA, "left", cabB, "right", defaults);
+  const aboveOtherCm = computeSharedWallOverlapBetweenEdgesCm(cabA, "bottom", cabB, "top", defaults);
+  const belowOtherCm = computeSharedWallOverlapBetweenEdgesCm(cabA, "top", cabB, "bottom", defaults);
+  return {
+    leftOfOtherCm,
+    leftOfOtherPx: toPx(leftOfOtherCm),
+    rightOfOtherCm,
+    rightOfOtherPx: toPx(rightOfOtherCm),
+    aboveOtherCm,
+    aboveOtherPx: toPx(aboveOtherCm),
+    belowOtherCm,
+    belowOtherPx: toPx(belowOtherCm),
+  };
 }
 
 export interface CabinetCapacityInput {
@@ -76,6 +141,7 @@ export function computeCabinetCapacityMetrics(
   defaults?: CabinetCapacityDefaults
 ): CabinetCapacityMetrics {
   const round1 = (n: number) => Math.round(n * 10) / 10;
+  const round2 = (n: number) => Math.round(n * 100) / 100;
   const defWall = Number(defaults?.default_wall_thickness_cm);
   const defShelf = Number(defaults?.default_shelf_thickness_cm);
   const defHeight = Number(defaults?.default_cabinet_height_cm);
@@ -86,16 +152,16 @@ export function computeCabinetCapacityMetrics(
 
   const effectiveWallCm =
     Number.isFinite(cabWall) && cabWall >= 0
-      ? round1(cabWall)
+      ? round2(cabWall)
       : Number.isFinite(defWall) && defWall >= 0
-      ? round1(defWall)
+      ? round2(defWall)
       : 2;
 
   const effectiveShelfCm =
     Number.isFinite(cabShelf) && cabShelf >= 0
-      ? round1(cabShelf)
+      ? round2(cabShelf)
       : Number.isFinite(defShelf) && defShelf >= 0
-      ? round1(defShelf)
+      ? round2(defShelf)
       : 2;
 
   const effectiveHeightCm =
@@ -114,7 +180,7 @@ export function computeCabinetCapacityMetrics(
   const cabWidth = cab.width_cm != null ? Number(cab.width_cm) : Number.NaN;
   const usableWidthCm =
     Number.isFinite(cabWidth) && cabWidth > 0
-      ? Math.max(10, round1(cabWidth - (sideWallTotalUnits + dividersCount) * effectiveWallCm))
+      ? Math.max(10, round2(cabWidth - (sideWallTotalUnits + dividersCount) * effectiveWallCm))
       : 116;
 
   const usableShelfHeightCm =
