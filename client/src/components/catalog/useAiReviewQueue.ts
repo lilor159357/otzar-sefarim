@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AiQueueItem, CabinetRow } from "../../types.ts";
 import type { PatternTargetField } from "../SetPatternBuilderModal.tsx";
 import { filterSharedSetTags, joinTagsDisplay, parseTagsSafe } from "../../../../shared/torah/tags.ts";
+import { resolveQueueItemLocationWithSetContext } from "../../../../shared/torah/continueSetLocation.ts";
 import {
   joinAuthorsDisplay,
   normalizeAuthorsList,
@@ -229,15 +230,17 @@ export function useAiReviewQueue({
     setReanalyzeItemId(null);
     setReanalyzeHint("");
     setReanalyzeStrongModel(false);
-    if (activeReviewItem.default_cabinet_id) {
-      setRevCabinetId(String(activeReviewItem.default_cabinet_id));
-    } else if ((ex as any)?._cabinet_id) {
-      setRevCabinetId(String((ex as any)._cabinet_id));
+    const resolvedLoc = resolveQueueItemLocationWithSetContext({
+      defaultCabinetId: activeReviewItem.default_cabinet_id,
+      defaultShelfNumber: activeReviewItem.default_shelf_number,
+      extractedCabinetId: (ex as any)?._cabinet_id ?? null,
+      extractedShelfNumber: (ex as any)?._shelf_number ?? null,
+    });
+    if (resolvedLoc.cabinetId) {
+      setRevCabinetId(String(resolvedLoc.cabinetId));
     }
-    if (activeReviewItem.default_shelf_number) {
-      setRevShelf(activeReviewItem.default_shelf_number);
-    } else if ((ex as any)?._shelf_number) {
-      setRevShelf(Number((ex as any)._shelf_number));
+    if (resolvedLoc.shelfNumber) {
+      setRevShelf(resolvedLoc.shelfNumber);
     }
   }, [activeReviewItem?.id, activeReviewItem?.processing_status]);
 

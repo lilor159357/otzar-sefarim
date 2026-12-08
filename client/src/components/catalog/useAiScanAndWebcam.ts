@@ -100,8 +100,6 @@ export function useAiScanAndWebcam({
           const sample = books[books.length - 1];
           const foundCabId = sample.cabinet_id ? Number(sample.cabinet_id) : null;
           const foundShelf = sample.shelf_number ? Number(sample.shelf_number) : null;
-          if (foundCabId) setShelfCabId(String(foundCabId));
-          if (foundShelf) setShelfNum(foundShelf);
           setShelfExistingSet({
             set_name: q,
             count: books.length,

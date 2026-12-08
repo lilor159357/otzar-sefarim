@@ -28,6 +28,7 @@ import {
 } from "../ai/geminiService.ts";
 import { findAuthorityMatch } from "../search/torahAuthority.ts";
 import { computeSharedSetTags, filterSharedSetTags, parseTagsSafe } from "../../shared/torah/tags.ts";
+import { shouldAttachSetFallbackLocation } from "../../shared/torah/continueSetLocation.ts";
 import {
   compareSetBooks,
   computeMissingSetSlots,
@@ -633,11 +634,13 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               }
               // Smart Tag Merge: Base set tags + unique volume tags
               setExtracted.tags = Array.from(new Set([...(resolvedSetCtx.tags || []), ...(setExtracted.tags || [])])).filter(Boolean);
-              if (resolvedSetCtx.cabinet_id && !nextItem.default_cabinet_id) {
-                (setExtracted as any)._cabinet_id = resolvedSetCtx.cabinet_id;
-              }
-              if (resolvedSetCtx.shelf_number && !nextItem.default_shelf_number) {
-                (setExtracted as any)._shelf_number = resolvedSetCtx.shelf_number;
+              if (shouldAttachSetFallbackLocation(nextItem.default_cabinet_id, nextItem.default_shelf_number)) {
+                if (resolvedSetCtx.cabinet_id) {
+                  (setExtracted as any)._cabinet_id = resolvedSetCtx.cabinet_id;
+                }
+                if (resolvedSetCtx.shelf_number) {
+                  (setExtracted as any)._shelf_number = resolvedSetCtx.shelf_number;
+                }
               }
             }
 
@@ -842,11 +845,13 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
                 targetSubSeries: String(extracted.sub_series || ""),
               });
               extracted.tags = parseTagsSafe([...sharedCtxTags, ...parseTagsSafe(extracted.tags)]);
-              if (resolvedSetCtx.cabinet_id && !nextItem.default_cabinet_id) {
-                (extracted as any)._cabinet_id = resolvedSetCtx.cabinet_id;
-              }
-              if (resolvedSetCtx.shelf_number && !nextItem.default_shelf_number) {
-                (extracted as any)._shelf_number = resolvedSetCtx.shelf_number;
+              if (shouldAttachSetFallbackLocation(nextItem.default_cabinet_id, nextItem.default_shelf_number)) {
+                if (resolvedSetCtx.cabinet_id) {
+                  (extracted as any)._cabinet_id = resolvedSetCtx.cabinet_id;
+                }
+                if (resolvedSetCtx.shelf_number) {
+                  (extracted as any)._shelf_number = resolvedSetCtx.shelf_number;
+                }
               }
             }
 

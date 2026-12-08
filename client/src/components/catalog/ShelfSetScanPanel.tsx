@@ -2,6 +2,7 @@ import React from "react";
 import { BookCopy, CheckCircle2, ImagePlus, Layers, Plus, X } from "lucide-react";
 import type { CabinetRow } from "../../types.ts";
 import { AutocompleteInput } from "../AutocompleteInput.tsx";
+import { resolveContinueSetMetadataOnly } from "../../../../shared/torah/continueSetLocation.ts";
 import type { CapturedFrame, ShelfExistingSetInfo } from "./catalogTypes.ts";
 
 interface ShelfSetScanPanelProps {
@@ -214,36 +215,48 @@ export const ShelfSetScanPanel: React.FC<ShelfSetScanPanelProps> = ({
         </div>
       </div>
 
-      {shelfExistingSet && (
-        <div className="rounded-lg border border-emerald-400/50 bg-emerald-500/10 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <span className="font-bold text-emerald-700 dark:text-emerald-300">
-              סט קיים במאגר ({shelfExistingSet.count} כרכים)
-            </span>
-            {shelfExistingSet.author && <span className="mr-2">· {shelfExistingSet.author}</span>}
-            {shelfExistingSet.cabinet_code && (
-              <span className="mr-2">
-                · ארון {shelfExistingSet.cabinet_code} מדף {shelfExistingSet.shelf_number || 1}
+      {shelfExistingSet && (() => {
+        const locCheck = resolveContinueSetMetadataOnly({
+          currentCabinetId: shelfCabId || null,
+          currentShelfNumber: shelfNum,
+          existingSet: shelfExistingSet,
+        });
+        return (
+          <div className="rounded-lg border border-emerald-400/50 bg-emerald-500/10 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                סט קיים במאגר ({shelfExistingSet.count} כרכים)
               </span>
+              {shelfExistingSet.author && <span className="mr-2">· {shelfExistingSet.author}</span>}
+              {shelfExistingSet.cabinet_code && (
+                <span className="mr-2">
+                  · ארון {shelfExistingSet.cabinet_code} מדף {shelfExistingSet.shelf_number || 1}
+                </span>
+              )}
+              {locCheck.locationDiffersFromActive && locCheck.previousLocationLabel && (
+                <span className="mr-2 font-medium text-amber-700 dark:text-amber-300">
+                  · המיקום הפעיל נשמר (השליחה לא תידרס ע״י {locCheck.previousLocationLabel})
+                </span>
+              )}
+              <span className="mr-2 text-[var(--otzar-text-muted)]">
+                — תמונות השער אופציונליות (ניתן לשלוח שדרות בלבד)
+              </span>
+            </div>
+            {shelfExistingSet.cabinet_id && locCheck.locationDiffersFromActive && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (shelfExistingSet.cabinet_id) setShelfCabId(String(shelfExistingSet.cabinet_id));
+                  if (shelfExistingSet.shelf_number) setShelfNum(shelfExistingSet.shelf_number);
+                }}
+                className="px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+              >
+                העבר ידנית למיקום הסט ({shelfExistingSet.cabinet_code} מדף {shelfExistingSet.shelf_number || 1})
+              </button>
             )}
-            <span className="mr-2 text-[var(--otzar-text-muted)]">
-              — תמונות השער אופציונליות (ניתן לשלוח שדרות בלבד)
-            </span>
           </div>
-          {shelfExistingSet.cabinet_id && (
-            <button
-              type="button"
-              onClick={() => {
-                if (shelfExistingSet.cabinet_id) setShelfCabId(String(shelfExistingSet.cabinet_id));
-                if (shelfExistingSet.shelf_number) setShelfNum(shelfExistingSet.shelf_number);
-              }}
-              className="px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
-            >
-              השתמש במיקום המדף מהמאגר
-            </button>
-          )}
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };
