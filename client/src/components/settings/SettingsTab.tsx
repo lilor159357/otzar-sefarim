@@ -1,15 +1,28 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import { Bot, Cloud, RefreshCw, ShieldCheck, SlidersHorizontal, Smartphone, Type } from "lucide-react";
 import type { StringsTranslateFn } from "../../../../shared/strings/engine.ts";
 import type { BookRow, HealthData, VolumeNotationRule } from "../../types.ts";
 import type { BookDisplayLayoutConfig } from "../../lib/torahUtils.ts";
-import { AiSettingsPanel } from "../AiSettingsPanel.tsx";
-import { FirebaseSyncPanel } from "../FirebaseSyncPanel.tsx";
-import { SetupTransferPanel } from "../SetupTransferPanel.tsx";
-import { UpdaterPanel } from "../UpdaterPanel.tsx";
-import { StringsEditorPanel } from "../StringsEditorPanel.tsx";
 import { GeneralSettingsSection } from "./GeneralSettingsSection.tsx";
-import { MaintenanceSettingsSection } from "./MaintenanceSettingsSection.tsx";
+
+const AiSettingsPanel = lazy(() =>
+  import("../AiSettingsPanel.tsx").then((m) => ({ default: m.AiSettingsPanel }))
+);
+const FirebaseSyncPanel = lazy(() =>
+  import("../FirebaseSyncPanel.tsx").then((m) => ({ default: m.FirebaseSyncPanel }))
+);
+const SetupTransferPanel = lazy(() =>
+  import("../SetupTransferPanel.tsx").then((m) => ({ default: m.SetupTransferPanel }))
+);
+const UpdaterPanel = lazy(() =>
+  import("../UpdaterPanel.tsx").then((m) => ({ default: m.UpdaterPanel }))
+);
+const StringsEditorPanel = lazy(() =>
+  import("../StringsEditorPanel.tsx").then((m) => ({ default: m.StringsEditorPanel }))
+);
+const MaintenanceSettingsSection = lazy(() =>
+  import("./MaintenanceSettingsSection.tsx").then((m) => ({ default: m.MaintenanceSettingsSection }))
+);
 
 export type SettingsSubTabKey = "general" | "ai" | "cloud" | "updates" | "strings" | "transfer" | "maintenance";
 
@@ -109,59 +122,61 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         />
       )}
 
-      {/* TAB 2: AI */}
-      {settingsTab === "ai" && (
-        <div className="max-w-3xl">
-          <AiSettingsPanel
-            settings={settings}
-            setSettings={setSettings}
-            onReload={onReloadWithSemantic}
+      <Suspense fallback={<div className="py-6 text-sm text-[var(--otzar-text-muted)]">טוען...</div>}>
+        {/* TAB 2: AI */}
+        {settingsTab === "ai" && (
+          <div className="max-w-3xl">
+            <AiSettingsPanel
+              settings={settings}
+              setSettings={setSettings}
+              onReload={onReloadWithSemantic}
+            />
+          </div>
+        )}
+
+        {/* TAB 3: CLOUD FIREBASE */}
+        {settingsTab === "cloud" && (
+          <div className="max-w-3xl">
+            <FirebaseSyncPanel
+              onReload={onReloadWithSemantic}
+            />
+          </div>
+        )}
+
+        {/* TAB 4: SOFTWARE UPDATES */}
+        {settingsTab === "updates" && (
+          <div className="max-w-3xl">
+            <UpdaterPanel onUpdateStatusChange={setUpdateBehindCount} />
+          </div>
+        )}
+
+        {/* TAB 4.5: LIVE STRINGS EDITOR */}
+        {settingsTab === "strings" && (
+          <div className="max-w-3xl">
+            <StringsEditorPanel onRequireAdmin={onRequireAdmin} />
+          </div>
+        )}
+
+        {/* TAB 5: TRANSFER TO ANOTHER DEVICE */}
+        {settingsTab === "transfer" && (
+          <div className="max-w-3xl">
+            <SetupTransferPanel
+              section="transfer"
+              onReload={onReloadWithSemantic}
+            />
+          </div>
+        )}
+
+        {/* TAB 6: MAINTENANCE & RESET */}
+        {settingsTab === "maintenance" && (
+          <MaintenanceSettingsSection
+            health={health}
+            smartCsvFilteredBarcodes={smartCsvFilteredBarcodes}
+            smartCsvFocusNonce={smartCsvFocusNonce}
+            onReloadWithSemantic={onReloadWithSemantic}
           />
-        </div>
-      )}
-
-      {/* TAB 3: CLOUD FIREBASE */}
-      {settingsTab === "cloud" && (
-        <div className="max-w-3xl">
-          <FirebaseSyncPanel
-            onReload={onReloadWithSemantic}
-          />
-        </div>
-      )}
-
-      {/* TAB 4: SOFTWARE UPDATES */}
-      {settingsTab === "updates" && (
-        <div className="max-w-3xl">
-          <UpdaterPanel onUpdateStatusChange={setUpdateBehindCount} />
-        </div>
-      )}
-
-      {/* TAB 4.5: LIVE STRINGS EDITOR */}
-      {settingsTab === "strings" && (
-        <div className="max-w-3xl">
-          <StringsEditorPanel onRequireAdmin={onRequireAdmin} />
-        </div>
-      )}
-
-      {/* TAB 5: TRANSFER TO ANOTHER DEVICE */}
-      {settingsTab === "transfer" && (
-        <div className="max-w-3xl">
-          <SetupTransferPanel
-            section="transfer"
-            onReload={onReloadWithSemantic}
-          />
-        </div>
-      )}
-
-      {/* TAB 6: MAINTENANCE & RESET */}
-      {settingsTab === "maintenance" && (
-        <MaintenanceSettingsSection
-          health={health}
-          smartCsvFilteredBarcodes={smartCsvFilteredBarcodes}
-          smartCsvFocusNonce={smartCsvFocusNonce}
-          onReloadWithSemantic={onReloadWithSemantic}
-        />
-      )}
+        )}
+      </Suspense>
     </div>
   );
 };

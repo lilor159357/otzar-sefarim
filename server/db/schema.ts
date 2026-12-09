@@ -325,6 +325,11 @@ export function initSchemaAndSeed(db: DbClient): void {
   db.exec("CREATE INDEX IF NOT EXISTS idx_ai_queue_set_batch ON ai_catalog_queue(set_batch_id)");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_queue_relay_id ON ai_catalog_queue(source_relay_id)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_ai_queue_deleted ON ai_catalog_queue(deleted_at)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_books_active_barcode ON books(deleted_at, barcode)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_books_active_cab_shelf ON books(deleted_at, cabinet_id, shelf_number)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_books_active_set ON books(deleted_at, set_name)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_loans_borrower_open ON loans(borrower_id, return_date)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_ai_queue_status ON ai_catalog_queue(deleted_at, approval_status, processing_status)");
 
   backfillSyncColumns(db, "cabinets", "id");
   backfillSyncColumns(db, "books", "barcode", "created_at");

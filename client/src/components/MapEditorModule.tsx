@@ -2,7 +2,9 @@ import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Save, CheckCircle2, BarChart3, Sparkles, Ruler } from "lucide-react";
 import type { CabinetRow, MapEntrance, RoomDimensions, ShelvingReport } from "../types.ts";
 import { adaptCabinetsToCanvas, DEFAULT_ENTRANCE, getRoomCanvasSize, getSourceCanvasForCabinets } from "./LibraryMap2D.tsx";
-import { SmartShelfOrganizerModal } from "./SmartShelfOrganizerModal.tsx";
+const SmartShelfOrganizerModal = lazy(() =>
+  import("./SmartShelfOrganizerModal.tsx").then((m) => ({ default: m.SmartShelfOrganizerModal }))
+);
 import { useStrings } from "../lib/stringsContext.tsx";
 import type { CabinetCapacityDefaults } from "../lib/torahUtils.ts";
 import { getSharedWallPairOverlapDirections } from "../../../shared/torah/cabinetCapacity.ts";
@@ -974,13 +976,15 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
       )}
 
       {smartOpen && (
-        <SmartShelfOrganizerModal
-          onClose={() => setSmartOpen(false)}
-          onMovesApplied={async () => {
-            await onReload();
-            await loadShelvingReport();
-          }}
-        />
+        <Suspense fallback={null}>
+          <SmartShelfOrganizerModal
+            onClose={() => setSmartOpen(false)}
+            onMovesApplied={async () => {
+              await onReload();
+              await loadShelvingReport();
+            }}
+          />
+        </Suspense>
       )}
       {calibrationOpen && (
         <Suspense fallback={null}>

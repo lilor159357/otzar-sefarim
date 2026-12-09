@@ -28,6 +28,7 @@ import {
 } from "../ai/geminiService.ts";
 import { findAuthorityMatch } from "../search/torahAuthority.ts";
 import { computeSharedSetTags, filterSharedSetTags, parseTagsSafe } from "../../shared/torah/tags.ts";
+import { preserveRelayCopiesCount } from "../../shared/torah/relayCopies.ts";
 import { shouldAttachSetFallbackLocation } from "../../shared/torah/continueSetLocation.ts";
 import {
   compareSetBooks,
@@ -606,6 +607,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             if (preMeta._batch_override && typeof preMeta._batch_override === "object") {
               (setExtracted as any)._batch_override = preMeta._batch_override;
             }
+            preserveRelayCopiesCount(preMeta, setExtracted as any);
             if (presetSetName) {
               setExtracted.set_name = presetSetName;
             }
@@ -813,6 +815,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             if (preMeta._batch_override && typeof preMeta._batch_override === "object") {
               (extracted as any)._batch_override = preMeta._batch_override;
             }
+            preserveRelayCopiesCount(preMeta, extracted as any);
             if (presetSetName) {
               extracted.set_name = presetSetName;
             }
@@ -1537,6 +1540,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
     if (prevMeta._batch_override && typeof prevMeta._batch_override === "object") {
       nextSeedMeta._batch_override = prevMeta._batch_override;
     }
+    preserveRelayCopiesCount(prevMeta, nextSeedMeta);
     if (prevMeta.set_name && (Number(row.is_shelf_set) === 1 || prevMeta._preset_set_locked)) {
       nextSeedMeta.set_name = String(prevMeta.set_name);
     }

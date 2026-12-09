@@ -4,6 +4,10 @@ import type { PatternTargetField } from "../SetPatternBuilderModal.tsx";
 import { filterSharedSetTags, joinTagsDisplay, parseTagsSafe } from "../../../../shared/torah/tags.ts";
 import { resolveQueueItemLocationWithSetContext } from "../../../../shared/torah/continueSetLocation.ts";
 import {
+  resolveReviewCopiesCount,
+  resolveShelfVolumeCopiesCount,
+} from "../../../../shared/torah/relayCopies.ts";
+import {
   joinAuthorsDisplay,
   normalizeAuthorsList,
   normalizeCategoriesList,
@@ -207,10 +211,10 @@ export function useAiReviewQueue({
               coverage_range: v.coverage_range ? String(v.coverage_range) : "",
               format_size: (v as any).format_size ? String((v as any).format_size) : "",
               pub_year: (v as any).pub_year ? String((v as any).pub_year) : "",
-              copiesCount: Math.max(1, Number(v.copiesCount) || 1),
+              copiesCount: resolveShelfVolumeCopiesCount(v.copiesCount, ex as any),
               notes: v.notes ? String(v.notes) : "",
             }))
-          : [{ volume: ex?.volume || "חלק א׳", copiesCount: 1, notes: "" }]
+          : [{ volume: ex?.volume || "חלק א׳", copiesCount: resolveReviewCopiesCount(ex as any), notes: "" }]
         : []
     );
     setRevPublisher(ex?.publisher || "");
@@ -224,7 +228,7 @@ export function useAiReviewQueue({
     setRevThicknessMm("");
     setRevPagesCount("");
     setRevNotes(ex?.notes || "");
-    setRevCopies(1);
+    setRevCopies(resolveReviewCopiesCount(ex as any));
     setRevStatus((ex as any)?.status === "reference_only" ? "reference_only" : "available");
     setShowRevPatternBuilder(false);
     setReanalyzeItemId(null);

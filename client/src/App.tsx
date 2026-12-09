@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import {
   Search,
   ArrowLeftRight,
@@ -16,17 +16,40 @@ import {
 } from "lucide-react";
 import type { BookRow, CabinetRow, HealthData, ModuleKey, RoomDimensions, VolumeNotationRule } from "./types.ts";
 import { parseVolumeNotationRules, sanitizeBookDisplayLayoutConfig, type BookDisplayLayoutConfig } from "./lib/torahUtils.ts";
-import { SearchModule } from "./components/SearchModule.tsx";
-import { MapEditorModule } from "./components/MapEditorModule.tsx";
-import { CirculationModule } from "./components/CirculationModule.tsx";
-import { CatalogModule } from "./components/CatalogModule.tsx";
-import { SettingsTab, type SettingsSubTabKey } from "./components/settings/SettingsTab.tsx";
+import type { SettingsSubTabKey } from "./components/settings/SettingsTab.tsx";
 import { useStrings } from "./lib/stringsContext.tsx";
-import { WhatsNewModal, type RecentUpdateInfo } from "./components/WhatsNewModal.tsx";
-import { LabelsModule } from "./components/LabelsModule.tsx";
-import { AdminPinModal } from "./components/AdminPinModal.tsx";
-import { BugReportModal } from "./components/BugReportModal.tsx";
-import { LocationModal } from "./components/LocationModal.tsx";
+import type { RecentUpdateInfo } from "./components/WhatsNewModal.tsx";
+
+const SearchModule = lazy(() =>
+  import("./components/SearchModule.tsx").then((m) => ({ default: m.SearchModule }))
+);
+const MapEditorModule = lazy(() =>
+  import("./components/MapEditorModule.tsx").then((m) => ({ default: m.MapEditorModule }))
+);
+const CirculationModule = lazy(() =>
+  import("./components/CirculationModule.tsx").then((m) => ({ default: m.CirculationModule }))
+);
+const CatalogModule = lazy(() =>
+  import("./components/CatalogModule.tsx").then((m) => ({ default: m.CatalogModule }))
+);
+const SettingsTab = lazy(() =>
+  import("./components/settings/SettingsTab.tsx").then((m) => ({ default: m.SettingsTab }))
+);
+const LabelsModule = lazy(() =>
+  import("./components/LabelsModule.tsx").then((m) => ({ default: m.LabelsModule }))
+);
+const WhatsNewModal = lazy(() =>
+  import("./components/WhatsNewModal.tsx").then((m) => ({ default: m.WhatsNewModal }))
+);
+const AdminPinModal = lazy(() =>
+  import("./components/AdminPinModal.tsx").then((m) => ({ default: m.AdminPinModal }))
+);
+const BugReportModal = lazy(() =>
+  import("./components/BugReportModal.tsx").then((m) => ({ default: m.BugReportModal }))
+);
+const LocationModal = lazy(() =>
+  import("./components/LocationModal.tsx").then((m) => ({ default: m.LocationModal }))
+);
 import { installFetchAdminInterceptor, setAdminToken } from "./lib/adminSession.ts";
 
 installFetchAdminInterceptor();
@@ -515,6 +538,7 @@ export default function App() {
             </div>
           )}
 
+          <Suspense fallback={<div className="py-12 text-center text-sm text-[var(--otzar-text-muted)]">טוען...</div>}>
           {visitedTabs.has("search") && (
             <div
               key={`search-${sessionResetKey}`}
@@ -669,54 +693,65 @@ export default function App() {
               onReload={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
             />
           )}
+          </Suspense>
         </main>
       </div>
 
       {recentUpdate?.hasRecentUpdate && (
-        <WhatsNewModal
-          info={recentUpdate}
-          onAcknowledge={async () => {
-            try {
-              await fetch("/api/updater/ack-release-notes", { method: "POST" });
-            } catch {}
-            setRecentUpdate(null);
-          }}
-        />
+        <Suspense fallback={null}>
+          <WhatsNewModal
+            info={recentUpdate}
+            onAcknowledge={async () => {
+              try {
+                await fetch("/api/updater/ack-release-notes", { method: "POST" });
+              } catch {}
+              setRecentUpdate(null);
+            }}
+          />
+        </Suspense>
       )}
       {quickEditBook && (
-        <LocationModal
-          book={books.find((b) => b.barcode === quickEditBook.book.barcode) || quickEditBook.book}
-          cabinets={cabinets}
-          entrance={settings.map_entrance}
-          roomDimensions={roomDimensions}
-          volumeNotationRules={volumeNotationRules}
-          bookDisplayLayout={bookDisplayLayout}
-          isAdmin={isAdmin}
-          initialEditMode={quickEditBook.editMode}
-          onSelectBarcode={(bc, edit) => void handleOpenBookByBarcode(bc, Boolean(edit))}
-          onBookUpdated={async () => {
-            await loadAll(searchQuery, statusFilter, categoryFilter, semanticMode);
-          }}
-          onClose={() => setQuickEditBook(null)}
-        />
+        <Suspense fallback={null}>
+          <LocationModal
+            book={books.find((b) => b.barcode === quickEditBook.book.barcode) || quickEditBook.book}
+            cabinets={cabinets}
+            entrance={settings.map_entrance}
+            roomDimensions={roomDimensions}
+            volumeNotationRules={volumeNotationRules}
+            bookDisplayLayout={bookDisplayLayout}
+            isAdmin={isAdmin}
+            initialEditMode={quickEditBook.editMode}
+            onSelectBarcode={(bc, edit) => void handleOpenBookByBarcode(bc, Boolean(edit))}
+            onBookUpdated={async () => {
+              await loadAll(searchQuery, statusFilter, categoryFilter, semanticMode);
+            }}
+            onClose={() => setQuickEditBook(null)}
+          />
+        </Suspense>
       )}
-      <BugReportModal
-        isOpen={showBugReportModal}
-        onClose={() => setShowBugReportModal(false)}
-        appVersion="v1.0.37"
-        totalBooks={books.length}
-        totalCabinets={cabinets.length}
-      />
+      {showBugReportModal && (
+        <Suspense fallback={null}>
+          <BugReportModal
+            isOpen={showBugReportModal}
+            onClose={() => setShowBugReportModal(false)}
+            appVersion="v1.0.37"
+            totalBooks={books.length}
+            totalCabinets={cabinets.length}
+          />
+        </Suspense>
+      )}
       {showPinModal && (
-        <AdminPinModal
-          onSuccess={async (token) => {
-            setAdminToken(token);
-            setIsAdmin(true);
-            setShowPinModal(false);
-            await loadAll(searchQuery, statusFilter, categoryFilter, semanticMode);
-          }}
-          onClose={() => setShowPinModal(false)}
-        />
+        <Suspense fallback={null}>
+          <AdminPinModal
+            onSuccess={async (token) => {
+              setAdminToken(token);
+              setIsAdmin(true);
+              setShowPinModal(false);
+              await loadAll(searchQuery, statusFilter, categoryFilter, semanticMode);
+            }}
+            onClose={() => setShowPinModal(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

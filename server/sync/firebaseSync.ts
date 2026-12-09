@@ -33,6 +33,7 @@ import {
 } from "firebase/firestore";
 import type { DbClient } from "../db/adapter.ts";
 import { parseTagsSafe } from "../../shared/torah/tags.ts";
+import { applyInitialRelayCopiesCount } from "../../shared/torah/relayCopies.ts";
 import { normalizeAiCsvStatus, resolveBookAiCsvStatus } from "../../shared/aiCsvStatus.ts";
 import {
   joinAuthorsDisplay,
@@ -1099,6 +1100,7 @@ export class OtzarFirebaseSyncService {
     if (isShelfSet === 1 && typeof data.title_images_count === "number" && Number.isFinite(data.title_images_count)) {
       initialMeta._title_images_count = Math.max(0, Math.round(data.title_images_count));
     }
+    applyInitialRelayCopiesCount(initialMeta, data.copies_count);
     const initialExtractedJson = Object.keys(initialMeta).length > 0 ? JSON.stringify(initialMeta) : "";
 
     this.db.run(
@@ -1195,7 +1197,7 @@ export class OtzarFirebaseSyncService {
           staging = {
             parts: new Map(),
             total: totalParts,
-            meta: data,
+            meta: { ...data },
             timer: setTimeout(() => {
               const currentSt = this.relayChunkStaging.get(groupId);
               if (currentSt && currentSt.parts.size > 0) {
@@ -1205,6 +1207,8 @@ export class OtzarFirebaseSyncService {
             }, 300000),
           };
           this.relayChunkStaging.set(groupId, staging);
+        } else if (partIndex === 0 || (staging.meta.copies_count == null && data.copies_count != null)) {
+          staging.meta = { ...staging.meta, ...data };
         }
         const savedPartPath = saveB64(data.image_base64, data.mime_type);
         if (savedPartPath) {
@@ -1266,6 +1270,7 @@ export class OtzarFirebaseSyncService {
       if (isShelfSet === 1 && typeof data.title_images_count === "number" && Number.isFinite(data.title_images_count)) {
         initialMeta._title_images_count = Math.max(0, Math.round(data.title_images_count));
       }
+      applyInitialRelayCopiesCount(initialMeta, data.copies_count);
       const initialExtractedJson = Object.keys(initialMeta).length > 0 ? JSON.stringify(initialMeta) : "";
 
       this.db.run(

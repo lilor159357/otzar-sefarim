@@ -3,9 +3,15 @@ import { Database, Download, FileSpreadsheet, HardDrive, Ruler } from "lucide-re
 
 const ShelfCalibrationModal = lazy(() => import("../shelfAudit/ShelfCalibrationModal.tsx"));
 import type { HealthData } from "../../types.ts";
-import { SmartCsvPatchPanel } from "../SmartCsvPatchPanel.tsx";
-import { NormalizationCenterPanel } from "../NormalizationCenterPanel.tsx";
-import { SetupTransferPanel } from "../SetupTransferPanel.tsx";
+const SmartCsvPatchPanel = lazy(() =>
+  import("../SmartCsvPatchPanel.tsx").then((m) => ({ default: m.SmartCsvPatchPanel }))
+);
+const NormalizationCenterPanel = lazy(() =>
+  import("../NormalizationCenterPanel.tsx").then((m) => ({ default: m.NormalizationCenterPanel }))
+);
+const SetupTransferPanel = lazy(() =>
+  import("../SetupTransferPanel.tsx").then((m) => ({ default: m.SetupTransferPanel }))
+);
 
 interface MaintenanceSettingsSectionProps {
   health: HealthData | null;
@@ -47,14 +53,16 @@ export const MaintenanceSettingsSection: React.FC<MaintenanceSettingsSectionProp
 
   return (
     <div className="space-y-5 max-w-5xl">
-      <SmartCsvPatchPanel
-        initialFilteredBarcodes={smartCsvFilteredBarcodes}
-        focusNonce={smartCsvFocusNonce}
-        onCatalogUpdated={onReloadWithSemantic}
-      />
-      <NormalizationCenterPanel
-        onCatalogUpdated={onReloadWithSemantic}
-      />
+      <Suspense fallback={<div className="py-4 text-sm text-[var(--otzar-text-muted)]">טוען...</div>}>
+        <SmartCsvPatchPanel
+          initialFilteredBarcodes={smartCsvFilteredBarcodes}
+          focusNonce={smartCsvFocusNonce}
+          onCatalogUpdated={onReloadWithSemantic}
+        />
+        <NormalizationCenterPanel
+          onCatalogUpdated={onReloadWithSemantic}
+        />
+      </Suspense>
       <div className="max-w-3xl p-4 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="font-semibold text-sm flex items-center gap-2">
@@ -75,10 +83,12 @@ export const MaintenanceSettingsSection: React.FC<MaintenanceSettingsSectionProp
         </button>
       </div>
       <div className="max-w-3xl space-y-5">
-        <SetupTransferPanel
-          section="reset"
-          onReload={onReloadWithSemantic}
-        />
+        <Suspense fallback={null}>
+          <SetupTransferPanel
+            section="reset"
+            onReload={onReloadWithSemantic}
+          />
+        </Suspense>
 
         {/* Export & Local SQLite Backup */}
         <div className="p-5 rounded-xl border border-[var(--otzar-border-muted)] space-y-3">
