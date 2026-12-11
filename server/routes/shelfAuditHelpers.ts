@@ -1,5 +1,6 @@
 import type { DbClient } from "../db/adapter.ts";
 import { buildNormalizedBookSearch, enqueueSyncOutbox, newSyncId } from "../db/schema.ts";
+import { resolveNextLocationUpdatedAt } from "../../shared/torah/measuredShelfStale.ts";
 
 export interface AuditItemEntry {
   book_sync_id: string | null;
@@ -293,14 +294,20 @@ export function applyAuditItemsAndPendingCreationsTx(params: {
         const orientation = item.status_choice === "lying_top" ? "lying_top" : "standing";
         const norm = buildNormalizedBookSearch([code, title, volume, publisher]);
 
+        const newLocUpdatedAt = resolveNextLocationUpdatedAt({
+          isNew: true,
+          nextCabinetId: cabId,
+          nextShelfNumber: cabId ? shelfNum : null,
+          nowIso: now,
+        });
         db.run(
           `INSERT INTO books (
              barcode, title, titles_json, set_name, sub_series, set_global_number,
              author, authors_json, volume, coverage_range, publisher, pub_year, edition,
              category, categories_json, tags, normalized_search, cabinet_id, shelf_number,
              notes, status, label_printed, created_at, format_size, thickness_mm,
-             thickness_source, placement_orientation, pages_count, barcode_status, sync_id, updated_at
-           ) VALUES (?, ?, ?, '', '', NULL, '', '[]', ?, '', ?, '', '', '', '[]', '[]', ?, ?, ?, '', 'available', 0, ?, '', NULL, '', ?, NULL, 'assigned', ?, ?)`,
+             thickness_source, placement_orientation, pages_count, barcode_status, location_updated_at, sync_id, updated_at
+           ) VALUES (?, ?, ?, '', '', NULL, '', '[]', ?, '', ?, '', '', '', '[]', '[]', ?, ?, ?, '', 'available', 0, ?, '', NULL, '', ?, NULL, 'assigned', ?, ?, ?)`,
           code,
           title,
           JSON.stringify([title]),
@@ -311,6 +318,7 @@ export function applyAuditItemsAndPendingCreationsTx(params: {
           cabId ? shelfNum : null,
           now,
           orientation,
+          newLocUpdatedAt,
           syncId,
           now
         );
@@ -376,12 +384,23 @@ export function applyAuditItemsAndPendingCreationsTx(params: {
     }
 
     if (dirty) {
+      const nextLocUpdatedAt = resolveNextLocationUpdatedAt({
+        prevCabinetId: book.cabinet_id != null ? Number(book.cabinet_id) : null,
+        prevShelfNumber: book.shelf_number != null ? Number(book.shelf_number) : null,
+        prevLocationUpdatedAt: book.location_updated_at ? String(book.location_updated_at) : null,
+        prevCreatedAt: book.created_at ? String(book.created_at) : null,
+        prevUpdatedAt: book.updated_at ? String(book.updated_at) : null,
+        nextCabinetId: nextCabId,
+        nextShelfNumber: nextShelf,
+        nowIso: now,
+      });
       db.run(
-        "UPDATE books SET cabinet_id = ?, shelf_number = ?, placement_orientation = ?, notes = ?, updated_at = ? WHERE barcode = ?",
+        "UPDATE books SET cabinet_id = ?, shelf_number = ?, placement_orientation = ?, notes = ?, location_updated_at = ?, updated_at = ? WHERE barcode = ?",
         nextCabId,
         nextShelf,
         nextOrientation,
         nextNotes,
+        nextLocUpdatedAt,
         now,
         book.barcode
       );

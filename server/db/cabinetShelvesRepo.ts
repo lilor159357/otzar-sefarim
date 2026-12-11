@@ -10,6 +10,7 @@ import {
 } from "../../shared/torah/cabinetCapacity.ts";
 import {
   buildCabinetShelfSyncId,
+  buildMarkShelfFullMeasureParams,
   buildResetShelfPayload,
   buildUnifiedShelfWritePayload,
   normalizeShelfNumber,
@@ -230,6 +231,62 @@ export function upsertUnifiedShelfInDb(
   }
 
   return doc;
+}
+
+export function markUnifiedShelfFullInDb(
+  db: DbClient,
+  params: {
+    cabinetId?: number | null;
+    cabinetSyncId?: string | null;
+    shelfNumber: number;
+    widthCm?: number | null;
+    updatedAt?: string;
+    skipOutbox?: boolean;
+  }
+): UnifiedShelfDoc | null {
+  const cab = findActiveCabinet(db, { cabinetId: params.cabinetId, cabinetSyncId: params.cabinetSyncId });
+  if (!cab) return null;
+
+  const cabSyncId = ensureCabSyncId(db, cab);
+  const shelfNumber = normalizeShelfNumber(params.shelfNumber);
+  const existing = db.get<Record<string, unknown>>(
+    "SELECT * FROM cabinet_shelves WHERE cabinet_id = ? AND shelf_number = ? AND deleted_at IS NULL",
+    cab.id,
+    shelfNumber
+  );
+
+  const fallbackWidth =
+    existing && Number(existing.width_cm) > 0
+      ? Number(existing.width_cm)
+      : resolveCabinetDefaultShelfWidthCm(db, cab, shelfNumber);
+  const chosenWidth =
+    params.widthCm != null && Number.isFinite(Number(params.widthCm)) && Number(params.widthCm) > 0
+      ? Number(params.widthCm)
+      : fallbackWidth;
+
+  const fullParams = buildMarkShelfFullMeasureParams({
+    cabinetSyncId: cabSyncId,
+    cabinetId: cab.id,
+    cabinetCode: cab.code,
+    shelfNumber,
+    widthCm: chosenWidth,
+    lyingCm: existing && existing.lying_cm != null ? Number(existing.lying_cm) : 0,
+    updatedAt: params.updatedAt,
+  });
+
+  return upsertUnifiedShelfInDb(db, {
+    cabinetId: cab.id,
+    cabinetSyncId: cabSyncId,
+    shelfNumber: fullParams.shelfNumber,
+    shelfType: "standard",
+    widthCm: fullParams.widthCm,
+    freeCm: 0,
+    lyingCm: fullParams.lyingCm,
+    measuredAt: fullParams.updatedAt,
+    updatedAt: fullParams.updatedAt,
+    skipOutbox: params.skipOutbox,
+    syncWidthToCabinetJson: false,
+  });
 }
 
 export function resetUnifiedShelfInDb(

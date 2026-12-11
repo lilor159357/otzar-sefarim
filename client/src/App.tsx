@@ -14,7 +14,7 @@ import {
   Trash2,
   Bug,
 } from "lucide-react";
-import type { BookRow, CabinetRow, HealthData, ModuleKey, RoomDimensions, VolumeNotationRule } from "./types.ts";
+import type { BookRow, CabinetRow, HealthData, ModuleKey, RoomDimensions, UnifiedShelfRow, VolumeNotationRule } from "./types.ts";
 import { parseVolumeNotationRules, sanitizeBookDisplayLayoutConfig, type BookDisplayLayoutConfig } from "./lib/torahUtils.ts";
 import type { SettingsSubTabKey } from "./components/settings/SettingsTab.tsx";
 import { useStrings } from "./lib/stringsContext.tsx";
@@ -76,6 +76,7 @@ export default function App() {
   const [settings, setSettings] = useState<Record<string, any>>({});
   const [books, setBooks] = useState<BookRow[]>([]);
   const [cabinets, setCabinets] = useState<CabinetRow[]>([]);
+  const [cabinetShelves, setCabinetShelves] = useState<UnifiedShelfRow[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
@@ -120,11 +121,12 @@ export default function App() {
       if (sem && q.trim().length >= 2) {
         params.set("semantic", "1");
       }
-      const [hRes, sRes, bRes, cRes] = await Promise.all([
+      const [hRes, sRes, bRes, cRes, csRes] = await Promise.all([
         fetch("/api/health"),
         fetch("/api/settings"),
         fetch("/api/books?" + params.toString()),
         fetch("/api/cabinets"),
+        fetch("/api/cabinet-shelves"),
       ]);
       if (!hRes.ok || !bRes.ok) throw new Error("שגיאה בטעינת נתונים מהשרת המקומי");
       const semHeader = bRes.headers.get("X-Semantic-Status");
@@ -143,16 +145,20 @@ export default function App() {
       } else {
         setSemanticNotice(null);
       }
-      const [hData, sData, bData, cData] = await Promise.all([
+      const [hData, sData, bData, cData, csData] = await Promise.all([
         hRes.json(),
         sRes.json(),
         bRes.json(),
         cRes.json(),
+        csRes.ok ? csRes.json().catch(() => []) : Promise.resolve([]),
       ]);
       setHealth(hData);
       setSettings(sData);
       setBooks(bData);
       setCabinets(cData);
+      if (Array.isArray(csData)) {
+        setCabinetShelves(csData);
+      }
       setCatalogRefreshTick((tick) => tick + 1);
       applyTheme(sData.theme_preset || "otzar-orange", sData.theme_mode || "light");
     } catch (err: any) {
@@ -160,6 +166,17 @@ export default function App() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const refreshCabinetShelves = async () => {
+    try {
+      const res = await fetch("/api/cabinet-shelves");
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        setCabinetShelves(data);
+      }
+    } catch {}
   };
 
   useEffect(() => {
@@ -548,6 +565,8 @@ export default function App() {
                 isActive={effectiveTab === "search"}
                 books={books}
                 cabinets={cabinets}
+                cabinetShelves={cabinetShelves}
+                onRefreshCabinetShelves={refreshCabinetShelves}
                 entrance={settings.map_entrance}
                 roomDimensions={roomDimensions}
                 volumeNotationRules={volumeNotationRules}
@@ -674,6 +693,9 @@ export default function App() {
                 isActive={effectiveTab === "catalog"}
                 refreshTick={catalogRefreshTick}
                 cabinets={cabinets}
+                cabinetShelves={cabinetShelves}
+                books={books}
+                onRefreshCabinetShelves={refreshCabinetShelves}
                 nextBarcode={String(settings.next_barcode || "100007")}
                 barcodePrefix={String(settings.barcode_prefix || "")}
                 aiModel={String(settings.ai_model || "gemini-4-hydrogen")}
@@ -715,6 +737,9 @@ export default function App() {
           <LocationModal
             book={books.find((b) => b.barcode === quickEditBook.book.barcode) || quickEditBook.book}
             cabinets={cabinets}
+            cabinetShelves={cabinetShelves}
+            books={books}
+            onRefreshCabinetShelves={refreshCabinetShelves}
             entrance={settings.map_entrance}
             roomDimensions={roomDimensions}
             volumeNotationRules={volumeNotationRules}

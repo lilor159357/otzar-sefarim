@@ -1,9 +1,12 @@
-import type { BookRow, CabinetRow, MapEntrance, RoomDimensions, VolumeNotationRule } from "../../types.ts";
+import type { BookRow, CabinetRow, MapEntrance, RoomDimensions, UnifiedShelfRow, VolumeNotationRule } from "../../types.ts";
 import type { BookDisplayLayoutConfig } from "../../lib/torahUtils.ts";
 
 export interface LocationModalProps {
   book: BookRow;
   cabinets: CabinetRow[];
+  cabinetShelves?: UnifiedShelfRow[];
+  books?: BookRow[];
+  onRefreshCabinetShelves?: () => Promise<void>;
   entrance?: MapEntrance;
   roomDimensions?: RoomDimensions;
   volumeNotationRules?: VolumeNotationRule[];

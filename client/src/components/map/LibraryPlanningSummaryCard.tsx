@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Calculator } from "lucide-react";
+import { AlertTriangle, Calculator } from "lucide-react";
 import {
   computeNewLibraryOrderEstimate,
   type LibraryPlanningSummary,
@@ -42,8 +42,27 @@ export const LibraryPlanningSummaryCard: React.FC<LibraryPlanningSummaryCardProp
               <span>{planning.overflowShelvesCount} מדפי גג / מאולתר לפינוי ({planning.overflowOccupiedCm} ס״מ)</span>
             </>
           )}
+          {(planning.staleShelvesCount ?? 0) > 0 && (
+            <>
+              <span aria-hidden="true" className="mx-1.5">·</span>
+              <span className="font-bold text-amber-700 dark:text-amber-300">
+                {planning.staleShelvesCount} מדפים לבדיקה חוזרת (+{planning.staleAddedBooksCount ?? 0})
+              </span>
+            </>
+          )}
         </div>
       </div>
+
+      {(planning.staleShelvesCount ?? 0) > 0 && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/35 px-3 py-2 text-xs text-amber-950 dark:text-amber-100 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span>
+            <strong>מדפים לבדיקה חוזרת:</strong> ל-{planning.staleShelvesCount} מדפים מדודים נוספו{" "}
+            <strong className="tabular-nums">{planning.staleAddedBooksCount ?? 0}</strong> ספרים לאחר המדידה.
+            ניתן לסמן מדף כמלא (0 פנוי) בקליק אחד או למדוד מחדש בטבלה למטה.
+          </span>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
         <div className="p-2.5 rounded-lg bg-[var(--otzar-bg)] border border-[var(--otzar-border-muted)]">

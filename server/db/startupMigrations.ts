@@ -161,6 +161,19 @@ export function runStartupMigrations(db: DbClient, dbExistedBeforeOpen: boolean,
   } catch (err) {
     console.error("Failed running single_subseries_global_v1026 startup migration:", err);
   }
+  try {
+    const locUpdatedMigrated = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'location_updated_at_v1068'")?.value;
+    if (!locUpdatedMigrated) {
+      db.transaction(() => {
+        db.run(
+          "UPDATE books SET location_updated_at = COALESCE(NULLIF(created_at, ''), updated_at) WHERE (location_updated_at IS NULL OR TRIM(location_updated_at) = '') AND COALESCE(NULLIF(created_at, ''), updated_at) IS NOT NULL AND TRIM(COALESCE(NULLIF(created_at, ''), updated_at)) <> ''"
+        );
+        db.run("INSERT INTO settings (key, value) VALUES ('location_updated_at_v1068', 'done') ON CONFLICT(key) DO UPDATE SET value = 'done'");
+      });
+    }
+  } catch (err) {
+    console.error("Failed running location_updated_at_v1068 startup migration:", err);
+  }
   if (!dbExistedBeforeOpen) {
     db.run(
       "INSERT OR IGNORE INTO settings (key, value) VALUES ('last_seen_app_version', ?)",

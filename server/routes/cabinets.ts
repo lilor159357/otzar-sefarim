@@ -4,6 +4,7 @@ import { buildNormalizedBookSearch, enqueueSyncOutbox, newSyncId } from "../db/s
 import { requireAdmin } from "../auth/adminAuth.ts";
 import type { StringsTranslateFn } from "../../shared/strings/engine.ts";
 import { parseTagsSafe } from "../../shared/torah/tags.ts";
+import { resolveNextLocationUpdatedAt } from "../../shared/torah/measuredShelfStale.ts";
 import { parseShelfWidthsJson, parseSideWallMode, serializeShelfWidthsJson } from "../../shared/torah/cabinetCapacity.ts";
 import {
   resolveBookAuthors,
@@ -302,9 +303,16 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
               tagsArr.join(" "),
               String(b.notes || ""),
             ]);
+            const dupShelf = b.shelf_number != null ? Number(b.shelf_number) : 1;
+            const dupLocUpdatedAt = resolveNextLocationUpdatedAt({
+              isNew: true,
+              nextCabinetId: newCabId,
+              nextShelfNumber: dupShelf,
+              nowIso: now,
+            });
             db.run(
-              `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 0, ?, ?, ?, ?, 'assigned', ?, ?)`,
+              `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, location_updated_at, sync_id, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 0, ?, ?, ?, ?, 'assigned', ?, ?, ?)`,
               code,
               dupBookTitles[0] || String(b.title || ""),
               dupBookTitlesJson,
@@ -323,12 +331,13 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
               JSON.stringify(tagsArr),
               norm,
               newCabId,
-              b.shelf_number != null ? Number(b.shelf_number) : 1,
+              dupShelf,
               String(b.notes || ""),
               now,
               String(b.format_size || ""),
               b.thickness_mm != null ? Number(b.thickness_mm) : null,
               b.pages_count != null ? Number(b.pages_count) : null,
+              dupLocUpdatedAt,
               bSyncId,
               now
             );
@@ -384,12 +393,23 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
       db.transaction(() => {
         for (const b of matchingBooks) {
           const moved = Number(b.cabinet_id) !== targetCabId || Number(b.shelf_number) !== targetShelf;
+          const nextLocUpdatedAt = resolveNextLocationUpdatedAt({
+            prevCabinetId: b.cabinet_id != null ? Number(b.cabinet_id) : null,
+            prevShelfNumber: b.shelf_number != null ? Number(b.shelf_number) : null,
+            prevLocationUpdatedAt: b.location_updated_at ? String(b.location_updated_at) : null,
+            prevCreatedAt: b.created_at ? String(b.created_at) : null,
+            prevUpdatedAt: b.updated_at ? String(b.updated_at) : null,
+            nextCabinetId: targetCabId,
+            nextShelfNumber: targetShelf,
+            nowIso: now,
+          });
           db.run(
             moved
-              ? "UPDATE books SET cabinet_id = ?, shelf_number = ?, placement_orientation = 'standing', updated_at = ? WHERE barcode = ?"
-              : "UPDATE books SET cabinet_id = ?, shelf_number = ?, updated_at = ? WHERE barcode = ?",
+              ? "UPDATE books SET cabinet_id = ?, shelf_number = ?, placement_orientation = 'standing', location_updated_at = ?, updated_at = ? WHERE barcode = ?"
+              : "UPDATE books SET cabinet_id = ?, shelf_number = ?, location_updated_at = ?, updated_at = ? WHERE barcode = ?",
             targetCabId,
             targetShelf,
+            nextLocUpdatedAt,
             now,
             String(b.barcode)
           );
@@ -434,9 +454,15 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
             tagsArr.join(" "),
             String(b.notes || ""),
           ]);
+          const copyLocUpdatedAt = resolveNextLocationUpdatedAt({
+            isNew: true,
+            nextCabinetId: targetCabId,
+            nextShelfNumber: targetShelf,
+            nowIso: now,
+          });
           db.run(
-            `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 0, ?, ?, ?, ?, 'assigned', ?, ?)`,
+            `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, location_updated_at, sync_id, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 0, ?, ?, ?, ?, 'assigned', ?, ?, ?)`,
             code,
             copyBookTitles[0] || String(b.title || ""),
             copyBookTitlesJson,
@@ -461,6 +487,7 @@ export function registerCabinetRoutes(app: Express, db: DbClient, t: StringsTran
             String(b.format_size || ""),
             b.thickness_mm != null ? Number(b.thickness_mm) : null,
             b.pages_count != null ? Number(b.pages_count) : null,
+            copyLocUpdatedAt,
             bSyncId,
             now
           );

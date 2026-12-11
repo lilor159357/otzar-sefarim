@@ -14,6 +14,7 @@ import { resolveBookCategories } from "../../shared/torah/volumeAndCoverage.ts";
 import { computeCabinetCapacityMetrics, computeShelfLoadMetrics, getEffectiveShelfWidthCm, parseSideWallMode } from "../../shared/torah/volumeAndCoverage.ts";
 import { parseShelfType, type ShelfType } from "../../shared/torah/shelfModel.ts";
 import { computeLibraryPlanningSummary, resolveShelfEffectiveTruth, type PlanningShelfRowInput } from "../../shared/torah/libraryPlanning.ts";
+import { buildShelfLocationKey, computeStaleShelfStatuses, resolveNextLocationUpdatedAt } from "../../shared/torah/measuredShelfStale.ts";
 
 function getJsonSetting<T>(db: DbClient, key: string, fallback: T): T {
   const row = db.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", key);
@@ -256,8 +257,11 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
       placement_orientation: string | null;
       pages_count: number | null;
       status: string;
+      location_updated_at: string | null;
+      created_at: string | null;
+      updated_at: string | null;
     }>(
-      "SELECT barcode, title, set_name, sub_series, volume, set_global_number, coverage_range, category, categories_json, cabinet_id, shelf_number, format_size, thickness_mm, thickness_source, placement_orientation, pages_count, status FROM books WHERE deleted_at IS NULL"
+      "SELECT barcode, title, set_name, sub_series, volume, set_global_number, coverage_range, category, categories_json, cabinet_id, shelf_number, format_size, thickness_mm, thickness_source, placement_orientation, pages_count, status, location_updated_at, created_at, updated_at FROM books WHERE deleted_at IS NULL"
     );
 
     const roomRaw = getJsonSetting<{ width_m?: number; length_m?: number }>(db, "room_dimensions", { width_m: 6, length_m: 5 });
@@ -431,6 +435,23 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
       }
     }
 
+    const staleShelfStatuses = computeStaleShelfStatuses(
+      unifiedShelvesRaw.map((us) => ({
+        cabinetRef: us.cabinet_id,
+        shelfNumber: us.shelf_number,
+        measuredAt: us.measured_at,
+        shelfType: us.shelf_type,
+        widthCm: us.width_cm,
+        standingCm: us.standing_cm,
+        lyingCm: us.lying_cm,
+      })),
+      books.map((b) => ({
+        cabinetRef: b.cabinet_id,
+        shelfNumber: b.shelf_number,
+        location_updated_at: b.location_updated_at || b.created_at || b.updated_at || null,
+      }))
+    );
+
     const planningRows: PlanningShelfRowInput[] = [];
     const cabinetReports = Array.from(cabMap.values()).map((cab) => {
       const capMetrics = computeCabinetCapacityMetrics(
@@ -475,6 +496,10 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
           const load = computeShelfLoadMetrics(s.loadBooks, effectiveCapacityCm, 28);
           const usedCm = round1(load.totalLoadMm / 10);
           const catalogEstimatedLyingCm = round1(Math.max(0, load.estimatedTotalLoadCm - load.estimatedStandingCm));
+          const staleKey = buildShelfLocationKey(cab.id, s.shelfNumber);
+          const staleInfo = staleKey ? staleShelfStatuses.byKey.get(staleKey) : undefined;
+          const staleAdditionsCount = staleInfo?.addedBooksCount ?? 0;
+          const needsRemeasure = Boolean(staleInfo?.needsRemeasure);
           const planInput: PlanningShelfRowInput = {
             shelfNumber: s.shelfNumber,
             shelfType,
@@ -484,6 +509,7 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
             measuredAt: unified?.measured_at ?? null,
             catalogEstimatedStandingCm: load.estimatedStandingCm,
             catalogEstimatedLyingCm,
+            staleAdditionsCount,
           };
           planningRows.push(planInput);
           const truth = resolveShelfEffectiveTruth(planInput);
@@ -516,6 +542,8 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
             occupiedCm: truth.effectiveOccupiedCm,
             measuredAt: unified?.measured_at ?? null,
             isMeasured: truth.isMeasured,
+            needsRemeasure,
+            staleAdditionsCount,
             syncId: unified?.sync_id ?? null,
             updatedAt: unified?.updated_at ?? null,
             isWidthMeasured: isWidthMeasured || Boolean(unified && Math.abs(effectiveCapacityCm - capMetrics.usableWidthCm) >= 0.05),
@@ -920,9 +948,29 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
         const toShelf = Math.max(1, Math.min(cab.shelves_count || 5, Number(mv?.toShelf) || 1));
         const barcodes: string[] = Array.isArray(mv?.barcodes) ? mv.barcodes.map((b: unknown) => String(b).trim()).filter(Boolean) : [];
         for (const bc of barcodes) {
-          const bk = db.get<{ sync_id: string | null }>("SELECT sync_id FROM books WHERE barcode = ? AND deleted_at IS NULL", bc);
+          const bk = db.get<{ sync_id: string | null; cabinet_id: number | null; shelf_number: number | null; location_updated_at: string | null; created_at: string | null; updated_at: string | null }>(
+            "SELECT sync_id, cabinet_id, shelf_number, location_updated_at, created_at, updated_at FROM books WHERE barcode = ? AND deleted_at IS NULL",
+            bc
+          );
           if (!bk) continue;
-          db.run("UPDATE books SET cabinet_id = ?, shelf_number = ?, placement_orientation = 'standing', updated_at = ? WHERE barcode = ?", cab.id, toShelf, now, bc);
+          const nextLocUpdatedAt = resolveNextLocationUpdatedAt({
+            prevCabinetId: bk.cabinet_id,
+            prevShelfNumber: bk.shelf_number,
+            prevLocationUpdatedAt: bk.location_updated_at,
+            prevCreatedAt: bk.created_at,
+            prevUpdatedAt: bk.updated_at,
+            nextCabinetId: cab.id,
+            nextShelfNumber: toShelf,
+            nowIso: now,
+          });
+          db.run(
+            "UPDATE books SET cabinet_id = ?, shelf_number = ?, placement_orientation = 'standing', location_updated_at = ?, updated_at = ? WHERE barcode = ?",
+            cab.id,
+            toShelf,
+            nextLocUpdatedAt,
+            now,
+            bc
+          );
           if (bk.sync_id) enqueueSyncOutbox(db, "book", bk.sync_id, "upsert", { barcode: bc });
           movedBooks++;
         }

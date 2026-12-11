@@ -20,6 +20,9 @@ import { LocationViewBody } from "./location/LocationViewBody.tsx";
 export const LocationModal: React.FC<LocationModalProps> = ({
   book,
   cabinets,
+  cabinetShelves,
+  books,
+  onRefreshCabinetShelves,
   entrance,
   roomDimensions,
   volumeNotationRules,
@@ -259,6 +262,9 @@ export const LocationModal: React.FC<LocationModalProps> = ({
             <LocationEditForm
               book={book}
               cabinets={cabinets}
+              cabinetShelves={cabinetShelves}
+              books={books}
+              onRefreshCabinetShelves={onRefreshCabinetShelves}
               totalShelves={m.totalShelves}
               isCloneMode={m.isCloneMode}
               loadingClonePreview={m.loadingClonePreview}

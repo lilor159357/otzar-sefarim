@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { BarChart3, Plus, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, BarChart3, Plus, RefreshCw, X } from "lucide-react";
 import type { ShelvingReport } from "../../types.ts";
 import { LibraryPlanningSummaryCard } from "./LibraryPlanningSummaryCard.tsx";
 import { ShelfReportInlineActions } from "./ShelfReportInlineActions.tsx";
@@ -269,9 +269,16 @@ export const ShelvingReportModal: React.FC<ShelvingReportModalProps> = ({
                                 </td>
                                 <td className="py-2 px-3 tabular-nums">
                                   {sh.isMeasured ? (
-                                    <span className="text-emerald-700 dark:text-emerald-300 font-semibold">
-                                      מדוד
-                                    </span>
+                                    sh.needsRemeasure ? (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-[11px] font-bold">
+                                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                                        <span>לבדיקה חוזרת (+{sh.staleAdditionsCount ?? 0})</span>
+                                      </span>
+                                    ) : (
+                                      <span className="text-emerald-700 dark:text-emerald-300 font-semibold">
+                                        מדוד
+                                      </span>
+                                    )
                                   ) : (
                                     <span className="text-[var(--otzar-text-muted)]">טרם נמדד</span>
                                   )}
@@ -286,6 +293,8 @@ export const ShelvingReportModal: React.FC<ShelvingReportModalProps> = ({
                                     standingCm={effStanding}
                                     lyingCm={effLying}
                                     isMeasured={Boolean(sh.isMeasured)}
+                                    needsRemeasure={Boolean(sh.needsRemeasure)}
+                                    staleAdditionsCount={sh.staleAdditionsCount ?? 0}
                                     onChanged={onRefresh}
                                   />
                                 </td>

@@ -1,13 +1,17 @@
 import React from "react";
 import { Barcode, CheckCircle2, Layers, Save, Sparkles } from "lucide-react";
-import { FORMAT_SIZE_OPTIONS, type CabinetRow } from "../../types.ts";
+import { FORMAT_SIZE_OPTIONS, type BookRow, type CabinetRow, type UnifiedShelfRow } from "../../types.ts";
 import { AutocompleteInput } from "../AutocompleteInput.tsx";
+import { MeasuredShelfWarningBanner } from "../MeasuredShelfWarningBanner.tsx";
 import { AuthorsArrayInput } from "../AuthorsArrayInput.tsx";
 import { TitlesArrayInput } from "../TitlesArrayInput.tsx";
 import { CategoriesArrayInput } from "../CategoriesArrayInput.tsx";
 
 interface ManualCatalogTabProps {
   cabinets: CabinetRow[];
+  cabinetShelves?: UnifiedShelfRow[];
+  books?: BookRow[];
+  onRefreshCabinetShelves?: () => Promise<void>;
   selectedManualCab?: CabinetRow;
   previewStart: string;
   previewEnd: string;
@@ -69,6 +73,9 @@ interface ManualCatalogTabProps {
 
 export const ManualCatalogTab: React.FC<ManualCatalogTabProps> = ({
   cabinets,
+  cabinetShelves,
+  books,
+  onRefreshCabinetShelves,
   selectedManualCab,
   previewStart,
   previewEnd,
@@ -449,6 +456,18 @@ export const ManualCatalogTab: React.FC<ManualCatalogTabProps> = ({
             className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
           />
         </div>
+
+        {cabinetId && (
+          <div className="md:col-span-12">
+            <MeasuredShelfWarningBanner
+              cabinetId={cabinetId}
+              shelfNumber={shelfNumber}
+              cabinetShelves={cabinetShelves}
+              books={books}
+              onMarkedFull={onRefreshCabinetShelves}
+            />
+          </div>
+        )}
       </div>
 
       <div className="pt-3 border-t border-[var(--otzar-border-muted)] flex flex-wrap items-center justify-between gap-3">

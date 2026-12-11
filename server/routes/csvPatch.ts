@@ -25,6 +25,7 @@ import {
 import { joinTagsDisplay, parseTagsSafe } from "../../shared/torah/tags.ts";
 import { normalizeFormatSize } from "../../shared/torah/formatSize.ts";
 import { normalizeAiCsvStatus, resolveBookAiCsvStatus, type AiCsvStatus } from "../../shared/aiCsvStatus.ts";
+import { resolveNextLocationUpdatedAt } from "../../shared/torah/measuredShelfStale.ts";
 import {
   pruneStalePendingProposals,
   readPendingProposalsMap,
@@ -1323,6 +1324,16 @@ export function applyPreviewWithSelections(
           nextNotes,
         ]);
 
+        const nextLocationUpdatedAt = resolveNextLocationUpdatedAt({
+          prevCabinetId: existing.cabinet_id != null ? Number(existing.cabinet_id) : null,
+          prevShelfNumber: existing.shelf_number != null ? Number(existing.shelf_number) : null,
+          prevLocationUpdatedAt: existing.location_updated_at ? String(existing.location_updated_at) : null,
+          prevCreatedAt: existing.created_at ? String(existing.created_at) : null,
+          prevUpdatedAt: existing.updated_at ? String(existing.updated_at) : null,
+          nextCabinetId,
+          nextShelfNumber: nextShelfNum,
+          nowIso: appliedAt,
+        });
         db.run(
           `UPDATE books SET
             title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?,
@@ -1331,7 +1342,7 @@ export function applyPreviewWithSelections(
             tags = ?, format_size = ?, notes = ?,
             cabinet_id = ?, shelf_number = ?, status = ?, barcode_status = ?,
             thickness_mm = ?, pages_count = ?,
-            normalized_search = ?, ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ?
+            normalized_search = ?, ai_csv_status = ?, ai_csv_checked_at = ?, location_updated_at = ?, updated_at = ?
            WHERE barcode = ?`,
           nextTitle,
           nextTitlesJson,
@@ -1359,6 +1370,7 @@ export function applyPreviewWithSelections(
           norm,
           item.nextAiStatus,
           nextCheckedAt,
+          nextLocationUpdatedAt,
           appliedAt,
           item.barcode
         );
@@ -1558,8 +1570,16 @@ export async function undoLastCsvPatch(
   db.transaction(() => {
     for (const prev of backedUpRows) {
       const bc = String(prev.barcode || "").trim();
-      const active = db.get<{ barcode: string; sync_id: string | null }>(
-        "SELECT barcode, sync_id FROM books WHERE barcode = ? AND deleted_at IS NULL",
+      const active = db.get<{
+        barcode: string;
+        sync_id: string | null;
+        cabinet_id: number | null;
+        shelf_number: number | null;
+        location_updated_at: string | null;
+        created_at: string | null;
+        updated_at: string | null;
+      }>(
+        "SELECT barcode, sync_id, cabinet_id, shelf_number, location_updated_at, created_at, updated_at FROM books WHERE barcode = ? AND deleted_at IS NULL",
         bc
       );
       if (!active) continue;
@@ -1588,6 +1608,16 @@ export async function undoLastCsvPatch(
         String(prev.notes || ""),
       ]);
 
+      const restoredLocationUpdatedAt = resolveNextLocationUpdatedAt({
+        prevCabinetId: active.cabinet_id,
+        prevShelfNumber: active.shelf_number,
+        prevLocationUpdatedAt: prev.location_updated_at ? String(prev.location_updated_at) : active.location_updated_at,
+        prevCreatedAt: prev.created_at ? String(prev.created_at) : active.created_at,
+        prevUpdatedAt: prev.updated_at ? String(prev.updated_at) : active.updated_at,
+        nextCabinetId: prev.cabinet_id != null ? Number(prev.cabinet_id) : null,
+        nextShelfNumber: prev.shelf_number != null ? Number(prev.shelf_number) : null,
+        nowIso: restoredAt,
+      });
       db.run(
         `UPDATE books SET
           title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?,
@@ -1595,7 +1625,7 @@ export async function undoLastCsvPatch(
           publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?,
           tags = ?, format_size = ?, thickness_mm = ?, pages_count = ?,
           notes = ?, cabinet_id = ?, shelf_number = ?, status = ?, barcode_status = ?,
-          normalized_search = ?, ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ?
+          normalized_search = ?, ai_csv_status = ?, ai_csv_checked_at = ?, location_updated_at = ?, updated_at = ?
          WHERE barcode = ?`,
         String(prev.title || ""),
         String(prev.titles_json || "[]"),
@@ -1623,6 +1653,7 @@ export async function undoLastCsvPatch(
         norm,
         prev.ai_csv_status ? normalizeAiCsvStatus(prev.ai_csv_status, prev.ai_csv_checked_at) : (prev.ai_csv_checked_at ? "checked" : "unchecked"),
         prev.ai_csv_checked_at ? String(prev.ai_csv_checked_at) : null,
+        restoredLocationUpdatedAt,
         restoredAt,
         bc
       );

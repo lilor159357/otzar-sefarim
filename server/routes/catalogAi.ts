@@ -29,6 +29,11 @@ import {
 import { findAuthorityMatch } from "../search/torahAuthority.ts";
 import { computeSharedSetTags, filterSharedSetTags, parseTagsSafe } from "../../shared/torah/tags.ts";
 import { preserveRelayCopiesCount } from "../../shared/torah/relayCopies.ts";
+import {
+  preserveRelayShelfMeasuredMeta,
+  resolveNextLocationUpdatedAt,
+  resolveRelaySessionMeasuredTarget,
+} from "../../shared/torah/measuredShelfStale.ts";
 import { shouldAttachSetFallbackLocation } from "../../shared/torah/continueSetLocation.ts";
 import {
   compareSetBooks,
@@ -608,6 +613,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               (setExtracted as any)._batch_override = preMeta._batch_override;
             }
             preserveRelayCopiesCount(preMeta, setExtracted as any);
+            preserveRelayShelfMeasuredMeta(preMeta, setExtracted as any);
             if (presetSetName) {
               setExtracted.set_name = presetSetName;
             }
@@ -816,6 +822,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               (extracted as any)._batch_override = preMeta._batch_override;
             }
             preserveRelayCopiesCount(preMeta, extracted as any);
+            preserveRelayShelfMeasuredMeta(preMeta, extracted as any);
             if (presetSetName) {
               extracted.set_name = presetSetName;
             }
@@ -1541,6 +1548,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       nextSeedMeta._batch_override = prevMeta._batch_override;
     }
     preserveRelayCopiesCount(prevMeta, nextSeedMeta);
+    preserveRelayShelfMeasuredMeta(prevMeta, nextSeedMeta);
     if (prevMeta.set_name && (Number(row.is_shelf_set) === 1 || prevMeta._preset_set_locked)) {
       nextSeedMeta.set_name = String(prevMeta.set_name);
     }
@@ -1624,13 +1632,22 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       volumes, // optional array for batch shelf-set approval
     } = req.body || {};
 
-    const existingRow = db.get<{ id: number; image_path: string; extra_images_json: string; source_book_barcode?: string | null }>(
-      "SELECT id, image_path, extra_images_json, source_book_barcode FROM ai_catalog_queue WHERE id = ? AND deleted_at IS NULL",
+    const existingRow = db.get<{ id: number; image_path: string; extra_images_json: string; source_book_barcode?: string | null; extracted_json?: string | null }>(
+      "SELECT id, image_path, extra_images_json, source_book_barcode, extracted_json FROM ai_catalog_queue WHERE id = ? AND deleted_at IS NULL",
       id
     );
     if (!existingRow) {
       return res.status(404).json({ error: t("errors.aiQueueItemNotFound") });
     }
+    let parsedQueueMeta: Record<string, unknown> | null = null;
+    if (existingRow.extracted_json) {
+      try {
+        parsedQueueMeta = JSON.parse(existingRow.extracted_json) as Record<string, unknown>;
+      } catch {
+        parsedQueueMeta = null;
+      }
+    }
+    const approveSessionMeasuredTarget = resolveRelaySessionMeasuredTarget(parsedQueueMeta);
 
     const prefix = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'barcode_prefix'")?.value ?? "";
     let nextNum =
@@ -1733,8 +1750,21 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           String(effNotes || "").trim(),
         ]);
 
+        const nextRequeueCabId = cabinet_id ? Number(cabinet_id) : (existingBookForRequeue.cabinet_id != null ? Number(existingBookForRequeue.cabinet_id) : null);
+        const nextRequeueShelf = shelf_number ? Number(shelf_number) : (existingBookForRequeue.shelf_number != null ? Number(existingBookForRequeue.shelf_number) : null);
+        const requeueLocUpdatedAt = resolveNextLocationUpdatedAt({
+          prevCabinetId: existingBookForRequeue.cabinet_id != null ? Number(existingBookForRequeue.cabinet_id) : null,
+          prevShelfNumber: existingBookForRequeue.shelf_number != null ? Number(existingBookForRequeue.shelf_number) : null,
+          prevLocationUpdatedAt: existingBookForRequeue.location_updated_at ? String(existingBookForRequeue.location_updated_at) : null,
+          prevCreatedAt: existingBookForRequeue.created_at ? String(existingBookForRequeue.created_at) : null,
+          prevUpdatedAt: existingBookForRequeue.updated_at ? String(existingBookForRequeue.updated_at) : null,
+          nextCabinetId: nextRequeueCabId,
+          nextShelfNumber: nextRequeueShelf,
+          nowIso: now,
+          sessionMeasuredTarget: approveSessionMeasuredTarget,
+        });
         db.run(
-          "UPDATE books SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, updated_at = ? WHERE barcode = ?",
+          "UPDATE books SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, location_updated_at = ?, updated_at = ? WHERE barcode = ?",
           effTitlesList[0] || effCleanTitle,
           effTitlesJson,
           cleanTopSetName,
@@ -1751,14 +1781,15 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           resolvedApproveCategories.categoriesJson,
           JSON.stringify(tagsArr),
           norm,
-          cabinet_id ? Number(cabinet_id) : existingBookForRequeue.cabinet_id,
-          shelf_number ? Number(shelf_number) : existingBookForRequeue.shelf_number,
+          nextRequeueCabId,
+          nextRequeueShelf,
           String(effNotes || "").trim(),
           nextStatus,
           preservedLabelPrinted,
           String(effFormatSize || "").trim(),
           parsedThickness,
           parsedPages,
+          requeueLocUpdatedAt,
           now,
           code
         );
@@ -1836,9 +1867,18 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               vNotes,
             ]);
 
+            const batchCabId = cabinet_id ? Number(cabinet_id) : null;
+            const batchShelfNum = shelf_number ? Number(shelf_number) : 1;
+            const batchLocUpdatedAt = resolveNextLocationUpdatedAt({
+              isNew: true,
+              nextCabinetId: batchCabId,
+              nextShelfNumber: batchShelfNum,
+              nowIso: now,
+              sessionMeasuredTarget: approveSessionMeasuredTarget,
+            });
             db.run(
-              `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at) 
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?)`,
+              `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, location_updated_at, sync_id, updated_at) 
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?, ?)`,
               code,
               vTitles[0] || vTitle,
               vTitlesJson,
@@ -1856,14 +1896,15 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               resolvedApproveCategories.categoriesJson,
               JSON.stringify(tagsArr),
               norm,
-              cabinet_id ? Number(cabinet_id) : null,
-              shelf_number ? Number(shelf_number) : 1,
+              batchCabId,
+              batchShelfNum,
               String(vNotes).trim(),
               String(status),
               now,
               vFormatSize,
               parsedThickness,
               parsedPages,
+              batchLocUpdatedAt,
               syncId,
               now
             );
@@ -1929,8 +1970,21 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             tagsArr.join(" "),
             String(notes),
           ]);
+          const nextSingleReqCabId = cabinet_id ? Number(cabinet_id) : null;
+          const nextSingleReqShelf = shelf_number ? Number(shelf_number) : null;
+          const singleReqLocUpdatedAt = resolveNextLocationUpdatedAt({
+            prevCabinetId: existingBookForRequeue.cabinet_id != null ? Number(existingBookForRequeue.cabinet_id) : null,
+            prevShelfNumber: existingBookForRequeue.shelf_number != null ? Number(existingBookForRequeue.shelf_number) : null,
+            prevLocationUpdatedAt: existingBookForRequeue.location_updated_at ? String(existingBookForRequeue.location_updated_at) : null,
+            prevCreatedAt: existingBookForRequeue.created_at ? String(existingBookForRequeue.created_at) : null,
+            prevUpdatedAt: existingBookForRequeue.updated_at ? String(existingBookForRequeue.updated_at) : null,
+            nextCabinetId: nextSingleReqCabId,
+            nextShelfNumber: nextSingleReqShelf,
+            nowIso: now,
+            sessionMeasuredTarget: approveSessionMeasuredTarget,
+          });
           db.run(
-            "UPDATE books SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, updated_at = ? WHERE barcode = ?",
+            "UPDATE books SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, location_updated_at = ?, updated_at = ? WHERE barcode = ?",
             resolvedApproveTitles.primaryTitle,
             resolvedApproveTitles.titlesJson,
             cleanTopSetName,
@@ -1947,14 +2001,15 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             resolvedApproveCategories.categoriesJson,
             JSON.stringify(tagsArr),
             norm,
-            cabinet_id ? Number(cabinet_id) : null,
-            shelf_number ? Number(shelf_number) : null,
+            nextSingleReqCabId,
+            nextSingleReqShelf,
             String(notes).trim(),
             nextStatus,
             preservedLabelPrinted,
             String(format_size || "").trim(),
             parsedThickness,
             parsedPages,
+            singleReqLocUpdatedAt,
             now,
             code
           );
@@ -2007,8 +2062,17 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             tagsArr.join(" "),
             String(notes),
           ]);
+          const singleCabId = cabinet_id ? Number(cabinet_id) : null;
+          const singleShelfNum = shelf_number ? Number(shelf_number) : 1;
+          const singleLocUpdatedAt = resolveNextLocationUpdatedAt({
+            isNew: true,
+            nextCabinetId: singleCabId,
+            nextShelfNumber: singleShelfNum,
+            nowIso: now,
+            sessionMeasuredTarget: approveSessionMeasuredTarget,
+          });
           db.run(
-            "INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, sync_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?)",
+            "INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, location_updated_at, sync_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?, ?)",
             code,
             resolvedApproveTitles.primaryTitle,
             resolvedApproveTitles.titlesJson,
@@ -2026,14 +2090,15 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             resolvedApproveCategories.categoriesJson,
             JSON.stringify(tagsArr),
             norm,
-            cabinet_id ? Number(cabinet_id) : null,
-            shelf_number ? Number(shelf_number) : 1,
+            singleCabId,
+            singleShelfNum,
             String(notes).trim(),
             String(status),
             now,
             String(format_size || "").trim(),
             parsedThickness,
             parsedPages,
+            singleLocUpdatedAt,
             syncId,
             now
           );
@@ -2650,8 +2715,18 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           nextTags.join(" "),
           nextNotes,
         ]);
+        const nextBulkLocUpdatedAt = resolveNextLocationUpdatedAt({
+          prevCabinetId: b.cabinet_id != null ? Number(b.cabinet_id) : null,
+          prevShelfNumber: b.shelf_number != null ? Number(b.shelf_number) : null,
+          prevLocationUpdatedAt: b.location_updated_at ? String(b.location_updated_at) : null,
+          prevCreatedAt: b.created_at ? String(b.created_at) : null,
+          prevUpdatedAt: b.updated_at ? String(b.updated_at) : null,
+          nextCabinetId: nextCabinetId != null ? Number(nextCabinetId) : null,
+          nextShelfNumber: nextShelf != null ? Number(nextShelf) : null,
+          nowIso: now,
+        });
         db.run(
-          "UPDATE books SET sub_series = ?, coverage_range = ?, author = ?, authors_json = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, notes = ?, status = ?, cabinet_id = ?, shelf_number = ?, tags = ?, normalized_search = ?, updated_at = ? WHERE barcode = ?",
+          "UPDATE books SET sub_series = ?, coverage_range = ?, author = ?, authors_json = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, notes = ?, status = ?, cabinet_id = ?, shelf_number = ?, tags = ?, normalized_search = ?, location_updated_at = ?, updated_at = ? WHERE barcode = ?",
           nextSubSeries,
           nextCoverage,
           nextAuthor,
@@ -2672,6 +2747,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           nextShelf,
           JSON.stringify(nextTags),
           norm,
+          nextBulkLocUpdatedAt,
           now,
           b.barcode
         );
@@ -2832,15 +2908,26 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
     let updatedQueue = 0;
 
     db.transaction(() => {
-      const unassigned = db.all<{ barcode: string; sync_id: string | null }>(
-        "SELECT barcode, sync_id FROM books WHERE set_name = ? AND deleted_at IS NULL AND (cabinet_id IS NULL OR cabinet_id = 0)",
+      const unassigned = db.all<{ barcode: string; sync_id: string | null; cabinet_id: number | null; shelf_number: number | null; location_updated_at: string | null; created_at: string | null; updated_at: string | null }>(
+        "SELECT barcode, sync_id, cabinet_id, shelf_number, location_updated_at, created_at, updated_at FROM books WHERE set_name = ? AND deleted_at IS NULL AND (cabinet_id IS NULL OR cabinet_id = 0)",
         setName
       );
       for (const b of unassigned) {
+        const nextLocUpdatedAt = resolveNextLocationUpdatedAt({
+          prevCabinetId: b.cabinet_id,
+          prevShelfNumber: b.shelf_number,
+          prevLocationUpdatedAt: b.location_updated_at,
+          prevCreatedAt: b.created_at,
+          prevUpdatedAt: b.updated_at,
+          nextCabinetId: cabinetId,
+          nextShelfNumber: shelfNumber,
+          nowIso: now,
+        });
         db.run(
-          "UPDATE books SET cabinet_id = ?, shelf_number = ?, updated_at = ? WHERE barcode = ?",
+          "UPDATE books SET cabinet_id = ?, shelf_number = ?, location_updated_at = ?, updated_at = ? WHERE barcode = ?",
           cabinetId,
           shelfNumber,
+          nextLocUpdatedAt,
           now,
           b.barcode
         );
@@ -2953,8 +3040,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
 
   app.post("/api/recycle-bin/books/:barcode/restore", requireAdmin, (req, res) => {
     const barcode = String(req.params.barcode || "").trim();
-    const existing = db.get<{ sync_id: string | null; cabinet_id: number | null; deleted_at: string | null }>(
-      "SELECT sync_id, cabinet_id, deleted_at FROM books WHERE barcode = ?",
+    const existing = db.get<{ sync_id: string | null; cabinet_id: number | null; shelf_number: number | null; location_updated_at: string | null; created_at: string | null; updated_at: string | null; deleted_at: string | null }>(
+      "SELECT sync_id, cabinet_id, shelf_number, location_updated_at, created_at, updated_at, deleted_at FROM books WHERE barcode = ?",
       barcode
     );
     if (!existing || !existing.deleted_at) {
@@ -2966,9 +3053,21 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       existing.cabinet_id != null
         ? db.get<{ id: number }>("SELECT id FROM cabinets WHERE id = ? AND deleted_at IS NULL", existing.cabinet_id)?.id ?? null
         : null;
+    const restoredLocUpdatedAt = resolveNextLocationUpdatedAt({
+      isNew: cabActive != null,
+      prevCabinetId: existing.cabinet_id,
+      prevShelfNumber: existing.shelf_number,
+      prevLocationUpdatedAt: existing.location_updated_at,
+      prevCreatedAt: existing.created_at,
+      prevUpdatedAt: existing.updated_at,
+      nextCabinetId: cabActive,
+      nextShelfNumber: cabActive != null ? existing.shelf_number : null,
+      nowIso,
+    });
     db.transaction(() => {
       db.run(
-        "UPDATE books SET deleted_at = NULL, updated_at = ?, sync_id = ?, cabinet_id = ?, shelf_number = CASE WHEN ? IS NULL THEN NULL ELSE shelf_number END WHERE barcode = ?",
+        "UPDATE books SET deleted_at = NULL, location_updated_at = ?, updated_at = ?, sync_id = ?, cabinet_id = ?, shelf_number = CASE WHEN ? IS NULL THEN NULL ELSE shelf_number END WHERE barcode = ?",
+        restoredLocUpdatedAt,
         nowIso,
         syncId,
         cabActive,

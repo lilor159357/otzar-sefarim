@@ -135,6 +135,7 @@ export function initSchemaAndSeed(db: DbClient): void {
       placement_orientation TEXT NOT NULL DEFAULT 'standing',
       pages_count INTEGER,
       barcode_status TEXT NOT NULL DEFAULT 'assigned',
+      location_updated_at TEXT NOT NULL DEFAULT '',
       sync_id TEXT,
       updated_at TEXT NOT NULL DEFAULT '',
       deleted_at TEXT
@@ -277,6 +278,10 @@ export function initSchemaAndSeed(db: DbClient): void {
   ensureColumn(db, "books", "thickness_mm", "REAL");
   ensureColumn(db, "books", "pages_count", "INTEGER");
   ensureColumn(db, "books", "barcode_status", "TEXT NOT NULL DEFAULT 'assigned'");
+  ensureColumn(db, "books", "location_updated_at", "TEXT NOT NULL DEFAULT ''");
+  db.run(
+    "UPDATE books SET location_updated_at = COALESCE(NULLIF(created_at, ''), updated_at) WHERE (location_updated_at IS NULL OR TRIM(location_updated_at) = '') AND COALESCE(NULLIF(created_at, ''), updated_at) IS NOT NULL AND TRIM(COALESCE(NULLIF(created_at, ''), updated_at)) <> ''"
+  );
   ensureColumn(db, "books", "sync_id", "TEXT");
   ensureColumn(db, "books", "updated_at", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "books", "deleted_at", "TEXT");
@@ -528,9 +533,9 @@ export function initSchemaAndSeed(db: DbClient): void {
         const sampleCategories = b.category ? [b.category] : [];
         const norm = buildNormalizedBookSearch([b.barcode, b.title, ...sampleTitles, b.author, ...sampleAuthors, b.volume, b.publisher, b.category, ...sampleCategories, b.tags.join(" "), b.notes]);
         db.run(
-          `INSERT INTO books (barcode, title, titles_json, author, authors_json, volume, publisher, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, barcode_status, sync_id, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', ?, ?)`,
-          b.barcode, b.title, JSON.stringify(sampleTitles), b.author, JSON.stringify(sampleAuthors), b.volume, b.publisher, b.category, JSON.stringify(sampleCategories), JSON.stringify(b.tags), norm, b.cabinet_id, b.shelf_number, b.notes, b.status, b.label_printed, now, `demo-book-${b.barcode}`, now
+          `INSERT INTO books (barcode, title, titles_json, author, authors_json, volume, publisher, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, barcode_status, location_updated_at, sync_id, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', ?, ?, ?)`,
+          b.barcode, b.title, JSON.stringify(sampleTitles), b.author, JSON.stringify(sampleAuthors), b.volume, b.publisher, b.category, JSON.stringify(sampleCategories), JSON.stringify(b.tags), norm, b.cabinet_id, b.shelf_number, b.notes, b.status, b.label_printed, now, now, `demo-book-${b.barcode}`, now
         );
       }
 

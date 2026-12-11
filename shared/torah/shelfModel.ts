@@ -106,6 +106,42 @@ export function buildUnifiedShelfWritePayload(params: BuildQuickShelfParams): Un
   };
 }
 
+export function buildMarkShelfFullMeasureParams(params: {
+  cabinetSyncId: string;
+  cabinetId?: number | null;
+  cabinetCode?: string;
+  shelfNumber: number;
+  widthCm: number;
+  lyingCm?: number | null;
+  updatedAt?: string;
+}): BuildQuickShelfParams {
+  const safeWidth = Math.max(1, round1(Number(params.widthCm) || 116));
+  const preservedLyingCm = Math.max(0, round1(Number(params.lyingCm) || 0));
+  return {
+    cabinetSyncId: params.cabinetSyncId,
+    cabinetId: params.cabinetId ?? null,
+    cabinetCode: params.cabinetCode,
+    shelfNumber: normalizeShelfNumber(params.shelfNumber),
+    shelfType: "standard",
+    widthCm: safeWidth,
+    freeCm: 0,
+    lyingCm: preservedLyingCm,
+    updatedAt: params.updatedAt,
+  };
+}
+
+export function buildMarkShelfFullWritePayload(params: {
+  cabinetSyncId: string;
+  cabinetId?: number | null;
+  cabinetCode?: string;
+  shelfNumber: number;
+  widthCm: number;
+  lyingCm?: number | null;
+  updatedAt?: string;
+}): UnifiedShelfDoc {
+  return buildUnifiedShelfWritePayload(buildMarkShelfFullMeasureParams(params));
+}
+
 export function buildResetShelfPayload(params: {
   cabinetSyncId: string;
   cabinetId?: number | null;

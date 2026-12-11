@@ -2,6 +2,7 @@ import type { Express, Response } from "express";
 import type { DbClient } from "../db/adapter.ts";
 import { buildNormalizedBookSearch, enqueueSyncOutbox } from "../db/schema.ts";
 import { resolvePreferredCoverageUnitForSet } from "../db/startupMigrations.ts";
+import { resolveNextLocationUpdatedAt } from "../../shared/torah/measuredShelfStale.ts";
 import { requireAdmin } from "../auth/adminAuth.ts";
 import { compareSetBooks, getAuthoritySuggestions, readCustomVolumeNotationRules } from "../search/torahAuthority.ts";
 import {
@@ -488,9 +489,19 @@ export function registerBookSetRoutes(
           nextNotes,
         ]);
 
+        const nextLocationUpdatedAt = resolveNextLocationUpdatedAt({
+          prevCabinetId: prevCabId,
+          prevShelfNumber: prevShelfNum,
+          prevLocationUpdatedAt: existing.location_updated_at ? String(existing.location_updated_at) : null,
+          prevCreatedAt: existing.created_at ? String(existing.created_at) : null,
+          prevUpdatedAt: existing.updated_at ? String(existing.updated_at) : null,
+          nextCabinetId,
+          nextShelfNumber,
+          nowIso: now,
+        });
         db.run(
           `UPDATE books
-           SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ?
+           SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, ai_csv_status = ?, ai_csv_checked_at = ?, location_updated_at = ?, updated_at = ?
            WHERE barcode = ?`,
           nextTitle || String(existing.title || ""),
           nextTitlesJson,
@@ -519,6 +530,7 @@ export function registerBookSetRoutes(
           nextPages,
           nextAiCsvStatus,
           nextAiCsvCheckedAt,
+          nextLocationUpdatedAt,
           now,
           bc
         );

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { X } from "lucide-react";
-import type { BookRow, CabinetRow } from "../../types.ts";
+import type { BookRow, CabinetRow, UnifiedShelfRow } from "../../types.ts";
+import { MeasuredShelfWarningBanner } from "../MeasuredShelfWarningBanner.tsx";
 import { FORMAT_SIZE_OPTIONS } from "../../types.ts";
 import { AutocompleteInput } from "../AutocompleteInput.tsx";
 import { AuthorsArrayInput } from "../AuthorsArrayInput.tsx";
@@ -18,6 +19,9 @@ interface BulkEditModalProps {
   selectedCount: number;
   firstSelectedBook?: BookRow;
   cabinets: CabinetRow[];
+  cabinetShelves?: UnifiedShelfRow[];
+  books?: BookRow[];
+  onRefreshCabinetShelves?: () => Promise<void>;
   applyingBulk: boolean;
   onSubmitFields: (fields: Record<string, any>, tagsMode: "merge" | "replace") => Promise<void>;
   onClose: () => void;
@@ -27,6 +31,9 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
   selectedCount,
   firstSelectedBook,
   cabinets,
+  cabinetShelves,
+  books,
+  onRefreshCabinetShelves,
   applyingBulk,
   onSubmitFields,
   onClose,
@@ -492,6 +499,17 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                   ))}
                 </select>
               </div>
+              {bulkEnabled.location && bulkCabinetId && (
+                <MeasuredShelfWarningBanner
+                  cabinetId={bulkCabinetId}
+                  shelfNumber={bulkShelfNumber}
+                  cabinetShelves={cabinetShelves}
+                  books={books}
+                  compact
+                  className="mt-2"
+                  onMarkedFull={onRefreshCabinetShelves}
+                />
+              )}
             </div>
 
             {/* status */}

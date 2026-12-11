@@ -6,6 +6,7 @@ import { requireAdmin } from "../auth/adminAuth.ts";
 import { searchBooksOffline, type SearchableBook } from "../search/torahSearch.ts";
 import type { StringsTranslateFn } from "../../shared/strings/engine.ts";
 import { parseTagsSafe } from "../../shared/torah/tags.ts";
+import { resolveNextLocationUpdatedAt } from "../../shared/torah/measuredShelfStale.ts";
 import { normalizeAiCsvStatus, resolveBookAiCsvStatus } from "../../shared/aiCsvStatus.ts";
 import { removePendingProposalsForBarcodes } from "./csvPendingProposalsStore.ts";
 import {
@@ -229,15 +230,22 @@ export function registerBookRoutes(
         }
         const syncId = newSyncId();
         const norm = buildNormalizedBookSearch([code, primaryTitle, ...finalPostTitles, cleanSetName, cleanSubSeries, postAuthorDisplay, ...postAuthors, finalVolume, normalizedCov, publisher, pub_year, edition, primaryCategory, ...postCategories, tagsArr.join(" "), notes]);
+        const nextLocUpdatedAt = resolveNextLocationUpdatedAt({
+          isNew: true,
+          nextCabinetId: cabinet_id ? Number(cabinet_id) : null,
+          nextShelfNumber: shelf_number ? Number(shelf_number) : null,
+          nowIso: now,
+        });
         db.run(
-          `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, thickness_source, placement_orientation, pages_count, barcode_status, sync_id, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, thickness_source, placement_orientation, pages_count, barcode_status, location_updated_at, sync_id, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           code, primaryTitle, postTitlesJson, cleanSetName, cleanSubSeries, parsedGlobalNum, postAuthorDisplay, postAuthorsJson, finalVolume, normalizedCov, String(publisher).trim(),
           String(pub_year).trim(), String(edition).trim(),
           primaryCategory, postCategoriesJson, JSON.stringify(tagsArr), norm, cabinet_id ? Number(cabinet_id) : null,
           shelf_number ? Number(shelf_number) : null, String(notes).trim(), status, now,
           String(format_size || "").trim(), parsedThickness, postThicknessSource, postOrientation, parsedPages,
           barcode_status === "pending_barcode" ? "pending_barcode" : "assigned",
+          nextLocUpdatedAt,
           syncId, now
         );
         enqueueSyncOutbox(db, "book", syncId, "upsert", { barcode: code });
@@ -333,6 +341,16 @@ export function registerBookRoutes(
     const normalizedCov = normalizeCoverageRange(String(coverage_range || ""), preferredCovUnit);
     const finalVolume = String(volume || "").trim();
     const now = new Date().toISOString();
+    const nextLocationUpdatedAt = resolveNextLocationUpdatedAt({
+      prevCabinetId: prevCabIdNum,
+      prevShelfNumber: prevShelfNum,
+      prevLocationUpdatedAt: existing.location_updated_at ? String(existing.location_updated_at) : null,
+      prevCreatedAt: existing.created_at ? String(existing.created_at) : null,
+      prevUpdatedAt: existing.updated_at ? String(existing.updated_at) : null,
+      nextCabinetId: nextCabIdNum,
+      nextShelfNumber: nextShelfNum,
+      nowIso: now,
+    });
 
     const putAuthors = Array.isArray(authors)
       ? normalizeAuthorsList(authors)
@@ -410,7 +428,7 @@ export function registerBookRoutes(
     db.transaction(() => {
       db.run(
         `UPDATE books
-         SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, barcode_status = ?, ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ?
+         SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, barcode_status = ?, ai_csv_status = ?, ai_csv_checked_at = ?, location_updated_at = ?, updated_at = ?
          WHERE barcode = ?`,
         putPrimaryTitle,
         putTitlesJson,
@@ -440,6 +458,7 @@ export function registerBookRoutes(
         String(barcode_status || "assigned"),
         nextAiCsvStatus,
         nextAiCsvCheckedAt,
+        nextLocationUpdatedAt,
         now,
         barcode
       );

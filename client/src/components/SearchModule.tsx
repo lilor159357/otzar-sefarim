@@ -15,6 +15,7 @@ import type {
   CabinetRow,
   MapEntrance,
   RoomDimensions,
+  UnifiedShelfRow,
   VolumeNotationRule,
 } from "../types.ts";
 import { LocationModal } from "./LocationModal.tsx";
@@ -47,6 +48,8 @@ interface SearchModuleProps {
   isActive?: boolean;
   books: BookRow[];
   cabinets: CabinetRow[];
+  cabinetShelves?: UnifiedShelfRow[];
+  onRefreshCabinetShelves?: () => Promise<void>;
   entrance?: MapEntrance;
   roomDimensions?: RoomDimensions;
   volumeNotationRules?: VolumeNotationRule[];
@@ -70,6 +73,8 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
   isActive = true,
   books,
   cabinets,
+  cabinetShelves,
+  onRefreshCabinetShelves,
   entrance,
   roomDimensions,
   volumeNotationRules,
@@ -732,6 +737,9 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
       <QuickAddBookModal
         isOpen={isAdmin && showQuickAdd}
         cabinets={cabinets}
+        cabinetShelves={cabinetShelves}
+        books={books}
+        onRefreshCabinetShelves={onRefreshCabinetShelves}
         onSavedNotice={(notice) => {
           setSaveError(null);
           setSaveNotice(notice);
@@ -849,6 +857,9 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
           selectedCount={selectedBarcodes.length}
           firstSelectedBook={firstSelectedBook}
           cabinets={cabinets}
+          cabinetShelves={cabinetShelves}
+          books={books}
+          onRefreshCabinetShelves={onRefreshCabinetShelves}
           applyingBulk={applyingBulk}
           onSubmitFields={handleBulkFieldsSubmit}
           onClose={() => setShowBulkModal(false)}
@@ -859,6 +870,9 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
         <LocationModal
           book={selectedBook}
           cabinets={cabinets}
+          cabinetShelves={cabinetShelves}
+          books={books}
+          onRefreshCabinetShelves={onRefreshCabinetShelves}
           entrance={entrance}
           roomDimensions={roomDimensions}
           volumeNotationRules={volumeNotationRules}

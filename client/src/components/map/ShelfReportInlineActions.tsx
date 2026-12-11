@@ -10,6 +10,8 @@ interface ShelfReportInlineActionsProps {
   standingCm: number;
   lyingCm: number;
   isMeasured: boolean;
+  needsRemeasure?: boolean;
+  staleAdditionsCount?: number;
   onChanged: () => void;
 }
 
@@ -21,6 +23,8 @@ export const ShelfReportInlineActions: React.FC<ShelfReportInlineActionsProps> =
   standingCm,
   lyingCm,
   isMeasured,
+  needsRemeasure = false,
+  staleAdditionsCount = 0,
   onChanged,
 }) => {
   const [editing, setEditing] = useState(false);
@@ -94,6 +98,28 @@ export const ShelfReportInlineActions: React.FC<ShelfReportInlineActionsProps> =
     }
   };
 
+  const handleMarkFull = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await fetch(`/api/cabinets/${cabinetId}/shelves/${shelfNumber}/mark-full`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(widthCm > 0 ? { widthCm } : {}),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "סימון המדף כמלא נכשל");
+      }
+      setEditing(false);
+      onChanged();
+    } catch (e: any) {
+      setErr(e?.message || "סימון המדף כמלא נכשל");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleReset = async () => {
     setBusy(true);
     setErr(null);
@@ -127,6 +153,22 @@ export const ShelfReportInlineActions: React.FC<ShelfReportInlineActionsProps> =
           <Pencil className="w-3 h-3" />
           <span>ערוך</span>
         </button>
+        {isMeasured && needsRemeasure && shelfType === "standard" && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleMarkFull}
+            title={
+              staleAdditionsCount > 0
+                ? `סמן מדף זה כמלא (0 פנוי) ושמור שוכבים — נוספו ${staleAdditionsCount} ספרים`
+                : "סמן מדף זה כמלא (0 פנוי) ושמור שוכבים"
+            }
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+          >
+            <Check className="w-3 h-3" />
+            <span>סמן כמלא (0 פנוי)</span>
+          </button>
+        )}
         {isMeasured && (
           <button
             type="button"

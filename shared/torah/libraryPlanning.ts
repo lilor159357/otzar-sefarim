@@ -16,6 +16,7 @@ export interface PlanningShelfRowInput {
   measuredAt: string | null;
   catalogEstimatedStandingCm: number;
   catalogEstimatedLyingCm: number;
+  staleAdditionsCount?: number;
 }
 
 export interface ResolvedShelfTruth {
@@ -67,6 +68,8 @@ export interface LibraryPlanningSummary {
   measuredShelvesCount: number;
   unmeasuredShelvesCount: number;
   overflowShelvesCount: number;
+  staleShelvesCount: number;
+  staleAddedBooksCount: number;
 }
 
 export function computeLibraryPlanningSummary(
@@ -82,6 +85,8 @@ export function computeLibraryPlanningSummary(
   let measuredShelvesCount = 0;
   let unmeasuredShelvesCount = 0;
   let overflowShelvesCount = 0;
+  let staleShelvesCount = 0;
+  let staleAddedBooksCount = 0;
 
   for (const row of shelves) {
     if (Number(row.shelfNumber) <= 0) {
@@ -97,6 +102,11 @@ export function computeLibraryPlanningSummary(
     if (truth.isMeasured) {
       measuredOccupiedCm += truth.effectiveOccupiedCm;
       measuredShelvesCount += 1;
+      const staleAdditions = Math.max(0, Math.round(Number(row.staleAdditionsCount) || 0));
+      if (staleAdditions > 0) {
+        staleShelvesCount += 1;
+        staleAddedBooksCount += staleAdditions;
+      }
     } else {
       estimatedUnmeasuredOccupiedCm += truth.effectiveOccupiedCm;
       if (truth.shelfType === "standard") {
@@ -139,6 +149,8 @@ export function computeLibraryPlanningSummary(
     measuredShelvesCount,
     unmeasuredShelvesCount,
     overflowShelvesCount,
+    staleShelvesCount,
+    staleAddedBooksCount,
   };
 }
 

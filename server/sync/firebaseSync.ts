@@ -34,6 +34,11 @@ import {
 import type { DbClient } from "../db/adapter.ts";
 import { parseTagsSafe } from "../../shared/torah/tags.ts";
 import { applyInitialRelayCopiesCount } from "../../shared/torah/relayCopies.ts";
+import {
+  applyInitialRelayShelfMeasuredMeta,
+  parseIsoTimestampMs,
+  resolveNextLocationUpdatedAt,
+} from "../../shared/torah/measuredShelfStale.ts";
 import { normalizeAiCsvStatus, resolveBookAiCsvStatus } from "../../shared/aiCsvStatus.ts";
 import {
   joinAuthorsDisplay,
@@ -1101,6 +1106,12 @@ export class OtzarFirebaseSyncService {
       initialMeta._title_images_count = Math.max(0, Math.round(data.title_images_count));
     }
     applyInitialRelayCopiesCount(initialMeta, data.copies_count);
+    applyInitialRelayShelfMeasuredMeta(initialMeta, {
+      resolvedCabId: defaultCabId,
+      cabinetSyncId: cabSyncId || null,
+      defaultShelfNumber: defaultShelf,
+      rawMeasuredAt: data.shelf_measured_at,
+    });
     const initialExtractedJson = Object.keys(initialMeta).length > 0 ? JSON.stringify(initialMeta) : "";
 
     this.db.run(
@@ -1207,7 +1218,11 @@ export class OtzarFirebaseSyncService {
             }, 300000),
           };
           this.relayChunkStaging.set(groupId, staging);
-        } else if (partIndex === 0 || (staging.meta.copies_count == null && data.copies_count != null)) {
+        } else if (
+          partIndex === 0 ||
+          (staging.meta.copies_count == null && data.copies_count != null) ||
+          (staging.meta.shelf_measured_at == null && data.shelf_measured_at != null)
+        ) {
           staging.meta = { ...staging.meta, ...data };
         }
         const savedPartPath = saveB64(data.image_base64, data.mime_type);
@@ -1271,6 +1286,12 @@ export class OtzarFirebaseSyncService {
         initialMeta._title_images_count = Math.max(0, Math.round(data.title_images_count));
       }
       applyInitialRelayCopiesCount(initialMeta, data.copies_count);
+      applyInitialRelayShelfMeasuredMeta(initialMeta, {
+        resolvedCabId: defaultCabId,
+        cabinetSyncId: cabSyncId || null,
+        defaultShelfNumber: defaultShelf,
+        rawMeasuredAt: data.shelf_measured_at,
+      });
       const initialExtractedJson = Object.keys(initialMeta).length > 0 ? JSON.stringify(initialMeta) : "";
 
       this.db.run(
@@ -1842,6 +1863,7 @@ export class OtzarFirebaseSyncService {
               status: String(bk.status || "available"),
               label_printed: Number(bk.label_printed) ? 1 : 0,
               created_at: String(bk.created_at || nowIso),
+              location_updated_at: String(bk.location_updated_at || bk.created_at || bk.updated_at || nowIso),
               updated_at: String(bk.updated_at || nowIso),
               ai_csv_status: resolveBookAiCsvStatus(bk),
               ai_csv_checked_at: bk.ai_csv_checked_at ? String(bk.ai_csv_checked_at) : null,
@@ -2350,11 +2372,26 @@ export class OtzarFirebaseSyncService {
           this.db.exec("PRAGMA defer_foreign_keys = ON;");
           this.db.run("UPDATE loans SET book_barcode = ? WHERE book_barcode = ?", targetBarcode, oldBarcode);
         }
+        const nextShelfNumRemote = data.shelf_number != null ? Number(data.shelf_number) : null;
+        const remoteLocMs = parseIsoTimestampMs(data.location_updated_at);
+        const nextLocationUpdatedAt =
+          remoteLocMs !== null
+            ? String(data.location_updated_at).trim()
+            : resolveNextLocationUpdatedAt({
+                prevCabinetId: existing.cabinet_id != null ? Number(existing.cabinet_id) : null,
+                prevShelfNumber: existing.shelf_number != null ? Number(existing.shelf_number) : null,
+                prevLocationUpdatedAt: existing.location_updated_at ? String(existing.location_updated_at) : null,
+                prevCreatedAt: existing.created_at ? String(existing.created_at) : null,
+                prevUpdatedAt: existing.updated_at ? String(existing.updated_at) : null,
+                nextCabinetId: cabId,
+                nextShelfNumber: nextShelfNumRemote,
+                nowIso: remoteUpdated,
+              });
         this.db.run(
           `UPDATE books
            SET barcode = ?, title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?,
                tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?,
-               format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, barcode_status = ?, ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ?, deleted_at = NULL
+               format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, barcode_status = ?, ai_csv_status = ?, ai_csv_checked_at = ?, location_updated_at = ?, updated_at = ?, deleted_at = NULL
                ${embBlob !== undefined ? ", embedding = ?" : ""}
            WHERE sync_id = ?`,
           targetBarcode,
@@ -2375,7 +2412,7 @@ export class OtzarFirebaseSyncService {
           JSON.stringify(tagsArr),
           norm,
           cabId,
-          data.shelf_number != null ? Number(data.shelf_number) : null,
+          nextShelfNumRemote,
           String(data.notes || ""),
           String(data.status || "available"),
           Number(data.label_printed) ? 1 : 0,
@@ -2387,6 +2424,7 @@ export class OtzarFirebaseSyncService {
           barcodeStatus,
           nextAiCsvStatus,
           nextAiCsvCheckedAt,
+          nextLocationUpdatedAt,
           remoteUpdated,
           ...(embBlob !== undefined ? [embBlob] : []),
           syncId
@@ -2397,12 +2435,15 @@ export class OtzarFirebaseSyncService {
           renamePendingProposalBarcode(this.db, oldBarcode, targetBarcode, { skipDirty: true });
         }
       } else {
+        const insertLocMs = parseIsoTimestampMs(data.location_updated_at);
+        const insertLocationUpdatedAt =
+          insertLocMs !== null ? String(data.location_updated_at).trim() : String(data.created_at || remoteUpdated);
         this.db.run(
           `INSERT INTO books
            (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, embedding,
             cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, thickness_source, placement_orientation, pages_count,
-            barcode_status, ai_csv_status, ai_csv_checked_at, sync_id, updated_at, deleted_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+            barcode_status, ai_csv_status, ai_csv_checked_at, location_updated_at, sync_id, updated_at, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
           targetBarcode,
           rTitlePrimary,
           rTitlesJson,
@@ -2435,6 +2476,7 @@ export class OtzarFirebaseSyncService {
           barcodeStatus,
           normalizeAiCsvStatus(data.ai_csv_status, data.ai_csv_checked_at),
           data.ai_csv_checked_at ? String(data.ai_csv_checked_at) : null,
+          insertLocationUpdatedAt,
           syncId,
           remoteUpdated
         );

@@ -46,6 +46,23 @@ export interface HealthData {
   };
 }
 
+export interface UnifiedShelfRow {
+  id?: number;
+  sync_id?: string;
+  cabinet_id: number;
+  cabinet_sync_id?: string | null;
+  cabinet_code?: string;
+  shelf_number: number;
+  shelf_type?: ShelfType;
+  width_cm?: number | null;
+  standing_cm?: number | null;
+  lying_cm?: number | null;
+  measured_at?: string | null;
+  updated_at?: string | null;
+  needs_remeasure?: boolean;
+  stale_additions_count?: number;
+}
+
 export interface CabinetRow {
   id: number;
   code: string;
@@ -109,6 +126,7 @@ export interface BookRow {
   status: "available" | "borrowed" | "reference_only" | "lost";
   label_printed: number;
   created_at: string;
+  location_updated_at?: string;
   sync_id?: string;
   updated_at?: string;
   ai_csv_status?: "unchecked" | "pending" | "checked" | null;
@@ -313,6 +331,8 @@ export interface ShelvingShelfReport {
   occupiedCm?: number;
   measuredAt?: string | null;
   isMeasured?: boolean;
+  needsRemeasure?: boolean;
+  staleAdditionsCount?: number;
   syncId?: string | null;
   updatedAt?: string | null;
   isWidthMeasured?: boolean;

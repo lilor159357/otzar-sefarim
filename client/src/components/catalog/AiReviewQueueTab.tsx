@@ -1,6 +1,8 @@
 import React from "react";
 import { CheckCircle2, Sparkles, Wand2 } from "lucide-react";
-import { FORMAT_SIZE_OPTIONS, type AiQueueItem, type CabinetRow, type VolumeNotationRule } from "../../types.ts";
+import { FORMAT_SIZE_OPTIONS, type AiQueueItem, type BookRow, type CabinetRow, type UnifiedShelfRow, type VolumeNotationRule } from "../../types.ts";
+import { resolveRelaySessionMeasuredTarget } from "../../../../shared/torah/measuredShelfStale.ts";
+import { MeasuredShelfWarningBanner } from "../MeasuredShelfWarningBanner.tsx";
 import { AutocompleteInput } from "../AutocompleteInput.tsx";
 import { AuthorsArrayInput } from "../AuthorsArrayInput.tsx";
 import { TitlesArrayInput } from "../TitlesArrayInput.tsx";
@@ -26,6 +28,9 @@ interface AiReviewQueueTabProps {
   setSubTab: React.Dispatch<React.SetStateAction<CatalogSubTab>>;
   loadQueue: () => Promise<void>;
   cabinets: CabinetRow[];
+  cabinetShelves?: UnifiedShelfRow[];
+  books?: BookRow[];
+  onRefreshCabinetShelves?: () => Promise<void>;
   selectedRevCab?: CabinetRow;
   volumeNotationRules?: VolumeNotationRule[];
   activeImageIndex: number;
@@ -127,6 +132,9 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
   setSubTab,
   loadQueue,
   cabinets,
+  cabinetShelves,
+  books,
+  onRefreshCabinetShelves,
   selectedRevCab,
   volumeNotationRules,
   activeImageIndex,
@@ -719,6 +727,16 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
                     />
                   </div>
                 </div>
+                {revCabinetId && (
+                  <MeasuredShelfWarningBanner
+                    cabinetId={revCabinetId}
+                    shelfNumber={revShelf}
+                    cabinetShelves={cabinetShelves}
+                    books={books}
+                    sessionMeasuredTarget={resolveRelaySessionMeasuredTarget(activeReviewItem?.extracted)}
+                    onMarkedFull={onRefreshCabinetShelves}
+                  />
+                )}
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <label htmlFor="cat-rev-status" className="block text-xs font-medium">סטטוס</label>

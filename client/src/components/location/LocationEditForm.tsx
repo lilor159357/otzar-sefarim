@@ -1,7 +1,8 @@
 import React from "react";
 import { AlertTriangle, Copy, Save, Sparkles, Trash2, Wand2 } from "lucide-react";
-import type { BookRow, CabinetRow } from "../../types.ts";
+import type { BookRow, CabinetRow, UnifiedShelfRow } from "../../types.ts";
 import { FORMAT_SIZE_OPTIONS } from "../../types.ts";
+import { MeasuredShelfWarningBanner } from "../MeasuredShelfWarningBanner.tsx";
 import type { CoverageAnomalyWarning } from "../../lib/torahUtils.ts";
 import type { PatternTargetField } from "../SetPatternBuilderModal.tsx";
 import { AutocompleteInput } from "../AutocompleteInput.tsx";
@@ -33,6 +34,9 @@ const SetSyncFieldBox: React.FC<SetSyncFieldBoxProps> = ({ visible, checked, onT
 interface LocationEditFormProps {
   book: BookRow;
   cabinets: CabinetRow[];
+  cabinetShelves?: UnifiedShelfRow[];
+  books?: BookRow[];
+  onRefreshCabinetShelves?: () => Promise<void>;
   totalShelves: number;
   isCloneMode: boolean;
   loadingClonePreview: boolean;
@@ -97,6 +101,9 @@ interface LocationEditFormProps {
 export const LocationEditForm: React.FC<LocationEditFormProps> = ({
   book,
   cabinets,
+  cabinetShelves,
+  books,
+  onRefreshCabinetShelves,
   totalShelves,
   isCloneMode,
   loadingClonePreview,
@@ -532,6 +539,22 @@ export const LocationEditForm: React.FC<LocationEditFormProps> = ({
             className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
           />
         </div>
+        {cabinetId && (
+          <div className="md:col-span-2">
+            <MeasuredShelfWarningBanner
+              cabinetId={cabinetId}
+              shelfNumber={shelfNumber}
+              cabinetShelves={cabinetShelves}
+              books={books}
+              unchangedLocation={
+                !isCloneMode &&
+                String(book.cabinet_id ?? "") === String(cabinetId || "") &&
+                Number(book.shelf_number ?? 1) === Number(shelfNumber || 1)
+              }
+              onMarkedFull={onRefreshCabinetShelves}
+            />
+          </div>
+        )}
       </div>
 
       {hasSetName && (

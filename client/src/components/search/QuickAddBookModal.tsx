@@ -1,11 +1,15 @@
 import React, { useState } from "react";
-import type { CabinetRow } from "../../types.ts";
+import type { BookRow, CabinetRow, UnifiedShelfRow } from "../../types.ts";
 import { AuthorsArrayInput } from "../AuthorsArrayInput.tsx";
+import { MeasuredShelfWarningBanner } from "../MeasuredShelfWarningBanner.tsx";
 import { normalizeAuthorsList, joinAuthorsDisplay } from "../../lib/torahUtils.ts";
 
 interface QuickAddBookModalProps {
   isOpen: boolean;
   cabinets: CabinetRow[];
+  cabinetShelves?: UnifiedShelfRow[];
+  books?: BookRow[];
+  onRefreshCabinetShelves?: () => Promise<void>;
   onSavedNotice: (notice: string) => void;
   onError: (err: string | null) => void;
   onReload: () => Promise<void>;
@@ -14,6 +18,9 @@ interface QuickAddBookModalProps {
 export const QuickAddBookModal: React.FC<QuickAddBookModalProps> = ({
   isOpen,
   cabinets,
+  cabinetShelves,
+  books,
+  onRefreshCabinetShelves,
   onSavedNotice,
   onError,
   onReload,
@@ -123,6 +130,18 @@ export const QuickAddBookModal: React.FC<QuickAddBookModalProps> = ({
           {savingBook ? "שומר..." : "שמור"}
         </button>
       </div>
+      {newCabinetId && (
+        <div className="md:col-span-6">
+          <MeasuredShelfWarningBanner
+            cabinetId={newCabinetId}
+            shelfNumber={Number(newShelf) || 1}
+            cabinetShelves={cabinetShelves}
+            books={books}
+            compact
+            onMarkedFull={onRefreshCabinetShelves}
+          />
+        </div>
+      )}
     </form>
   );
 };

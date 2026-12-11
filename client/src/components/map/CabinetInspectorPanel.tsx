@@ -506,10 +506,19 @@ export const CabinetInspectorPanel: React.FC<CabinetInspectorPanelProps> = ({
                           <span className="w-12 shrink-0 text-[var(--otzar-text-muted)]">מדף {sh.shelfNumber}</span>
                           <div className="flex-1 h-1.5 rounded-full bg-[var(--otzar-surface-alt)] overflow-hidden">
                             <div
-                              className={`h-full ${sh.isOverloaded ? "bg-red-500" : pct > 85 ? "bg-amber-500" : "bg-[var(--otzar-accent)]"}`}
+                              className={`h-full ${sh.isOverloaded ? "bg-red-500" : sh.needsRemeasure || pct > 85 ? "bg-amber-500" : "bg-[var(--otzar-accent)]"}`}
                               style={{ width: `${Math.min(100, pct)}%` }}
                             />
                           </div>
+                          {sh.needsRemeasure && (
+                            <span
+                              title={`נוספו ${sh.staleAdditionsCount ?? 0} ספרים מאז המדידה — מדף לבדיקה חוזרת`}
+                              className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300 shrink-0"
+                            >
+                              <AlertTriangle className="w-3 h-3" />
+                              <span>+{sh.staleAdditionsCount ?? 0}</span>
+                            </span>
+                          )}
                           <span className={`w-10 text-left ${sh.isOverloaded ? "text-red-600 font-bold" : "text-[var(--otzar-text-muted)]"}`}>
                             {pct}%
                           </span>

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Camera, CheckCircle2, Layers, Trash2, X } from "lucide-react";
-import type { AiQueueItem, CabinetRow, VolumeNotationRule } from "../types.ts";
+import type { AiQueueItem, BookRow, CabinetRow, UnifiedShelfRow, VolumeNotationRule } from "../types.ts";
 import { RecycleBinModal } from "./RecycleBinModal.tsx";
 import { SetPatternBuilderModal } from "./SetPatternBuilderModal.tsx";
 import type { CoverageVolumeSuggestion } from "../lib/torahUtils.ts";
@@ -18,6 +18,9 @@ interface CatalogModuleProps {
   isActive?: boolean;
   refreshTick?: number;
   cabinets: CabinetRow[];
+  cabinetShelves?: UnifiedShelfRow[];
+  books?: BookRow[];
+  onRefreshCabinetShelves?: () => Promise<void>;
   nextBarcode: string;
   barcodePrefix: string;
   aiModel: string;
@@ -32,6 +35,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
   isActive = true,
   refreshTick = 0,
   cabinets,
+  cabinetShelves,
+  books,
+  onRefreshCabinetShelves,
   nextBarcode,
   barcodePrefix,
   hasApiKey,
@@ -298,6 +304,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
       {subTab === "manual" && (
         <ManualCatalogTab
           cabinets={cabinets}
+          cabinetShelves={cabinetShelves}
+          books={books}
+          onRefreshCabinetShelves={onRefreshCabinetShelves}
           selectedManualCab={manual.selectedManualCab}
           previewStart={manual.previewStart}
           previewEnd={manual.previewEnd}
@@ -440,6 +449,9 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
           setSubTab={setSubTab}
           loadQueue={loadQueue}
           cabinets={cabinets}
+          cabinetShelves={cabinetShelves}
+          books={books}
+          onRefreshCabinetShelves={onRefreshCabinetShelves}
           selectedRevCab={review.selectedRevCab}
           volumeNotationRules={volumeNotationRules}
           activeImageIndex={review.activeImageIndex}
