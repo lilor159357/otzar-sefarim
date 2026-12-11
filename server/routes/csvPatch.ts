@@ -1926,25 +1926,51 @@ export function registerCsvPatchRoutes(
   t: StringsTranslateFn = fallbackT
 ): void {
   app.get("/api/export/smart-meta", requireAdmin, (_req, res) => {
-    const cabinets = db.all<{ id: number; code: string; main_subject: string }>(
+    const rawCabinets = db.all<{ id: number; code: string; main_subject: string }>(
       "SELECT id, code, main_subject FROM cabinets WHERE deleted_at IS NULL ORDER BY code ASC"
     );
-    const setRows = db.all<{ set_name: string }>(
-      "SELECT set_name FROM books WHERE deleted_at IS NULL AND TRIM(COALESCE(set_name, '')) != ''"
+    const cabCountsRows = db.all<{ cabinet_id: number | null; cnt: number }>(
+      "SELECT cabinet_id, COUNT(*) AS cnt FROM books WHERE deleted_at IS NULL AND cabinet_id IS NOT NULL GROUP BY cabinet_id"
     );
-    const groupedSets = new Map<string, { set_name: string; count: number }>();
+    const cabCountMap = new Map<number, number>();
+    for (const r of cabCountsRows) {
+      if (r.cabinet_id != null) cabCountMap.set(Number(r.cabinet_id), Number(r.cnt || 0));
+    }
+    const cabinets = rawCabinets.map((c) => ({
+      ...c,
+      count: cabCountMap.get(Number(c.id)) || 0,
+    }));
+
+    const setRows = db.all<{ set_name: string; cabinet_id: number | null }>(
+      "SELECT set_name, cabinet_id FROM books WHERE deleted_at IS NULL AND TRIM(COALESCE(set_name, '')) != ''"
+    );
+    const groupedSets = new Map<
+      string,
+      { set_name: string; count: number; cabinetSet: Set<number>; countsByCabinet: Record<string, number> }
+    >();
     for (const r of setRows) {
       const rawName = String(r.set_name || "").trim();
       const key = normalizeSetGroupKey(rawName);
       if (!key) continue;
-      const existing = groupedSets.get(key);
-      if (existing) {
-        existing.count += 1;
-      } else {
-        groupedSets.set(key, { set_name: rawName, count: 1 });
+      let existing = groupedSets.get(key);
+      if (!existing) {
+        existing = { set_name: rawName, count: 0, cabinetSet: new Set<number>(), countsByCabinet: {} };
+        groupedSets.set(key, existing);
+      }
+      existing.count += 1;
+      if (r.cabinet_id != null) {
+        const cabId = Number(r.cabinet_id);
+        existing.cabinetSet.add(cabId);
+        const ck = String(cabId);
+        existing.countsByCabinet[ck] = (existing.countsByCabinet[ck] || 0) + 1;
       }
     }
-    const sets = Array.from(groupedSets.values()).sort((a, b) => a.set_name.localeCompare(b.set_name, "he"));
+    const sets = Array.from(groupedSets.values())
+      .map(({ cabinetSet, ...rest }) => ({
+        ...rest,
+        cabinetIds: Array.from(cabinetSet.values()),
+      }))
+      .sort((a, b) => a.set_name.localeCompare(b.set_name, "he"));
     res.json({
       columns: CSV_PATCH_COLUMNS,
       cabinets,

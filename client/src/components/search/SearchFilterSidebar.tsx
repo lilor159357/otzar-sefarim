@@ -2,12 +2,16 @@ import React from "react";
 import { Filter, RotateCcw, SlidersHorizontal } from "lucide-react";
 import type { BookRow, CabinetRow } from "../../types.ts";
 import { findSetDisplayOverride, type BookDisplayLayoutConfig } from "../../lib/torahUtils.ts";
-import type { AiCheckedFilter, AuthorFilterOption } from "./searchSortUtils.ts";
+import type { AiCheckedFilter } from "./searchSortUtils.ts";
+import type { CascadingFacetsResult } from "../../../../shared/torah/cascadingFilters.ts";
+import { SearchableSelect } from "../SearchableSelect.tsx";
+import { useStrings } from "../../lib/stringsContext.tsx";
 
 interface SearchFilterSidebarProps {
   isAdmin: boolean;
   activeFilterCount: number;
   onResetAllFilters: () => void;
+  facets: CascadingFacetsResult<BookRow>;
   cabinets: CabinetRow[];
   cabinetFilter: string;
   onCabinetFilterChange: (val: string) => void;
@@ -18,22 +22,16 @@ interface SearchFilterSidebarProps {
   onSetTypeFilterChange: (val: string) => void;
   specificSetFilter: string;
   onSpecificSetFilterChange: (val: string) => void;
-  setNames: string[];
-  booksBySetMap: Map<string, BookRow[]>;
   bookDisplayLayout?: BookDisplayLayoutConfig | null;
   onOpenSetDisplayLayout: (setName: string) => void;
-  setsWithMissingSet: Set<string>;
   missingSetOnly: boolean;
   onMissingSetOnlyChange: (checked: boolean) => void;
   authorFilter: string;
   onAuthorFilterChange: (val: string) => void;
-  authorsFilterOptions: { opts: AuthorFilterOption[]; multiCount: number };
   publisherFilter: string;
   onPublisherFilterChange: (val: string) => void;
-  publishersList: string[];
   formatFilter: string;
   onFormatFilterChange: (val: string) => void;
-  formatsList: string[];
   aiCheckedFilter: AiCheckedFilter;
   onAiCheckedFilterChange: (val: AiCheckedFilter) => void;
 }
@@ -42,6 +40,7 @@ export const SearchFilterSidebar: React.FC<SearchFilterSidebarProps> = ({
   isAdmin,
   activeFilterCount,
   onResetAllFilters,
+  facets,
   cabinets,
   cabinetFilter,
   onCabinetFilterChange,
@@ -52,27 +51,75 @@ export const SearchFilterSidebar: React.FC<SearchFilterSidebarProps> = ({
   onSetTypeFilterChange,
   specificSetFilter,
   onSpecificSetFilterChange,
-  setNames,
-  booksBySetMap,
   bookDisplayLayout,
   onOpenSetDisplayLayout,
-  setsWithMissingSet,
   missingSetOnly,
   onMissingSetOnlyChange,
   authorFilter,
   onAuthorFilterChange,
-  authorsFilterOptions,
   publisherFilter,
   onPublisherFilterChange,
-  publishersList,
   formatFilter,
   onFormatFilterChange,
-  formatsList,
   aiCheckedFilter,
   onAiCheckedFilterChange,
 }) => {
+  const { t } = useStrings();
+
+  const cabinetSelectOptions = React.useMemo(() => {
+    const opts = facets.cabinetOptions.map((o) => ({
+      value: o.value,
+      label: o.label,
+      count: o.count,
+      keywords: o.keywords,
+    }));
+    if (facets.unassignedCabinetCount > 0 || cabinetFilter === "unassigned") {
+      opts.unshift({
+        value: "unassigned",
+        label: "ללא שיוך לארון",
+        count: facets.unassignedCabinetCount,
+        keywords: "ללא שיוך ארון",
+      });
+    }
+    return opts;
+  }, [facets.cabinetOptions, facets.unassignedCabinetCount, cabinetFilter]);
+
+  const authorSelectOptions = React.useMemo(() => {
+    const opts = facets.authorOptions.opts.map((o) => ({
+      value: o.value,
+      label: o.label,
+      count: o.count,
+    }));
+    if (facets.authorOptions.multiCount > 0 || authorFilter === "__multi__") {
+      opts.unshift({
+        value: "__multi__",
+        label: "מספר מחברים",
+        count: facets.authorOptions.multiCount,
+      });
+    }
+    return opts;
+  }, [facets.authorOptions, authorFilter]);
+
+  const cabinetAllCount = React.useMemo(
+    () =>
+      facets.unassignedCabinetCount +
+      facets.cabinetOptions.reduce((sum, o) => sum + o.count, 0),
+    [facets.cabinetOptions, facets.unassignedCabinetCount]
+  );
+
+  const authorAllCount = React.useMemo(() => {
+    // Use total books matching other filters when no single author count is needed
+    return facets.setTypeCounts.all;
+  }, [facets.setTypeCounts.all]);
+
+  const activeCabinet =
+    selectedFilterCabinet ||
+    (cabinetFilter !== "all" && cabinetFilter !== "unassigned"
+      ? cabinets.find((c) => String(c.id) === cabinetFilter) || null
+      : null);
+
   return (
-    <aside className="w-full lg:w-[252px] shrink-0 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3.5 space-y-3 text-xs lg:h-full max-h-[38vh] lg:max-h-none overflow-y-auto">
+    <aside className="w-full lg:w-[260px] shrink-0 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3.5 space-y-3 text-xs lg:h-full max-h-[40vh] lg:max-h-none overflow-y-auto">
       <div className="flex items-center justify-between border-b border-[var(--otzar-border-muted)] pb-2">
         <div className="flex items-center gap-1.5 font-bold text-sm text-[var(--otzar-text)]">
           <Filter className="w-4 h-4 text-[var(--otzar-accent)]" />
@@ -92,35 +139,34 @@ export const SearchFilterSidebar: React.FC<SearchFilterSidebarProps> = ({
 
       {/* Cabinet & Specific Shelf */}
       <div className="space-y-1.5">
-        <label htmlFor="search-filter-cabinet" className="block font-semibold text-[var(--otzar-text-muted)]">ארון ומיקום</label>
-        <select
+        <label htmlFor="search-filter-cabinet" className="block font-semibold text-[var(--otzar-text-muted)]">
+          ארון ומיקום
+        </label>
+        <SearchableSelect
           id="search-filter-cabinet"
+          ariaLabel="ארון ומיקום"
           value={cabinetFilter}
-          onChange={(e) => {
-            onCabinetFilterChange(e.target.value);
-            onShelfFilterChange("all");
-          }}
-          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-        >
-          <option value="all">כל הארונות</option>
-          <option value="unassigned">ללא שיוך לארון</option>
-          {cabinets.map((c) => (
-            <option key={c.id} value={String(c.id)}>
-              ארון {c.code}{c.main_subject ? ` · ${c.main_subject}` : ""}
-            </option>
-          ))}
-        </select>
+          onChange={onCabinetFilterChange}
+          allLabel={t("search.allCabinets")}
+          allValue="all"
+          allCount={cabinetAllCount}
+          options={cabinetSelectOptions}
+          compact
+        />
 
-        {selectedFilterCabinet && (
+        {activeCabinet && (
           <select
+            aria-label="בחירת מדף"
             value={shelfFilter}
             onChange={(e) => onShelfFilterChange(e.target.value)}
             className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
           >
-            <option value="all">כל המדפים בארון {selectedFilterCabinet.code}</option>
-            {Array.from({ length: selectedFilterCabinet.shelves_count || 6 }, (_, i) => i + 1).map((n) => (
-              <option key={n} value={String(n)}>
-                מדף {n}
+            <option value="all">
+              {t("search.filterAllShelves", { code: activeCabinet.code })}
+            </option>
+            {facets.shelfOptions.map((sh) => (
+              <option key={sh.value} value={sh.value}>
+                {sh.label} ({sh.count})
               </option>
             ))}
           </select>
@@ -129,30 +175,31 @@ export const SearchFilterSidebar: React.FC<SearchFilterSidebarProps> = ({
 
       {/* Sets & Missing Volumes */}
       <div className="space-y-1.5 border-t border-[var(--otzar-border-muted)] pt-2.5">
-        <label htmlFor="search-filter-set-type" className="block font-semibold text-[var(--otzar-text-muted)]">סטים וסדרות</label>
+        <label htmlFor="search-filter-set-type" className="block font-semibold text-[var(--otzar-text-muted)]">
+          סטים וסדרות
+        </label>
         <select
           id="search-filter-set-type"
           value={setTypeFilter}
           onChange={(e) => onSetTypeFilterChange(e.target.value)}
-          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
+          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
         >
-          <option value="all">הכל (סטים ובודדים)</option>
-          <option value="set_only">שייכים לסט בלבד</option>
-          <option value="single_only">ספרים בודדים (ללא סט)</option>
+          <option value="all">הכל ({facets.setTypeCounts.all})</option>
+          <option value="set_only">שייכים לסט בלבד ({facets.setTypeCounts.set_only})</option>
+          <option value="single_only">ספרים בודדים ({facets.setTypeCounts.single_only})</option>
         </select>
 
-        <select
+        <SearchableSelect
+          id="search-filter-specific-set"
+          ariaLabel="סט ספציפי"
           value={specificSetFilter}
-          onChange={(e) => onSpecificSetFilterChange(e.target.value)}
-          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-        >
-          <option value="all">כל הסטים ({setNames.length})</option>
-          {setNames.map((sn) => (
-            <option key={sn} value={sn}>
-              {sn} ({booksBySetMap.get(sn)?.length || 0})
-            </option>
-          ))}
-        </select>
+          onChange={onSpecificSetFilterChange}
+          allLabel={t("search.filterAllSets")}
+          allValue="all"
+          allCount={facets.specificSetOptions.length}
+          options={facets.specificSetOptions}
+          compact
+        />
 
         {isAdmin && specificSetFilter !== "all" && (
           <button
@@ -167,71 +214,70 @@ export const SearchFilterSidebar: React.FC<SearchFilterSidebarProps> = ({
             </span>
           </button>
         )}
-        {setsWithMissingSet.size > 0 && (
-          <label className="flex items-center gap-2 pt-1 cursor-pointer select-none text-amber-800 dark:text-amber-300 font-medium">
+        {(facets.missingSetNamesCount > 0 || missingSetOnly) && (
+          <label className="flex items-center gap-2 pt-1 cursor-pointer select-none text-amber-800 dark:text-amber-300 font-medium tabular-nums">
             <input
               type="checkbox"
               checked={missingSetOnly}
               onChange={(e) => onMissingSetOnlyChange(e.target.checked)}
               className="rounded accent-[var(--otzar-accent)]"
             />
-            <span>רק סטים עם כרכים חסרים ({setsWithMissingSet.size})</span>
+            <span>רק סטים עם כרכים חסרים ({facets.missingSetNamesCount})</span>
           </label>
         )}
       </div>
 
       {/* Author */}
       <div className="space-y-1.5 border-t border-[var(--otzar-border-muted)] pt-2.5">
-        <label htmlFor="search-filter-author" className="block font-semibold text-[var(--otzar-text-muted)]">מחבר / מפרש</label>
-        <select
+        <label htmlFor="search-filter-author" className="block font-semibold text-[var(--otzar-text-muted)]">
+          מחבר / מפרש
+        </label>
+        <SearchableSelect
           id="search-filter-author"
+          ariaLabel="מחבר / מפרש"
           value={authorFilter}
-          onChange={(e) => onAuthorFilterChange(e.target.value)}
-          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-        >
-          <option value="all">כל המחברים</option>
-          {authorsFilterOptions.multiCount > 0 && (
-            <option value="__multi__">מספר מחברים ({authorsFilterOptions.multiCount})</option>
-          )}
-          {authorsFilterOptions.opts.map((a) => (
-            <option key={a.key} value={a.key}>
-              {a.label} ({a.count})
-            </option>
-          ))}
-        </select>
+          onChange={onAuthorFilterChange}
+          allLabel={t("search.filterAllAuthors")}
+          allValue="all"
+          allCount={authorAllCount}
+          options={authorSelectOptions}
+          compact
+        />
       </div>
 
       {/* Publisher */}
       <div className="space-y-1.5 border-t border-[var(--otzar-border-muted)] pt-2.5">
-        <label htmlFor="search-filter-publisher" className="block font-semibold text-[var(--otzar-text-muted)]">הוצאה / מכון</label>
-        <select
+        <label htmlFor="search-filter-publisher" className="block font-semibold text-[var(--otzar-text-muted)]">
+          הוצאה / מכון
+        </label>
+        <SearchableSelect
           id="search-filter-publisher"
+          ariaLabel="הוצאה / מכון"
           value={publisherFilter}
-          onChange={(e) => onPublisherFilterChange(e.target.value)}
-          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-        >
-          <option value="all">כל ההוצאות</option>
-          {publishersList.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
-        </select>
+          onChange={onPublisherFilterChange}
+          allLabel={t("search.filterAllPublishers")}
+          allValue="all"
+          allCount={facets.publisherOptions.length}
+          options={facets.publisherOptions}
+          compact
+        />
       </div>
 
       {/* Format */}
       <div className="space-y-1.5 border-t border-[var(--otzar-border-muted)] pt-2.5">
-        <label htmlFor="search-filter-format" className="block font-semibold text-[var(--otzar-text-muted)]">גודל / פורמט</label>
+        <label htmlFor="search-filter-format" className="block font-semibold text-[var(--otzar-text-muted)]">
+          גודל / פורמט
+        </label>
         <select
           id="search-filter-format"
           value={formatFilter}
           onChange={(e) => onFormatFilterChange(e.target.value)}
-          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
+          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
         >
-          <option value="all">כל הפורמטים</option>
-          {formatsList.map((f) => (
-            <option key={f} value={f}>
-              {f}
+          <option value="all">{t("search.filterAllFormats")}</option>
+          {facets.formatOptions.map((f) => (
+            <option key={f.value} value={f.value}>
+              {f.label} ({f.count})
             </option>
           ))}
         </select>
@@ -239,17 +285,19 @@ export const SearchFilterSidebar: React.FC<SearchFilterSidebarProps> = ({
 
       {/* AI CSV Check Status */}
       <div className="space-y-1.5 border-t border-[var(--otzar-border-muted)] pt-2.5">
-        <label htmlFor="search-filter-ai-csv" className="block font-semibold text-[var(--otzar-text-muted)]">בדיקת AI CSV</label>
+        <label htmlFor="search-filter-ai-csv" className="block font-semibold text-[var(--otzar-text-muted)]">
+          בדיקת AI CSV
+        </label>
         <select
           id="search-filter-ai-csv"
           value={aiCheckedFilter}
           onChange={(e) => onAiCheckedFilterChange(e.target.value as AiCheckedFilter)}
-          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
+          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
         >
-          <option value="all">הכול</option>
-          <option value="unchecked">טרם נבדק</option>
-          <option value="pending">נבדק ולא אושר</option>
-          <option value="checked">נבדק</option>
+          <option value="all">הכול ({facets.aiCheckedCounts.all})</option>
+          <option value="unchecked">טרם נבדק ({facets.aiCheckedCounts.unchecked})</option>
+          <option value="pending">נבדק ולא אושר ({facets.aiCheckedCounts.pending})</option>
+          <option value="checked">נבדק ({facets.aiCheckedCounts.checked})</option>
         </select>
       </div>
     </aside>

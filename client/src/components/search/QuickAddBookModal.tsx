@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import type { BookRow, CabinetRow, UnifiedShelfRow } from "../../types.ts";
 import { AuthorsArrayInput } from "../AuthorsArrayInput.tsx";
+import { SearchableSelect } from "../SearchableSelect.tsx";
 import { MeasuredShelfWarningBanner } from "../MeasuredShelfWarningBanner.tsx";
 import { normalizeAuthorsList, joinAuthorsDisplay } from "../../lib/torahUtils.ts";
 
@@ -96,18 +97,17 @@ export const QuickAddBookModal: React.FC<QuickAddBookModalProps> = ({
       </div>
       <div>
         <label htmlFor="search-new-book-cabinet" className="block text-xs font-medium mb-1">ארון</label>
-        <select
+        <SearchableSelect
           id="search-new-book-cabinet"
-          value={newCabinetId}
-          onChange={(e) => setNewCabinetId(e.target.value)}
-          className="w-full px-3 py-1.5 text-sm rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-        >
-          {cabinets.map((c) => (
-            <option key={c.id} value={c.id}>
-              ארון {c.code}
-            </option>
-          ))}
-        </select>
+          ariaLabel="ארון"
+          value={String(newCabinetId || "")}
+          onChange={setNewCabinetId}
+          options={cabinets.map((c) => ({
+            value: String(c.id),
+            label: c.main_subject ? `ארון ${c.code} · ${c.main_subject}` : `ארון ${c.code}`,
+            keywords: `${c.code} ${c.main_subject || ""}`,
+          }))}
+        />
       </div>
       <div>
         <label htmlFor="search-new-book-shelf" className="block text-xs font-medium mb-1">מדף</label>

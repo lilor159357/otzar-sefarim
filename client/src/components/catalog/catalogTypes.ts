@@ -42,6 +42,7 @@ export interface RevExistingSetInfo {
 }
 
 export interface RevVolumeRow {
+  title?: string;
   volume: string;
   sub_series?: string;
   set_global_number?: number | null;

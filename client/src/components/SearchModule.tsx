@@ -38,6 +38,15 @@ import {
   type AiCheckedFilter,
 } from "./search/searchSortUtils.ts";
 import { SearchFilterSidebar } from "./search/SearchFilterSidebar.tsx";
+import { SearchableSelect } from "./SearchableSelect.tsx";
+import {
+  computeCascadingFacets,
+  reconcileCascadingFilterChange,
+  type CascadingFilterState,
+  type FacetBookItem,
+  type FacetCabinetDef,
+  type FacetDimension,
+} from "../../../shared/torah/cascadingFilters.ts";
 import { SearchBulkActionBar } from "./search/SearchBulkActionBar.tsx";
 import { SearchResultsTable } from "./search/SearchResultsTable.tsx";
 import { BulkEditModal } from "./search/BulkEditModal.tsx";
@@ -139,7 +148,17 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
   const [publisherFilter, setPublisherFilter] = useState<string>("all");
   const [formatFilter, setFormatFilter] = useState<string>("all");
   const [aiCheckedFilter, setAiCheckedFilter] = useState<AiCheckedFilter>("all");
+  const [filterResetToast, setFilterResetToast] = useState<string | null>(null);
+  const filterToastTimerRef = useRef<number | null>(null);
   const [ignoredMissingKeys, setIgnoredMissingKeys] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    return () => {
+      if (filterToastTimerRef.current) {
+        window.clearTimeout(filterToastTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!isActive) return;
@@ -178,67 +197,130 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     return setNamesWithGaps;
   }, [booksBySetMap, ignoredMissingKeys]);
 
-  const setNames = useMemo(
-    () => Array.from(booksBySetMap.keys()).sort((a, b) => a.localeCompare(b, "he")),
-    [booksBySetMap]
+  const cascadingState: CascadingFilterState = useMemo(
+    () => ({
+      status: statusFilter,
+      category: categoryFilter,
+      cabinet: cabinetFilter,
+      shelf: shelfFilter,
+      setType: setTypeFilter,
+      specificSet: specificSetFilter,
+      missingSetOnly,
+      author: authorFilter,
+      publisher: publisherFilter,
+      format: formatFilter,
+      aiChecked: aiCheckedFilter,
+    }),
+    [
+      statusFilter,
+      categoryFilter,
+      cabinetFilter,
+      shelfFilter,
+      setTypeFilter,
+      specificSetFilter,
+      missingSetOnly,
+      authorFilter,
+      publisherFilter,
+      formatFilter,
+      aiCheckedFilter,
+    ]
   );
 
-  const authorsFilterOptions = useMemo(() => {
-    const groups = new Map<string, { variants: Map<string, number>; bookCount: number }>();
-    let multiCount = 0;
-    books.forEach((b) => {
-      const list = resolveBookAuthors(b);
-      if (list.length >= 2) multiCount++;
-      const seenKeys = new Set<string>();
-      for (const rawName of list) {
-        const key = normalizeAuthorFilterKey(rawName) || rawName.toLowerCase();
-        if (!key) continue;
-        let entry = groups.get(key);
-        if (!entry) {
-          entry = { variants: new Map(), bookCount: 0 };
-          groups.set(key, entry);
-        }
-        entry.variants.set(rawName, (entry.variants.get(rawName) || 0) + 1);
-        if (!seenKeys.has(key)) {
-          seenKeys.add(key);
-          entry.bookCount++;
-        }
+  const facetCabinets: FacetCabinetDef[] = useMemo(
+    () =>
+      cabinets.map((c) => ({
+        key: String(c.id),
+        code: c.code,
+        mainSubject: c.main_subject,
+        shelvesCount: c.shelves_count || 6,
+      })),
+    [cabinets]
+  );
+
+  const facetItems: FacetBookItem<BookRow>[] = useMemo(
+    () =>
+      books.map((b) => {
+        const rawSetName = (b.set_name || "").trim();
+        const authorsList = resolveBookAuthors(b);
+        return {
+          raw: b,
+          cabinetKey: b.cabinet_id ? String(b.cabinet_id) : "unassigned",
+          shelfKey: b.shelf_number != null ? String(b.shelf_number) : "",
+          setName: rawSetName,
+          hasSet: Boolean(rawSetName),
+          hasMissingVolumes: Boolean(rawSetName && setsWithMissingSet.has(rawSetName)),
+          authors: authorsList
+            .map((rawName) => ({
+              key: normalizeAuthorFilterKey(rawName) || rawName.toLowerCase(),
+              label: rawName,
+            }))
+            .filter((a) => Boolean(a.key)),
+          isMultiAuthor: isMultiAuthorBook(b),
+          publisher: (b.publisher || "").trim(),
+          format: (b.format_size || "").trim(),
+          categories: resolveBookCategories(b),
+          status: b.status || "available",
+          aiCsvStatus: resolveBookAiCsvStatus(b),
+        };
+      }),
+    [books, setsWithMissingSet]
+  );
+
+  const facets = useMemo(
+    () => computeCascadingFacets(facetItems, cascadingState, facetCabinets, pickPreferredUnifiedAuthorLabel),
+    [facetItems, cascadingState, facetCabinets]
+  );
+
+  const filterDimensionLabels: Partial<Record<FacetDimension, string>> = useMemo(
+    () => ({
+      status: t("search.filterStatusLabel"),
+      category: t("search.filterCategoryLabel"),
+      cabinet: t("search.filterCabinetLabel"),
+      shelf: t("search.filterShelfLabel"),
+      setType: t("search.filterSetTypeLabel"),
+      specificSet: t("search.filterSpecificSetLabel"),
+      missingSetOnly: t("search.filterMissingSetLabel"),
+      author: t("search.filterAuthorLabel"),
+      publisher: t("search.filterPublisherLabel"),
+      format: t("search.filterFormatLabel"),
+      aiChecked: t("search.filterAiCsvLabel"),
+    }),
+    [t]
+  );
+
+  const applyCascadingFilterChange = <K extends FacetDimension>(
+    dim: K,
+    nextVal: CascadingFilterState[K]
+  ) => {
+    const { nextState, resetLabels } = reconcileCascadingFilterChange(
+      facetItems,
+      cascadingState,
+      dim,
+      nextVal,
+      filterDimensionLabels
+    );
+    if (nextState.status !== statusFilter) onStatusFilterChange(nextState.status);
+    if (nextState.category !== categoryFilter) onCategoryFilterChange(nextState.category);
+    if (nextState.cabinet !== cabinetFilter) setCabinetFilter(nextState.cabinet);
+    if (nextState.shelf !== shelfFilter) setShelfFilter(nextState.shelf);
+    if (nextState.setType !== setTypeFilter) setSetTypeFilter(nextState.setType);
+    if (nextState.specificSet !== specificSetFilter) setSpecificSetFilter(nextState.specificSet);
+    if (nextState.missingSetOnly !== missingSetOnly) setMissingSetOnly(nextState.missingSetOnly);
+    if (nextState.author !== authorFilter) setAuthorFilter(nextState.author);
+    if (nextState.publisher !== publisherFilter) setPublisherFilter(nextState.publisher);
+    if (nextState.format !== formatFilter) setFormatFilter(nextState.format);
+    if (nextState.aiChecked !== aiCheckedFilter) setAiCheckedFilter(nextState.aiChecked as AiCheckedFilter);
+
+    if (resetLabels.length > 0) {
+      setFilterResetToast(t("search.filterResetNotice", { filters: resetLabels.join(", ") }));
+      if (filterToastTimerRef.current) {
+        window.clearTimeout(filterToastTimerRef.current);
       }
-    });
-    const opts = Array.from(groups.entries()).map(([key, g]) => ({
-      key,
-      label: pickPreferredUnifiedAuthorLabel(g.variants),
-      count: g.bookCount,
-    }));
-    opts.sort((a, b) => a.label.localeCompare(b.label, "he"));
-    return { opts, multiCount };
-  }, [books]);
-
-  const publishersList = useMemo(() => {
-    const s = new Set<string>();
-    books.forEach((b) => {
-      const p = (b.publisher || "").trim();
-      if (p) s.add(p);
-    });
-    return Array.from(s).sort((a, b) => a.localeCompare(b, "he"));
-  }, [books]);
-
-  const formatsList = useMemo(() => {
-    const s = new Set<string>();
-    books.forEach((b) => {
-      const f = (b.format_size || "").trim();
-      if (f) s.add(f);
-    });
-    return Array.from(s).sort((a, b) => a.localeCompare(b, "he"));
-  }, [books]);
-
-  const categories = useMemo(() => {
-    const set = new Set<string>();
-    books.forEach((b) => {
-      resolveBookCategories(b).forEach((c) => set.add(c));
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, "he"));
-  }, [books]);
+      filterToastTimerRef.current = window.setTimeout(() => {
+        setFilterResetToast(null);
+      }, 4500);
+    }
+  };
 
   const selectedFilterCabinet = useMemo(
     () => (cabinetFilter !== "all" && cabinetFilter !== "unassigned" ? cabinets.find((c) => String(c.id) === cabinetFilter) || null : null),
@@ -285,74 +367,19 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     setPublisherFilter("all");
     setFormatFilter("all");
     setAiCheckedFilter("all");
+    setFilterResetToast(null);
   };
 
-  const displayBooks = useMemo(() => {
-    let list = [...books];
-
-    if (cabinetFilter === "unassigned") {
-      list = list.filter((b) => !b.cabinet_id);
-    } else if (cabinetFilter !== "all") {
-      list = list.filter((b) => String(b.cabinet_id) === cabinetFilter);
-      if (shelfFilter !== "all") {
-        list = list.filter((b) => String(b.shelf_number ?? "") === shelfFilter);
-      }
-    }
-
-    if (setTypeFilter === "set_only") {
-      list = list.filter((b) => Boolean(b.set_name?.trim()));
-    } else if (setTypeFilter === "single_only") {
-      list = list.filter((b) => !b.set_name?.trim());
-    }
-
-    if (specificSetFilter !== "all") {
-      list = list.filter((b) => (b.set_name || "").trim() === specificSetFilter);
-    }
-
-    if (missingSetOnly) {
-      list = list.filter((b) => {
-        const s = (b.set_name || "").trim();
-        return Boolean(s && setsWithMissingSet.has(s));
-      });
-    }
-
-    if (authorFilter === "__multi__") {
-      list = list.filter((b) => isMultiAuthorBook(b));
-    } else if (authorFilter !== "all") {
-      list = list.filter((b) =>
-        resolveBookAuthors(b).some((a) => (normalizeAuthorFilterKey(a) || a.toLowerCase()) === authorFilter)
-      );
-    }
-
-    if (publisherFilter !== "all") {
-      list = list.filter((b) => (b.publisher || "").trim() === publisherFilter);
-    }
-
-    if (formatFilter !== "all") {
-      list = list.filter((b) => (b.format_size || "").trim() === formatFilter);
-    }
-
-    if (aiCheckedFilter !== "all") {
-      list = list.filter((b) => resolveBookAiCsvStatus(b) === aiCheckedFilter);
-    }
-
-    return sortDisplayBooks(list, sortBy, searchQuery, volumeNotationRules);
-  }, [
-    books,
-    cabinetFilter,
-    shelfFilter,
-    setTypeFilter,
-    specificSetFilter,
-    missingSetOnly,
-    setsWithMissingSet,
-    authorFilter,
-    publisherFilter,
-    formatFilter,
-    aiCheckedFilter,
-    sortBy,
-    searchQuery,
-    volumeNotationRules,
-  ]);
+  const displayBooks = useMemo(
+    () =>
+      sortDisplayBooks(
+        facets.filteredItems.map((it) => it.raw),
+        sortBy,
+        searchQuery,
+        volumeNotationRules
+      ),
+    [facets.filteredItems, sortBy, searchQuery, volumeNotationRules]
+  );
 
   const selectedBook = books.find((b) => b.barcode === selectedBarcode) || null;
   const [showQuickAdd, setShowQuickAdd] = useState(false);
@@ -642,22 +669,22 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
           {/* Status segmented filter */}
           <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--otzar-bg)] border border-[var(--otzar-border-muted)]">
             {[
-              { id: "all", label: t("search.filterAll") },
-              { id: "available", label: t("search.filterAvailable") },
-              { id: "borrowed", label: t("search.filterBorrowed") },
-              { id: "reference_only", label: t("search.filterReferenceOnly") },
+              { id: "all", label: t("search.filterAll"), count: facets.statusCounts.all },
+              { id: "available", label: t("search.filterAvailable"), count: facets.statusCounts.byValue.available || 0 },
+              { id: "borrowed", label: t("search.filterBorrowed"), count: facets.statusCounts.byValue.borrowed || 0 },
+              { id: "reference_only", label: t("search.filterReferenceOnly"), count: facets.statusCounts.byValue.reference_only || 0 },
             ].map((st) => (
               <button
                 key={st.id}
                 type="button"
-                onClick={() => onStatusFilterChange(st.id)}
-                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                onClick={() => applyCascadingFilterChange("status", st.id)}
+                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
                   statusFilter === st.id
                     ? "bg-[var(--otzar-accent)] text-white"
                     : "text-[var(--otzar-text-muted)] hover:text-[var(--otzar-text)]"
                 }`}
               >
-                {st.label}
+                {st.label} ({st.count})
               </button>
             ))}
           </div>
@@ -678,18 +705,17 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
               </button>
             )}
 
-            <select
+            <SearchableSelect
+              id="search-top-category"
+              ariaLabel={t("search.filterCategoryLabel")}
               value={categoryFilter}
-              onChange={(e) => onCategoryFilterChange(e.target.value)}
-              className="px-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs"
-            >
-              <option value="all">{t("search.allCategories")}</option>
-              {categories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => applyCascadingFilterChange("category", val)}
+              allLabel={t("search.allCategories")}
+              allValue="all"
+              allCount={facets.categoryOptions.length}
+              options={facets.categoryOptions}
+              className="min-w-[165px]"
+            />
 
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
               <ArrowUpDown className="w-3.5 h-3.5 text-[var(--otzar-accent)]" />
@@ -732,6 +758,22 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
             {semanticNotice}
           </div>
         )}
+        {filterResetToast && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-2 text-xs px-3 py-1.5 rounded-lg bg-[var(--otzar-surface)] border border-[var(--otzar-border)] text-[var(--otzar-text-muted)]"
+          >
+            <span>{filterResetToast}</span>
+            <button
+              type="button"
+              onClick={() => setFilterResetToast(null)}
+              aria-label={t("common.close")}
+              className="p-0.5 rounded hover:text-[var(--otzar-text)] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
       <QuickAddBookModal
@@ -771,34 +813,29 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
             isAdmin={isAdmin}
             activeFilterCount={activeFilterCount}
             onResetAllFilters={resetAllFilters}
+            facets={facets}
             cabinets={cabinets}
             cabinetFilter={cabinetFilter}
-            onCabinetFilterChange={setCabinetFilter}
+            onCabinetFilterChange={(val) => applyCascadingFilterChange("cabinet", val)}
             shelfFilter={shelfFilter}
-            onShelfFilterChange={setShelfFilter}
+            onShelfFilterChange={(val) => applyCascadingFilterChange("shelf", val)}
             selectedFilterCabinet={selectedFilterCabinet}
             setTypeFilter={setTypeFilter}
-            onSetTypeFilterChange={setSetTypeFilter}
+            onSetTypeFilterChange={(val) => applyCascadingFilterChange("setType", val)}
             specificSetFilter={specificSetFilter}
-            onSpecificSetFilterChange={setSpecificSetFilter}
-            setNames={setNames}
-            booksBySetMap={booksBySetMap}
+            onSpecificSetFilterChange={(val) => applyCascadingFilterChange("specificSet", val)}
             bookDisplayLayout={bookDisplayLayout}
             onOpenSetDisplayLayout={setEditingSetLayoutName}
-            setsWithMissingSet={setsWithMissingSet}
             missingSetOnly={missingSetOnly}
-            onMissingSetOnlyChange={setMissingSetOnly}
+            onMissingSetOnlyChange={(checked) => applyCascadingFilterChange("missingSetOnly", checked)}
             authorFilter={authorFilter}
-            onAuthorFilterChange={setAuthorFilter}
-            authorsFilterOptions={authorsFilterOptions}
+            onAuthorFilterChange={(val) => applyCascadingFilterChange("author", val)}
             publisherFilter={publisherFilter}
-            onPublisherFilterChange={setPublisherFilter}
-            publishersList={publishersList}
+            onPublisherFilterChange={(val) => applyCascadingFilterChange("publisher", val)}
             formatFilter={formatFilter}
-            onFormatFilterChange={setFormatFilter}
-            formatsList={formatsList}
+            onFormatFilterChange={(val) => applyCascadingFilterChange("format", val)}
             aiCheckedFilter={aiCheckedFilter}
-            onAiCheckedFilterChange={setAiCheckedFilter}
+            onAiCheckedFilterChange={(val) => applyCascadingFilterChange("aiChecked", val)}
           />
         )}
 

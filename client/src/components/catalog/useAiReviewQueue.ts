@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { AiQueueItem, CabinetRow } from "../../types.ts";
 import type { PatternTargetField } from "../SetPatternBuilderModal.tsx";
 import { filterSharedSetTags, joinTagsDisplay, parseTagsSafe } from "../../../../shared/torah/tags.ts";
+import { selectApprovableShelfSetRows } from "../../../../shared/torah/shelfSetRows.ts";
+import { useStrings } from "../../lib/stringsContext.tsx";
 import { resolveQueueItemLocationWithSetContext } from "../../../../shared/torah/continueSetLocation.ts";
 import {
   resolveReviewCopiesCount,
@@ -38,7 +40,9 @@ export function useAiReviewQueue({
   onReload,
   setAiError,
 }: UseAiReviewQueueParams) {
+  const { t } = useStrings();
   const [shelfScanSortMode, setShelfScanSortMode] = useState<"scan" | "torah">("scan");
+  const [uncertainShelfOrder, setUncertainShelfOrder] = useState<boolean>(false);
   const [revExistingSet, setRevExistingSet] = useState<RevExistingSetInfo | null>(null);
   const [revIncludeLocation, setRevIncludeLocation] = useState(false);
 
@@ -205,6 +209,7 @@ export function useAiReviewQueue({
       activeReviewItem.is_shelf_set
         ? rawVols.length > 0
           ? rawVols.map((v) => ({
+              title: (v as any).title ? String((v as any).title) : "",
               volume: String(v.volume || ""),
               sub_series: v.sub_series ? String(v.sub_series) : "",
               set_global_number: v.set_global_number ?? null,
@@ -214,8 +219,11 @@ export function useAiReviewQueue({
               copiesCount: resolveShelfVolumeCopiesCount(v.copiesCount, ex as any),
               notes: v.notes ? String(v.notes) : "",
             }))
-          : [{ volume: ex?.volume || "חלק א׳", copiesCount: resolveReviewCopiesCount(ex as any), notes: "" }]
+          : [{ title: "", volume: ex?.volume || "", copiesCount: resolveReviewCopiesCount(ex as any), notes: "" }]
         : []
+    );
+    setUncertainShelfOrder(
+      Boolean(activeReviewItem.is_shelf_set && rawVols.length > 0 && rawVols.every((v: any) => !String(v?.volume || "").trim()))
     );
     setRevPublisher(ex?.publisher || "");
     setRevPubYear(ex?.pub_year || (rawVols.find((v: any) => v?.pub_year) as any)?.pub_year || "");
@@ -376,11 +384,13 @@ export function useAiReviewQueue({
     if (e) e.preventDefault();
     if (!activeReviewItem) return;
     const isBatchShelfSet = Boolean(activeReviewItem.is_shelf_set);
-    const cleanedVolumes = revVolumes.filter((v) => v.volume.trim() || (v.sub_series || "").trim());
     const effectiveTitle = (revTitles.length > 0 && revTitles[0].trim()) ? revTitles[0].trim() : (revTitle.trim() || revSetName.trim());
+    const cleanedVolumes = isBatchShelfSet
+      ? selectApprovableShelfSetRows(revVolumes, effectiveTitle || revSetName.trim())
+      : [];
     if (!isBatchShelfSet && !effectiveTitle) return;
     if (isBatchShelfSet && cleanedVolumes.length === 0) {
-      setAiError("יש להגדיר לפחות כרך או תת-סדרה אחת בטבלת הסט לפני אישור");
+      setAiError(t("catalog.shelfSetMissingRowContent"));
       return;
     }
     setApproving(true);
@@ -490,6 +500,8 @@ export function useAiReviewQueue({
     selectedRevCab,
     shelfScanSortMode,
     setShelfScanSortMode,
+    uncertainShelfOrder,
+    setUncertainShelfOrder,
     revExistingSet,
     revIncludeLocation,
     setRevIncludeLocation,

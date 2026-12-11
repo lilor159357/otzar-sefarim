@@ -20,6 +20,7 @@ import {
   type PreviewSource,
 } from "./CsvPatchDiffTable.tsx";
 import type { AiCsvStatus } from "../../../shared/aiCsvStatus.ts";
+import { SearchableSelect } from "./SearchableSelect.tsx";
 
 interface CsvPatchUndoStatus {
   available: boolean;
@@ -104,8 +105,10 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [metaCols, setMetaCols] = useState<CsvColumnDef[]>([]);
-  const [metaCabinets, setMetaCabinets] = useState<Array<{ id: number; code: string; main_subject: string }>>([]);
-  const [metaSets, setMetaSets] = useState<Array<{ set_name: string; count: number }>>([]);
+  const [metaCabinets, setMetaCabinets] = useState<Array<{ id: number; code: string; main_subject: string; count?: number }>>([]);
+  const [metaSets, setMetaSets] = useState<Array<{ set_name: string; count: number; cabinetIds?: number[]; countsByCabinet?: Record<string, number> }>>([]);
+  const [exportSetCabinetFilter, setExportSetCabinetFilter] = useState<string>("all");
+  const [exportFilterNotice, setExportFilterNotice] = useState<string | null>(null);
   const [undoStatus, setUndoStatus] = useState<CsvPatchUndoStatus | null>(null);
 
   // Smart Export state
@@ -942,40 +945,100 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
               <label htmlFor="smart-csv-cabinet" className="block font-semibold text-[var(--otzar-text-muted)]">
                 בחר ארון לייצוא
               </label>
-              <select
+              <SearchableSelect
                 id="smart-csv-cabinet"
+                ariaLabel="בחר ארון לייצוא"
                 value={exportCabinetId}
-                onChange={(e) => setExportCabinetId(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-              >
-                <option value="">-- בחר ארון --</option>
-                {metaCabinets.map((c) => (
-                  <option key={c.id} value={String(c.id)}>
-                    ארון {c.code}{c.main_subject ? ` · ${c.main_subject}` : ""}
-                  </option>
-                ))}
-              </select>
+                onChange={setExportCabinetId}
+                allLabel="-- בחר ארון --"
+                allValue=""
+                options={metaCabinets
+                  .filter((c) => (c.count ?? 1) > 0 || String(c.id) === exportCabinetId)
+                  .map((c) => ({
+                    value: String(c.id),
+                    label: `ארון ${c.code}${c.main_subject ? ` · ${c.main_subject}` : ""}`,
+                    count: c.count,
+                    keywords: `${c.code} ${c.main_subject || ""}`,
+                  }))}
+              />
             </div>
           )}
 
           {exportScope === "set" && (
-            <div className="space-y-1.5">
-              <label htmlFor="smart-csv-set" className="block font-semibold text-[var(--otzar-text-muted)]">
-                בחר סט לייצוא
-              </label>
-              <select
-                id="smart-csv-set"
-                value={exportSetName}
-                onChange={(e) => setExportSetName(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-              >
-                <option value="">-- בחר סט --</option>
-                {metaSets.map((s) => (
-                  <option key={s.set_name} value={s.set_name}>
-                    {s.set_name} ({s.count} ספרים)
-                  </option>
-                ))}
-              </select>
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label htmlFor="smart-csv-set-cab" className="block font-semibold text-[var(--otzar-text-muted)]">
+                    סנן סטים לפי ארון (אופציונלי)
+                  </label>
+                  <SearchableSelect
+                    id="smart-csv-set-cab"
+                    ariaLabel="סנן סטים לפי ארון"
+                    value={exportSetCabinetFilter}
+                    onChange={(nextCabId) => {
+                      setExportSetCabinetFilter(nextCabId);
+                      setExportFilterNotice(null);
+                      if (nextCabId !== "all" && exportSetName) {
+                        const chosenSet = metaSets.find((s) => s.set_name === exportSetName);
+                        const cabNum = Number(nextCabId);
+                        const inCab = chosenSet?.cabinetIds
+                          ? chosenSet.cabinetIds.includes(cabNum)
+                          : Boolean(chosenSet?.countsByCabinet?.[nextCabId]);
+                        if (!inCab) {
+                          setExportSetName("");
+                          setExportFilterNotice(`הבחירה בסט "${exportSetName}" נוקתה כי אינו נמצא בארון שנבחר.`);
+                        }
+                      }
+                    }}
+                    allLabel={t("search.allCabinets")}
+                    allValue="all"
+                    allCount={metaSets.length}
+                    options={metaCabinets
+                      .filter((c) => metaSets.some((s) => s.cabinetIds?.includes(c.id)))
+                      .map((c) => ({
+                        value: String(c.id),
+                        label: `ארון ${c.code}${c.main_subject ? ` · ${c.main_subject}` : ""}`,
+                        count: metaSets.filter((s) => s.cabinetIds?.includes(c.id)).length,
+                        keywords: `${c.code} ${c.main_subject || ""}`,
+                      }))}
+                    compact
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="smart-csv-set" className="block font-semibold text-[var(--otzar-text-muted)]">
+                    בחר סט לייצוא
+                  </label>
+                  <SearchableSelect
+                    id="smart-csv-set"
+                    ariaLabel="בחר סט לייצוא"
+                    value={exportSetName}
+                    onChange={(val) => {
+                      setExportSetName(val);
+                      setExportFilterNotice(null);
+                    }}
+                    allLabel="-- בחר סט --"
+                    allValue=""
+                    options={metaSets
+                      .filter((s) => {
+                        if (exportSetCabinetFilter === "all") return true;
+                        const cabNum = Number(exportSetCabinetFilter);
+                        return s.cabinetIds?.includes(cabNum) || Boolean(s.countsByCabinet?.[exportSetCabinetFilter]);
+                      })
+                      .map((s) => ({
+                        value: s.set_name,
+                        label: s.set_name,
+                        count:
+                          exportSetCabinetFilter !== "all" && s.countsByCabinet?.[exportSetCabinetFilter] != null
+                            ? s.countsByCabinet[exportSetCabinetFilter]
+                            : s.count,
+                      }))}
+                    compact
+                  />
+                </div>
+              </div>
+              {exportFilterNotice && (
+                <p className="text-[11px] text-[var(--otzar-text-muted)]">{exportFilterNotice}</p>
+              )}
             </div>
           )}
         </div>

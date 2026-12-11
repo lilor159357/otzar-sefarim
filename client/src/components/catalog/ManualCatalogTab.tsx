@@ -6,6 +6,7 @@ import { MeasuredShelfWarningBanner } from "../MeasuredShelfWarningBanner.tsx";
 import { AuthorsArrayInput } from "../AuthorsArrayInput.tsx";
 import { TitlesArrayInput } from "../TitlesArrayInput.tsx";
 import { CategoriesArrayInput } from "../CategoriesArrayInput.tsx";
+import { SearchableSelect } from "../SearchableSelect.tsx";
 
 interface ManualCatalogTabProps {
   cabinets: CabinetRow[];
@@ -384,21 +385,20 @@ export const ManualCatalogTab: React.FC<ManualCatalogTabProps> = ({
 
         <div className="md:col-span-3">
           <label htmlFor="cat-manual-cabinet-id" className="block text-xs font-medium mb-1">ארון במפה</label>
-          <select
+          <SearchableSelect
             id="cat-manual-cabinet-id"
-            value={cabinetId}
-            onChange={(e) => {
-              setCabinetId(e.target.value);
+            ariaLabel="ארון במפה"
+            value={String(cabinetId || "")}
+            onChange={(val) => {
+              setCabinetId(val);
               setShelfNumber(1);
             }}
-            className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-          >
-            {cabinets.map((c) => (
-              <option key={c.id} value={c.id}>
-                ארון {c.code} ({c.main_subject})
-              </option>
-            ))}
-          </select>
+            options={cabinets.map((c) => ({
+              value: String(c.id),
+              label: c.main_subject ? `ארון ${c.code} (${c.main_subject})` : `ארון ${c.code}`,
+              keywords: `${c.code} ${c.main_subject || ""}`,
+            }))}
+          />
         </div>
 
         <div className="md:col-span-2">

@@ -2,6 +2,7 @@ import React from "react";
 import { BookCopy, CheckCircle2, ImagePlus, Layers, Plus, X } from "lucide-react";
 import type { CabinetRow } from "../../types.ts";
 import { AutocompleteInput } from "../AutocompleteInput.tsx";
+import { SearchableSelect } from "../SearchableSelect.tsx";
 import { resolveContinueSetMetadataOnly } from "../../../../shared/torah/continueSetLocation.ts";
 import type { CapturedFrame, ShelfExistingSetInfo } from "./catalogTypes.ts";
 
@@ -171,21 +172,20 @@ export const ShelfSetScanPanel: React.FC<ShelfSetScanPanelProps> = ({
         </div>
         <div className="md:col-span-3">
           <label htmlFor="cat-shelf-cab-id" className="block text-xs font-medium mb-1">ארון יעד</label>
-          <select
+          <SearchableSelect
             id="cat-shelf-cab-id"
-            value={shelfCabId}
-            onChange={(e) => {
-              setShelfCabId(e.target.value);
+            ariaLabel="ארון יעד"
+            value={String(shelfCabId || "")}
+            onChange={(val) => {
+              setShelfCabId(val);
               setShelfNum(1);
             }}
-            className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-          >
-            {cabinets.map((c) => (
-              <option key={c.id} value={c.id}>
-                ארון {c.code} ({c.main_subject})
-              </option>
-            ))}
-          </select>
+            options={cabinets.map((c) => ({
+              value: String(c.id),
+              label: c.main_subject ? `ארון ${c.code} (${c.main_subject})` : `ארון ${c.code}`,
+              keywords: `${c.code} ${c.main_subject || ""}`,
+            }))}
+          />
         </div>
         <div className="md:col-span-2">
           <label htmlFor="cat-shelf-num" className="block text-xs font-medium mb-1">מדף</label>

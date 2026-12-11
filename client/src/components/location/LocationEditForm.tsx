@@ -9,6 +9,7 @@ import { AutocompleteInput } from "../AutocompleteInput.tsx";
 import { AuthorsArrayInput } from "../AuthorsArrayInput.tsx";
 import { TitlesArrayInput } from "../TitlesArrayInput.tsx";
 import { CategoriesArrayInput } from "../CategoriesArrayInput.tsx";
+import { SearchableSelect } from "../SearchableSelect.tsx";
 
 interface SetSyncFieldBoxProps {
   visible: boolean;
@@ -479,22 +480,22 @@ export const LocationEditForm: React.FC<LocationEditFormProps> = ({
             <label htmlFor="loc-cabinet-id" className="block text-xs font-medium">ארון במפה ומיקום מדף</label>
             {renderSyncBox("location")}
           </div>
-          <select
+          <SearchableSelect
             id="loc-cabinet-id"
-            value={cabinetId}
-            onChange={(e) => {
-              onCabinetIdChange(e.target.value);
+            ariaLabel="ארון במפה ומיקום מדף"
+            value={String(cabinetId || "")}
+            onChange={(val) => {
+              onCabinetIdChange(val);
               onShelfNumberChange(1);
             }}
-            className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-          >
-            <option value="">לא שויך לארון</option>
-            {cabinets.map((c) => (
-              <option key={c.id} value={c.id}>
-                ארון {c.code} ({c.main_subject})
-              </option>
-            ))}
-          </select>
+            allLabel="לא שויך לארון"
+            allValue=""
+            options={cabinets.map((c) => ({
+              value: String(c.id),
+              label: c.main_subject ? `ארון ${c.code} (${c.main_subject})` : `ארון ${c.code}`,
+              keywords: `${c.code} ${c.main_subject || ""}`,
+            }))}
+          />
         </div>
         <div className="grid grid-cols-2 gap-2">
           <div>

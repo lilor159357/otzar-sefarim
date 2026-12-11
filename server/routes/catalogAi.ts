@@ -35,6 +35,7 @@ import {
   resolveRelaySessionMeasuredTarget,
 } from "../../shared/torah/measuredShelfStale.ts";
 import { shouldAttachSetFallbackLocation } from "../../shared/torah/continueSetLocation.ts";
+import { resolveShelfSetBookTitle, selectApprovableShelfSetRows } from "../../shared/torah/shelfSetRows.ts";
 import {
   compareSetBooks,
   computeMissingSetSlots,
@@ -742,14 +743,14 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
                   sub_series: String(v.sub_series || ""),
                   volume: String(v.volume || ""),
                   coverage_range: String(v.coverage_range || ""),
-                  title: String((setExtracted as any).title || setExtracted.set_name || ""),
+                  title: String((v as any).title || (setExtracted as any).title || setExtracted.set_name || ""),
                   set_global_number: (v as any).set_global_number != null ? Number((v as any).set_global_number) : null,
                 })),
               ];
               setExtracted.volumes = setExtracted.volumes.map((v) => {
                 const cov = v.coverage_range ? normalizeCoverageRange(v.coverage_range, shelfCovUnit) : "";
                 let volLabel = String(v.volume || "").trim();
-                if (volLabel && shouldSuppressSingleVolumeLabel({ set_name: setExtracted.set_name, sub_series: v.sub_series, volume: volLabel, coverage_range: cov, title: String((setExtracted as any).title || setExtracted.set_name || ""), set_global_number: (v as any).set_global_number != null ? Number((v as any).set_global_number) : null }, allSiblingRows)) {
+                if (volLabel && shouldSuppressSingleVolumeLabel({ set_name: setExtracted.set_name, sub_series: v.sub_series, volume: volLabel, coverage_range: cov, title: String((v as any).title || (setExtracted as any).title || setExtracted.set_name || ""), set_global_number: (v as any).set_global_number != null ? Number((v as any).set_global_number) : null }, allSiblingRows)) {
                   volLabel = "";
                 }
                 return { ...v, volume: volLabel, coverage_range: cov };
@@ -1700,6 +1701,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           : 0;
         const matchedVol = volumes[selIdx] || volumes[0];
         if (matchedVol) {
+          if (matchedVol.title) effTitle = String(matchedVol.title).trim();
           if (matchedVol.volume) effVol = String(matchedVol.volume).trim();
           if (matchedVol.sub_series) effSub = String(matchedVol.sub_series).trim();
           if (matchedVol.coverage_range) effCov = String(matchedVol.coverage_range).trim();
@@ -1707,10 +1709,16 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           if (matchedVol.pub_year) effPubYear = String(matchedVol.pub_year).trim();
           if (matchedVol.format_size) effFormatSize = String(matchedVol.format_size).trim();
           if (matchedVol.notes) effNotes = matchedVol.notes ? (notes ? notes + " | " + matchedVol.notes : matchedVol.notes) : notes;
-          if (!title) {
-            effTitle = cleanTopSetName
-              ? (effSub ? cleanTopSetName + " - " + effSub + " (" + effVol + ")" : cleanTopSetName + " " + effVol)
-              : (effSub || effVol || cleanTopSetName);
+          if (!effTitle) {
+            effTitle = resolveShelfSetBookTitle({
+              rowTitle: matchedVol.title,
+              setName: cleanTopSetName,
+              baseTitle: "",
+              subSeries: effSub,
+              volume: effVol,
+              coverageRange: effCov,
+              notes: matchedVol.notes,
+            });
           }
         }
       }
@@ -1816,25 +1824,34 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       return res.json({ ok: true, barcodes: createdBarcodes, updatedExisting: true });
     }
 
-    // Batch shelf-set approval
+    // Batch shelf-set approval (supports empty volume via title / sub_series / coverage_range / notes)
     if (Array.isArray(volumes) && volumes.length > 0) {
+      const topBaseTitle = resolvedApproveTitles.primaryTitle || (title ? String(title).trim() : "");
+      const approvableVolumes = selectApprovableShelfSetRows(volumes, topBaseTitle || cleanTopSetName);
+      if (approvableVolumes.length === 0) {
+        return res.status(400).json({ error: t("catalog.shelfSetMissingRowContent") });
+      }
       db.transaction(() => {
-        for (const volItem of volumes) {
+        for (const volItem of approvableVolumes) {
           const vName = String(volItem?.volume || "").trim();
+          const vRowTitle = String(volItem?.title || "").trim();
           const vSubSeries = String(volItem?.sub_series ?? sub_series ?? "").trim();
-          if (!vName && !vSubSeries) continue;
           const vGlobalNumRaw = volItem?.set_global_number != null && volItem?.set_global_number !== "" ? Number(volItem.set_global_number) : parsedTopGlobalNum;
           const vGlobalNum = vGlobalNumRaw != null && Number.isFinite(vGlobalNumRaw) && vGlobalNumRaw > 0 ? Math.round(vGlobalNumRaw) : null;
           const vCoverage = normalizeCoverageRange(String(volItem?.coverage_range ?? coverage_range ?? "").trim(), batchUnit);
           const vPubYear = String(volItem?.pub_year ?? pub_year ?? "").trim();
           const vFormatSize = String(volItem?.format_size ?? format_size ?? "").trim();
           const vCopies = Math.max(1, Math.min(20, Number(volItem.copiesCount) || 1));
-          const vBaseTitle = resolvedApproveTitles.primaryTitle || (title ? String(title).trim() : "");
-          const vTitle = vBaseTitle
-            ? vBaseTitle
-            : set_name
-            ? (vSubSeries ? (vName ? set_name + " - " + vSubSeries + " (" + vName + ")" : set_name + " - " + vSubSeries) : (vName ? set_name + " " + vName : set_name))
-            : (vSubSeries || vName);
+          const vRowNotes = String(volItem?.notes || "").trim();
+          const vTitle = resolveShelfSetBookTitle({
+            rowTitle: vRowTitle,
+            setName: cleanTopSetName,
+            baseTitle: topBaseTitle,
+            subSeries: vSubSeries,
+            volume: vName,
+            coverageRange: vCoverage,
+            notes: vRowNotes,
+          });
           const vTitles = resolvedApproveTitles.titles.length > 0
             ? normalizeTitlesList([vTitle, ...resolvedApproveTitles.titles.slice(1)])
             : (vTitle ? [vTitle] : []);

@@ -18,6 +18,8 @@ import { SetSyncFieldCheckbox } from "./SetSyncFieldCheckbox.tsx";
 import { QueueImageViewer } from "./QueueImageViewer.tsx";
 import { ShelfSetVolumesEditor } from "./ShelfSetVolumesEditor.tsx";
 import { AiReviewBanners } from "./AiReviewBanners.tsx";
+import { SearchableSelect } from "../SearchableSelect.tsx";
+import { selectApprovableShelfSetRows } from "../../../../shared/torah/shelfSetRows.ts";
 
 interface AiReviewQueueTabProps {
   reviewNotice: string | null;
@@ -100,6 +102,8 @@ interface AiReviewQueueTabProps {
   setRevVolumes: React.Dispatch<React.SetStateAction<RevVolumeRow[]>>;
   shelfScanSortMode: "scan" | "torah";
   setShelfScanSortMode: React.Dispatch<React.SetStateAction<"scan" | "torah">>;
+  uncertainShelfOrder: boolean;
+  setUncertainShelfOrder: React.Dispatch<React.SetStateAction<boolean>>;
   revTags: string;
   setRevTags: React.Dispatch<React.SetStateAction<string>>;
   revCabinetId: string;
@@ -204,6 +208,8 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
   setRevVolumes,
   shelfScanSortMode,
   setShelfScanSortMode,
+  uncertainShelfOrder,
+  setUncertainShelfOrder,
   revTags,
   setRevTags,
   revCabinetId,
@@ -655,6 +661,8 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
                     revSubSeries={revSubSeries}
                     shelfScanSortMode={shelfScanSortMode}
                     setShelfScanSortMode={setShelfScanSortMode}
+                    uncertainOrder={uncertainShelfOrder}
+                    setUncertainOrder={setUncertainShelfOrder}
                     volumeNotationRules={volumeNotationRules}
                   />
                 )}
@@ -684,21 +692,20 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
                       onToggle={(c) => onToggleRevSyncField("location", c)}
                     />
                   </div>
-                  <select
+                  <SearchableSelect
                     id="cat-rev-cabinet-id"
-                    value={revCabinetId}
-                    onChange={(e) => {
-                      setRevCabinetId(e.target.value);
+                    ariaLabel="ארון במפה"
+                    value={String(revCabinetId || "")}
+                    onChange={(val) => {
+                      setRevCabinetId(val);
                       setRevShelf(1);
                     }}
-                    className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-                  >
-                    {cabinets.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        ארון {c.code}
-                      </option>
-                    ))}
-                  </select>
+                    options={cabinets.map((c) => ({
+                      value: String(c.id),
+                      label: c.main_subject ? `ארון ${c.code} · ${c.main_subject}` : `ארון ${c.code}`,
+                      keywords: `${c.code} ${c.main_subject || ""}`,
+                    }))}
+                  />
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
@@ -825,23 +832,34 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
                 >
                   דחה והעבר לסל מחזור
                 </button>
-                <button
-                  type="submit"
-                  disabled={
-                    approving ||
-                    (activeReviewItem.is_shelf_set
-                      ? revVolumes.filter((v) => v.volume.trim()).length === 0
-                      : !revTitle.trim())
-                  }
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-bold text-white bg-[var(--otzar-accent)] hover:bg-[var(--otzar-accent-hover)] cursor-pointer disabled:opacity-40"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  {approving
-                    ? "מאשר..."
-                    : activeReviewItem.is_shelf_set
-                    ? `אשר את כל הסט (${revVolumes.reduce((s, v) => s + (v.volume.trim() ? Math.max(1, v.copiesCount || 1) : 0), 0)} עותקים)`
-                    : "אשר והוסף לאוצר (Enter)"}
-                </button>
+                {(() => {
+                  const approvableRows = activeReviewItem.is_shelf_set
+                    ? selectApprovableShelfSetRows(revVolumes, revTitle.trim() || revSetName.trim())
+                    : [];
+                  const totalShelfCopies = approvableRows.reduce(
+                    (s, v) => s + Math.max(1, v.copiesCount || 1),
+                    0
+                  );
+                  return (
+                    <button
+                      type="submit"
+                      disabled={
+                        approving ||
+                        (activeReviewItem.is_shelf_set
+                          ? approvableRows.length === 0
+                          : !revTitle.trim())
+                      }
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-bold text-white bg-[var(--otzar-accent)] hover:bg-[var(--otzar-accent-hover)] cursor-pointer disabled:opacity-40"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      {approving
+                        ? "מאשר..."
+                        : activeReviewItem.is_shelf_set
+                        ? `אשר את כל הסט (${totalShelfCopies} עותקים)`
+                        : "אשר והוסף לאוצר (Enter)"}
+                    </button>
+                  );
+                })()}
               </div>
             </form>
           </div>

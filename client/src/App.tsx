@@ -114,10 +114,10 @@ export default function App() {
     }
   };
 
-  const loadAll = async (q = searchQuery, st = statusFilter, cat = categoryFilter, sem = semanticMode) => {
+  const loadAll = async (q = searchQuery, _st = statusFilter, _cat = categoryFilter, sem = semanticMode) => {
     try {
       setErrorMsg(null);
-      const params = new URLSearchParams({ q, status: st, category: cat });
+      const params = new URLSearchParams({ q, status: "all", category: "all" });
       if (sem && q.trim().length >= 2) {
         params.set("semantic", "1");
       }
@@ -580,12 +580,10 @@ export default function App() {
                 statusFilter={statusFilter}
                 onStatusFilterChange={(st) => {
                   setStatusFilter(st);
-                  void loadAll(searchQuery, st, categoryFilter, semanticMode);
                 }}
                 categoryFilter={categoryFilter}
                 onCategoryFilterChange={(cat) => {
                   setCategoryFilter(cat);
-                  void loadAll(searchQuery, statusFilter, cat, semanticMode);
                 }}
                 semanticMode={semanticMode}
                 onSemanticModeChange={(v) => {
