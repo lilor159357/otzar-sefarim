@@ -952,14 +952,15 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
                 onChange={setExportCabinetId}
                 allLabel="-- בחר ארון --"
                 allValue=""
-                options={metaCabinets
-                  .filter((c) => (c.count ?? 1) > 0 || String(c.id) === exportCabinetId)
-                  .map((c) => ({
+                options={(() => {
+                  const mapped = metaCabinets.map((c) => ({
                     value: String(c.id),
                     label: `ארון ${c.code}${c.main_subject ? ` · ${c.main_subject}` : ""}`,
-                    count: c.count,
+                    count: Number(c.count ?? 0),
                     keywords: `${c.code} ${c.main_subject || ""}`,
-                  }))}
+                  }));
+                  return [...mapped.filter((o) => o.count > 0), ...mapped.filter((o) => o.count === 0)];
+                })()}
               />
             </div>
           )}
@@ -993,14 +994,15 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
                     allLabel={t("search.allCabinets")}
                     allValue="all"
                     allCount={metaSets.length}
-                    options={metaCabinets
-                      .filter((c) => metaSets.some((s) => s.cabinetIds?.includes(c.id)))
-                      .map((c) => ({
+                    options={(() => {
+                      const mapped = metaCabinets.map((c) => ({
                         value: String(c.id),
                         label: `ארון ${c.code}${c.main_subject ? ` · ${c.main_subject}` : ""}`,
                         count: metaSets.filter((s) => s.cabinetIds?.includes(c.id)).length,
                         keywords: `${c.code} ${c.main_subject || ""}`,
-                      }))}
+                      }));
+                      return [...mapped.filter((o) => o.count > 0), ...mapped.filter((o) => o.count === 0)];
+                    })()}
                     compact
                   />
                 </div>

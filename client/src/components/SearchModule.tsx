@@ -250,7 +250,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
         key: String(c.id),
         code: c.code,
         mainSubject: c.main_subject,
-        shelvesCount: c.shelves_count || 6,
+        shelvesCount: c.shelves_count || 5,
       })),
     [effCabinets]
   );

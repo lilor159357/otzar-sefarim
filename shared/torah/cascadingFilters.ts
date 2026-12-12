@@ -228,22 +228,32 @@ export function computeCascadingFacets<T>(
       cabCounts.set(it.cabinetKey, (cabCounts.get(it.cabinetKey) || 0) + 1);
     }
   }
-  const cabinetOptions: FacetOption[] = [];
+  const populatedCabinets: FacetOption[] = [];
+  const emptyCabinets: FacetOption[] = [];
   for (const cab of cabinets) {
     const count = cabCounts.get(cab.key) || 0;
+    const opt: FacetOption = {
+      value: cab.key,
+      label: cab.mainSubject ? `ארון ${cab.code} · ${cab.mainSubject}` : `ארון ${cab.code}`,
+      count,
+      keywords: [cab.code, cab.mainSubject || ""].filter(Boolean).join(" "),
+    };
     if (count > 0) {
-      cabinetOptions.push({
-        value: cab.key,
-        label: cab.mainSubject ? `ארון ${cab.code} · ${cab.mainSubject}` : `ארון ${cab.code}`,
-        count,
-        keywords: [cab.code, cab.mainSubject || ""].filter(Boolean).join(" "),
-      });
+      populatedCabinets.push(opt);
+    } else {
+      emptyCabinets.push(opt);
     }
   }
+  const cabinetOptions: FacetOption[] = [...populatedCabinets, ...emptyCabinets];
 
-  // 2. Shelf (derived only when a specific cabinet is active)
+  // 2. Shelf (derived when a specific cabinet is active; include full 1..shelvesCount even when empty)
   const shelfCounts = new Map<string, number>();
   if (state.cabinet !== "all" && state.cabinet !== "unassigned") {
+    const activeCab = cabinets.find((c) => c.key === state.cabinet);
+    const shelvesCount = Math.max(1, Math.floor(Number(activeCab?.shelvesCount) || 5));
+    for (let s = 1; s <= shelvesCount; s++) {
+      shelfCounts.set(String(s), 0);
+    }
     const shelfPool = items.filter((it) => matchesFacetBook(it, state, "shelf"));
     for (const it of shelfPool) {
       if (!it.shelfKey) continue;
@@ -480,6 +490,7 @@ export function reconcileCascadingFilterChange<T, K extends FacetDimension>(
   if (items.length > 0 && !isAnchorDefault) {
     const anchorOnlyState: CascadingFilterState = {
       ...DEFAULT_CASCADING_FILTER_STATE,
+      ...(changedKey === "shelf" && nextState.cabinet !== "all" ? { cabinet: nextState.cabinet } : {}),
       [changedKey]: nextValue,
     };
     const anchorMatches = items.filter((it) => matchesFacetBook(it, anchorOnlyState));
@@ -488,9 +499,11 @@ export function reconcileCascadingFilterChange<T, K extends FacetDimension>(
       // Pass 1: Clear any other active filter that has 0 overlap with the new anchor
       for (const dim of DEFAULT_RESET_ORDER) {
         if (dim === changedKey) continue;
+        if (changedKey === "shelf" && dim === "cabinet") continue;
         if (!isDimensionActive(nextState, dim)) continue;
         const pairState: CascadingFilterState = {
           ...DEFAULT_CASCADING_FILTER_STATE,
+          ...(changedKey === "shelf" && nextState.cabinet !== "all" ? { cabinet: nextState.cabinet } : {}),
           [changedKey]: nextValue,
           ...(dim === "shelf" && nextState.cabinet !== "all" ? { cabinet: nextState.cabinet } : {}),
           [dim]: nextState[dim],
@@ -504,6 +517,7 @@ export function reconcileCascadingFilterChange<T, K extends FacetDimension>(
       if (!anchorMatches.some((it) => matchesFacetBook(it, nextState))) {
         for (const dim of DEFAULT_RESET_ORDER) {
           if (dim === changedKey) continue;
+          if (changedKey === "shelf" && dim === "cabinet") continue;
           if (!isDimensionActive(nextState, dim)) continue;
           markReset(dim);
           if (anchorMatches.some((it) => matchesFacetBook(it, nextState))) {

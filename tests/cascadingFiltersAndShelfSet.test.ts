@@ -120,12 +120,14 @@ describe("Leave-One-Out Cascading Faceted Filters & Auto-Reset", () => {
     assert.equal(res.cabinetOptions.length, 2);
     assert.equal(res.cabinetOptions.find((c) => c.value === "cab1")?.count, 2);
     assert.equal(res.cabinetOptions.find((c) => c.value === "cab2")?.count, 2);
-    // Shelf options scoped to cab1
+    // Shelf options scoped to cab1 include full 1..shelvesCount with (0) on empty shelves
     assert.deepEqual(
       res.shelfOptions.map((s) => ({ value: s.value, count: s.count })),
       [
         { value: "1", count: 1 },
         { value: "2", count: 1 },
+        { value: "3", count: 0 },
+        { value: "4", count: 0 },
       ]
     );
     // Specific sets narrowed to cab1 only
@@ -175,6 +177,94 @@ describe("Leave-One-Out Cascading Faceted Filters & Auto-Reset", () => {
     assert.ok(resetLabels.includes("מדף"));
     assert.ok(resetLabels.includes("סט ספציפי"));
     assert.ok(resetLabels.includes("מחבר"));
+  });
+
+  it("keeps empty cabinets (count=0) ordered after populated ones and exposes all 1..N shelves + extra roof shelves", () => {
+    const extCabinets: FacetCabinetDef[] = [
+      { key: "emptyA", code: "א0", mainSubject: "ריק ראשון" }, // default shelvesCount -> 5
+      ...cabinets,
+      { key: "emptyB", code: "ג1", mainSubject: "ריק אחרון", shelvesCount: 3 },
+    ];
+    const withRoofItems: FacetBookItem<{ id: number }>[] = [
+      ...items,
+      {
+        raw: { id: 5 },
+        cabinetKey: "cab1",
+        shelfKey: "5", // roof shelf above cab1.shelvesCount (4)
+        setName: "",
+        hasSet: false,
+        hasMissingVolumes: false,
+        authors: [],
+        isMultiAuthor: false,
+        publisher: "",
+        format: "",
+        categories: [],
+        status: "available",
+        aiCsvStatus: "unchecked",
+      },
+    ];
+
+    const res = computeCascadingFacets(
+      withRoofItems,
+      { ...DEFAULT_CASCADING_FILTER_STATE, cabinet: "cab1" },
+      extCabinets
+    );
+
+    // Populated cabinets first in original order (cab1, cab2), then empty cabinets in original order (emptyA, emptyB)
+    assert.deepEqual(
+      res.cabinetOptions.map((c) => ({ value: c.value, count: c.count })),
+      [
+        { value: "cab1", count: 3 },
+        { value: "cab2", count: 2 },
+        { value: "emptyA", count: 0 },
+        { value: "emptyB", count: 0 },
+      ]
+    );
+
+    // Shelves include 1..4 plus roof shelf 5
+    assert.deepEqual(
+      res.shelfOptions.map((s) => ({ value: s.value, count: s.count })),
+      [
+        { value: "1", count: 1 },
+        { value: "2", count: 1 },
+        { value: "3", count: 0 },
+        { value: "4", count: 0 },
+        { value: "5", count: 1 },
+      ]
+    );
+
+    // Selecting emptyA shows default 5 empty shelves and keeps emptyA selected with 0 filtered items
+    const afterEmptyCab = reconcileCascadingFilterChange(
+      withRoofItems,
+      DEFAULT_CASCADING_FILTER_STATE,
+      "cabinet",
+      "emptyA"
+    );
+    assert.equal(afterEmptyCab.nextState.cabinet, "emptyA");
+    const emptyCabRes = computeCascadingFacets(withRoofItems, afterEmptyCab.nextState, extCabinets);
+    assert.equal(emptyCabRes.filteredItems.length, 0);
+    assert.deepEqual(
+      emptyCabRes.shelfOptions.map((s) => ({ value: s.value, count: s.count })),
+      [
+        { value: "1", count: 0 },
+        { value: "2", count: 0 },
+        { value: "3", count: 0 },
+        { value: "4", count: 0 },
+        { value: "5", count: 0 },
+      ]
+    );
+
+    // Selecting an empty shelf inside cab1 keeps BOTH cabinet="cab1" AND shelf="3" selected
+    const afterEmptyShelf = reconcileCascadingFilterChange(
+      withRoofItems,
+      { ...DEFAULT_CASCADING_FILTER_STATE, cabinet: "cab1" },
+      "shelf",
+      "3"
+    );
+    assert.equal(afterEmptyShelf.nextState.cabinet, "cab1");
+    assert.equal(afterEmptyShelf.nextState.shelf, "3");
+    const emptyShelfRes = computeCascadingFacets(withRoofItems, afterEmptyShelf.nextState, extCabinets);
+    assert.equal(emptyShelfRes.filteredItems.length, 0);
   });
 });
 
