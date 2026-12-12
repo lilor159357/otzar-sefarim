@@ -35,7 +35,7 @@ import {
   resolveRelaySessionMeasuredTarget,
 } from "../../shared/torah/measuredShelfStale.ts";
 import { shouldAttachSetFallbackLocation } from "../../shared/torah/continueSetLocation.ts";
-import { resolveShelfSetBookTitle, selectApprovableShelfSetRows } from "../../shared/torah/shelfSetRows.ts";
+import { normalizeShelfSetVolumeRow, resolveShelfSetBookTitle, selectApprovableShelfSetRows } from "../../shared/torah/shelfSetRows.ts";
 import {
   compareSetBooks,
   computeMissingSetSlots,
@@ -749,11 +749,27 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               ];
               setExtracted.volumes = setExtracted.volumes.map((v) => {
                 const cov = v.coverage_range ? normalizeCoverageRange(v.coverage_range, shelfCovUnit) : "";
-                let volLabel = String(v.volume || "").trim();
-                if (volLabel && shouldSuppressSingleVolumeLabel({ set_name: setExtracted.set_name, sub_series: v.sub_series, volume: volLabel, coverage_range: cov, title: String((v as any).title || (setExtracted as any).title || setExtracted.set_name || ""), set_global_number: (v as any).set_global_number != null ? Number((v as any).set_global_number) : null }, allSiblingRows)) {
+                const cleaned = normalizeShelfSetVolumeRow(
+                  {
+                    title: (v as any).title ? String((v as any).title) : "",
+                    sub_series: v.sub_series ? String(v.sub_series) : "",
+                    volume: String(v.volume || ""),
+                    set_global_number: (v as any).set_global_number ?? null,
+                  },
+                  { setName: setExtracted.set_name, baseTitle: (setExtracted as any).title }
+                );
+                let volLabel = String(cleaned.volume || "").trim();
+                if (volLabel && shouldSuppressSingleVolumeLabel({ set_name: setExtracted.set_name, sub_series: cleaned.sub_series || "", volume: volLabel, coverage_range: cov, title: String(cleaned.title || (setExtracted as any).title || setExtracted.set_name || ""), set_global_number: cleaned.set_global_number ?? null }, allSiblingRows)) {
                   volLabel = "";
                 }
-                return { ...v, volume: volLabel, coverage_range: cov };
+                return {
+                  ...v,
+                  title: cleaned.title || undefined,
+                  sub_series: cleaned.sub_series || "",
+                  set_global_number: cleaned.set_global_number ?? null,
+                  volume: volLabel,
+                  coverage_range: cov,
+                };
               });
             }
             const curRow = db.get<{ deleted_at: string | null }>("SELECT deleted_at FROM ai_catalog_queue WHERE id = ?", nextItem.id);
@@ -1833,11 +1849,19 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       }
       db.transaction(() => {
         for (const volItem of approvableVolumes) {
-          const vName = String(volItem?.volume || "").trim();
-          const vRowTitle = String(volItem?.title || "").trim();
-          const vSubSeries = String(volItem?.sub_series ?? sub_series ?? "").trim();
-          const vGlobalNumRaw = volItem?.set_global_number != null && volItem?.set_global_number !== "" ? Number(volItem.set_global_number) : parsedTopGlobalNum;
-          const vGlobalNum = vGlobalNumRaw != null && Number.isFinite(vGlobalNumRaw) && vGlobalNumRaw > 0 ? Math.round(vGlobalNumRaw) : null;
+          const cleanedRow = normalizeShelfSetVolumeRow(
+            {
+              title: volItem?.title ? String(volItem.title) : "",
+              sub_series: volItem?.sub_series ?? sub_series ?? "",
+              volume: volItem?.volume ? String(volItem.volume) : "",
+              set_global_number: volItem?.set_global_number != null && volItem?.set_global_number !== "" ? Number(volItem.set_global_number) : parsedTopGlobalNum,
+            },
+            { setName: cleanTopSetName, baseTitle: topBaseTitle }
+          );
+          const vName = String(cleanedRow.volume || "").trim();
+          const vRowTitle = String(cleanedRow.title || "").trim();
+          const vSubSeries = String(cleanedRow.sub_series || "").trim();
+          const vGlobalNum = cleanedRow.set_global_number ?? null;
           const vCoverage = normalizeCoverageRange(String(volItem?.coverage_range ?? coverage_range ?? "").trim(), batchUnit);
           const vPubYear = String(volItem?.pub_year ?? pub_year ?? "").trim();
           const vFormatSize = String(volItem?.format_size ?? format_size ?? "").trim();

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AiQueueItem, CabinetRow } from "../../types.ts";
 import type { PatternTargetField } from "../SetPatternBuilderModal.tsx";
 import { filterSharedSetTags, joinTagsDisplay, parseTagsSafe } from "../../../../shared/torah/tags.ts";
-import { selectApprovableShelfSetRows } from "../../../../shared/torah/shelfSetRows.ts";
+import { normalizeShelfSetVolumeRow, selectApprovableShelfSetRows } from "../../../../shared/torah/shelfSetRows.ts";
 import { useStrings } from "../../lib/stringsContext.tsx";
 import { resolveQueueItemLocationWithSetContext } from "../../../../shared/torah/continueSetLocation.ts";
 import {
@@ -208,17 +208,28 @@ export function useAiReviewQueue({
     setRevVolumes(
       activeReviewItem.is_shelf_set
         ? rawVols.length > 0
-          ? rawVols.map((v) => ({
-              title: (v as any).title ? String((v as any).title) : "",
-              volume: String(v.volume || ""),
-              sub_series: v.sub_series ? String(v.sub_series) : "",
-              set_global_number: v.set_global_number ?? null,
-              coverage_range: v.coverage_range ? String(v.coverage_range) : "",
-              format_size: (v as any).format_size ? String((v as any).format_size) : "",
-              pub_year: (v as any).pub_year ? String((v as any).pub_year) : "",
-              copiesCount: resolveShelfVolumeCopiesCount(v.copiesCount, ex as any),
-              notes: v.notes ? String(v.notes) : "",
-            }))
+          ? rawVols.map((v) => {
+              const cleaned = normalizeShelfSetVolumeRow(
+                {
+                  title: (v as any).title ? String((v as any).title) : "",
+                  volume: String(v.volume || ""),
+                  sub_series: v.sub_series ? String(v.sub_series) : "",
+                  set_global_number: v.set_global_number ?? null,
+                },
+                { setName: ex?.set_name, baseTitle: exTitles[0] || ex?.title || "" }
+              );
+              return {
+                title: cleaned.title || "",
+                volume: cleaned.volume || "",
+                sub_series: cleaned.sub_series || "",
+                set_global_number: cleaned.set_global_number ?? null,
+                coverage_range: v.coverage_range ? String(v.coverage_range) : "",
+                format_size: (v as any).format_size ? String((v as any).format_size) : "",
+                pub_year: (v as any).pub_year ? String((v as any).pub_year) : "",
+                copiesCount: resolveShelfVolumeCopiesCount(v.copiesCount, ex as any),
+                notes: v.notes ? String(v.notes) : "",
+              };
+            })
           : [{ title: "", volume: ex?.volume || "", copiesCount: resolveReviewCopiesCount(ex as any), notes: "" }]
         : []
     );
@@ -385,8 +396,16 @@ export function useAiReviewQueue({
     if (!activeReviewItem) return;
     const isBatchShelfSet = Boolean(activeReviewItem.is_shelf_set);
     const effectiveTitle = (revTitles.length > 0 && revTitles[0].trim()) ? revTitles[0].trim() : (revTitle.trim() || revSetName.trim());
+    const normalizedVolumes = isBatchShelfSet
+      ? revVolumes.map((row) =>
+          normalizeShelfSetVolumeRow(row, {
+            setName: revSetName.trim(),
+            baseTitle: effectiveTitle,
+          })
+        )
+      : [];
     const cleanedVolumes = isBatchShelfSet
-      ? selectApprovableShelfSetRows(revVolumes, effectiveTitle || revSetName.trim())
+      ? selectApprovableShelfSetRows(normalizedVolumes, effectiveTitle || revSetName.trim())
       : [];
     if (!isBatchShelfSet && !effectiveTitle) return;
     if (isBatchShelfSet && cleanedVolumes.length === 0) {

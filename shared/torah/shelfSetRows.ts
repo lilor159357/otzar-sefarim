@@ -1,3 +1,5 @@
+import { escapeRegExpCanon, normalizeCanonInput } from "./gematriaAndCanon.ts";
+
 export interface ShelfSetVolumeInput {
   title?: string | null;
   volume?: string | null;
@@ -12,6 +14,80 @@ export interface ShelfSetVolumeInput {
 
 function cleanStr(val: unknown): string {
   return String(val ?? "").replace(/\s+/g, " ").trim();
+}
+
+function canonEq(a: unknown, b: unknown): boolean {
+  const ca = normalizeCanonInput(cleanStr(a)).toLowerCase();
+  const cb = normalizeCanonInput(cleanStr(b)).toLowerCase();
+  return Boolean(ca && cb && ca === cb);
+}
+
+export function stripLeadingSubSeriesFromVolume(volume: string, subSeries: string): string {
+  const vol = cleanStr(volume);
+  const sub = cleanStr(subSeries);
+  if (!vol || !sub) return vol;
+  if (canonEq(vol, sub)) return "";
+  const normQuotesVol = vol.replace(/["״]/g, '"').replace(/['׳]/g, "'");
+  const normQuotesSub = sub.replace(/["״]/g, '"').replace(/['׳]/g, "'");
+  const re = new RegExp("^" + escapeRegExpCanon(normQuotesSub) + "(?:\\s*[-–—:/·]+\\s*|\\s+)(.+)$");
+  const match = normQuotesVol.match(re);
+  if (match && match[1]) {
+    const restStart = normQuotesVol.length - match[1].length;
+    return cleanStr(vol.slice(restStart));
+  }
+  return vol;
+}
+
+export function isShelfSetRowTitleRedundant(
+  rowTitle: unknown,
+  context?: {
+    subSeries?: unknown;
+    setName?: unknown;
+    baseTitle?: unknown;
+    volume?: unknown;
+  }
+): boolean {
+  const title = cleanStr(rowTitle);
+  if (!title) return false;
+  const subSeries = cleanStr(context?.subSeries);
+  const setName = cleanStr(context?.setName);
+  const baseTitle = cleanStr(context?.baseTitle);
+  const volume = cleanStr(context?.volume);
+  if (subSeries && canonEq(title, subSeries)) return true;
+  if (setName && canonEq(title, setName)) return true;
+  if (baseTitle && canonEq(title, baseTitle)) return true;
+  if (subSeries && volume && canonEq(title, `${subSeries} ${volume}`)) return true;
+  if (setName && subSeries && canonEq(title, `${setName} ${subSeries}`)) return true;
+  if (setName && subSeries && volume && canonEq(title, `${setName} ${subSeries} ${volume}`)) return true;
+  return false;
+}
+
+export function normalizeShelfSetVolumeRow<T extends ShelfSetVolumeInput>(
+  row: T,
+  context?: { setName?: unknown; baseTitle?: unknown }
+): T {
+  const subSeries = cleanStr(row.sub_series);
+  const rawVol = cleanStr(row.volume);
+  const cleanedVolume = stripLeadingSubSeriesFromVolume(rawVol, subSeries);
+  const rawTitle = cleanStr(row.title);
+  const cleanedTitle = isShelfSetRowTitleRedundant(rawTitle, {
+    subSeries,
+    setName: context?.setName,
+    baseTitle: context?.baseTitle,
+    volume: cleanedVolume || rawVol,
+  })
+    ? ""
+    : rawTitle;
+  const gnRaw = row.set_global_number != null && row.set_global_number !== ("" as any) ? Number(row.set_global_number) : Number.NaN;
+  const cleanedGlobalNum = Number.isFinite(gnRaw) && gnRaw > 0 ? Math.round(gnRaw) : null;
+
+  return {
+    ...row,
+    title: cleanedTitle,
+    sub_series: subSeries,
+    volume: cleanedVolume,
+    set_global_number: cleanedGlobalNum,
+  };
 }
 
 function containsSegment(haystack: string, needle: string): boolean {
@@ -66,13 +142,22 @@ export function resolveShelfSetBookTitle(params: {
   coverageRange?: unknown;
   notes?: unknown;
 }): string {
-  const rowTitle = cleanStr(params.rowTitle);
+  const rawRowTitle = cleanStr(params.rowTitle);
   const setName = cleanStr(params.setName);
   const baseTitle = cleanStr(params.baseTitle);
   const subSeries = cleanStr(params.subSeries);
-  const volume = cleanStr(params.volume);
+  const volume = stripLeadingSubSeriesFromVolume(cleanStr(params.volume), subSeries);
   const coverage = cleanStr(params.coverageRange);
   const notes = cleanStr(params.notes);
+
+  const rowTitle = isShelfSetRowTitleRedundant(rawRowTitle, {
+    subSeries,
+    setName,
+    baseTitle,
+    volume,
+  })
+    ? ""
+    : rawRowTitle;
 
   if (rowTitle) {
     return rowTitle;

@@ -54,6 +54,48 @@ describe("Torah set sorting (canonical sub-series & volume)", () => {
       ["10", "2", "1"]
     );
   });
+
+  it("maintains strict weak ordering when mixing set_global_number > 0 and 0/null, keeping מועד א/ב and נשים נזיקין vs ספר נשים distinct", () => {
+    const mixedSet = [
+      { barcode: "b0_nashim", title: "משנה נשים", sub_series: "נשים", volume: "חלק א'", set_global_number: 0 },
+      { barcode: "b4", title: "משנה מועד ב", sub_series: "מועד", volume: "חלק ב'", set_global_number: 4 },
+      { barcode: "b0_moed", title: "משנה מועד ג", sub_series: "מועד", volume: "חלק ג'", set_global_number: null },
+      { barcode: "b5", title: "משנה נשים נזיקין", sub_series: "נשים נזיקין", volume: "", set_global_number: 5 },
+      { barcode: "b3", title: "משנה מועד א", sub_series: "מועד", volume: "חלק א'", set_global_number: 3 },
+      { barcode: "b0_zeraim", title: "משנה זרעים", sub_series: "זרעים", volume: "", set_global_number: 0 },
+    ];
+
+    // Check strict weak ordering transitivity across all triples in both comparators
+    for (const cmp of [compareSetBooks, compareSetBooksByVolume]) {
+      for (const x of mixedSet) {
+        assert.equal(cmp(x, x), 0);
+        for (const y of mixedSet) {
+          assert.equal(Math.sign(cmp(x, y)) || 0, (-Math.sign(cmp(y, x))) || 0);
+          for (const z of mixedSet) {
+            if (cmp(x, y) < 0 && cmp(y, z) < 0) {
+              assert.ok(cmp(x, z) < 0, `Transitivity violated for ${x.barcode}, ${y.barcode}, ${z.barcode}`);
+            }
+          }
+        }
+      }
+    }
+
+    assert.deepEqual(
+      [...mixedSet].sort((a, b) => compareSetBooks(a, b)).map((b) => b.barcode),
+      ["b3", "b4", "b5", "b0_zeraim", "b0_moed", "b0_nashim"]
+    );
+
+    // Ensure Rambam "ספר נשים" (40040) is NOT confused with Seder Nashim / Nashim-Nezikin
+    const rambamVsShas = [
+      { barcode: "rambam_nashim", sub_series: "ספר נשים", volume: "" },
+      { barcode: "seder_nashim_nezikin", sub_series: "נשים נזיקין", volume: "" },
+      { barcode: "seder_moed", sub_series: "מועד", volume: "" },
+    ];
+    assert.deepEqual(
+      [...rambamVsShas].sort((a, b) => compareSetBooks(a, b)).map((b) => b.barcode),
+      ["seder_moed", "seder_nashim_nezikin", "rambam_nashim"]
+    );
+  });
 });
 
 describe("Missing set slot & coverage anomaly detection", () => {

@@ -129,6 +129,72 @@ describe("Multi-value fields, title deduplication & display layout", () => {
     assert.deepEqual(overridden.headerParts, [`סימנים א'-קכ"ז`]);
     assert.deepEqual(overridden.subtitleParts, ["חלק א'"]);
   });
+
+  it("shows global volume label in auto mode without duplicating explicit volume or title === sub_series", () => {
+    const moedPart1 = {
+      title: "ש״ס משניות",
+      set_name: "ש״ס משניות",
+      sub_series: "מועד",
+      volume: "חלק א׳",
+      set_global_number: 3,
+      category: "משנה",
+    };
+    const moedPart1InTitle = {
+      ...moedPart1,
+      title: "ש״ס משניות - מועד (חלק א׳)",
+    };
+    const moedPart2 = {
+      title: "ש״ס משניות",
+      set_name: "ש״ס משניות",
+      sub_series: "מועד",
+      volume: "חלק ב׳",
+      set_global_number: 4,
+      category: "משנה",
+    };
+    const sameSet = [moedPart1, moedPart2];
+
+    const deskMoed = bookDisplayLayout.formatBookDisplayParts(moedPart1, sameSet, null, { mode: "desktop" });
+    assert.deepEqual(deskMoed.headerParts, ["חלק א׳"]);
+    assert.ok(deskMoed.subtitleParts.includes("מועד"));
+    assert.ok(deskMoed.subtitleParts.includes("כרך ג׳ בסט"));
+
+    const deskMoedInTitle = bookDisplayLayout.formatBookDisplayParts(moedPart1InTitle, [moedPart1InTitle, moedPart2], null, { mode: "desktop" });
+    assert.deepEqual(deskMoedInTitle.headerParts, []);
+    assert.ok(deskMoedInTitle.subtitleParts.includes("כרך ג׳ בסט"));
+
+    const mobMoed = bookDisplayLayout.formatBookDisplayParts(moedPart1, sameSet, null, { mode: "mobile_list" });
+    assert.deepEqual(mobMoed.headerParts, ["חלק א׳"]);
+    assert.ok(mobMoed.subtitleParts.includes("כרך ג׳ בסט"));
+
+    // Do NOT duplicate "כרך ג׳ בסט" when volume is already "כרך ג׳"
+    const directVol3 = {
+      title: "אגרות משה",
+      set_name: "אגרות משה",
+      sub_series: "",
+      volume: "כרך ג׳",
+      set_global_number: 3,
+      category: "שו״ת",
+    };
+    const deskDirect = bookDisplayLayout.formatBookDisplayParts(directVol3, [directVol3], null, { mode: "desktop" });
+    assert.deepEqual(deskDirect.headerParts, ["כרך ג׳"]);
+    assert.equal(deskDirect.subtitleParts.includes("כרך ג׳ בסט"), false);
+
+    const mobDirect = bookDisplayLayout.formatBookDisplayParts(directVol3, [directVol3], null, { mode: "mobile_list" });
+    assert.equal(mobDirect.subtitleParts.includes("כרך ג׳ בסט"), false);
+
+    // Do NOT duplicate sub_series in subtitle if legacy book.title already equals sub_series
+    const dupLegacy = {
+      title: "נשים נזיקין",
+      set_name: "משנה",
+      sub_series: "נשים נזיקין",
+      volume: "",
+      set_global_number: 5,
+      category: "משנה",
+    };
+    const deskDup = bookDisplayLayout.formatBookDisplayParts(dupLegacy, [dupLegacy], null, { mode: "desktop" });
+    assert.equal(deskDup.subtitleParts.includes("נשים נזיקין"), false);
+    assert.ok(deskDup.subtitleParts.includes("כרך ה׳ בסט"));
+  });
 });
 
 describe("Facade volumeAndCoverage.ts 100% export parity", () => {

@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import type { DbClient } from "../db/adapter.ts";
 import { parseTagsSafe } from "../../shared/torah/tags.ts";
+import { normalizeShelfSetVolumeRow } from "../../shared/torah/shelfSetRows.ts";
 import {
   dedupeRedundantTitles,
   joinAuthorsDisplay,
@@ -1186,10 +1187,10 @@ export async function analyzeShelfSetImages(
                 items: {
                   type: Type.OBJECT,
                   properties: {
-                    title: { type: Type.STRING, description: "כותרת פרטנית או נושא ייחודי שעל השדרה אם קיים (בנוסף לשדה volume אם יש גם אות/מספר כרך, או עם volume ריק בסדרה נושאית ללא מיספור)" },
-                    volume: { type: Type.STRING, description: "סימון הכרך או החלק כפי שמופיע בשדרה (*, **, II, א׳, ב׳, כרך ג׳, חלק ד׳ וכו׳) — חובה לשמר אות או מספר כרך כשמופיע על השדרה גם אם קיים title או sub_series; השאר ריק רק כשאין כלל אות או מספר כרך על השדרה" },
-                    sub_series: { type: Type.STRING, description: "תת-סדרה, מסכת או חטיבה בתוך הסט אם קיימת" },
-                    set_global_number: { type: Type.INTEGER, description: "מספר כרך כללי בסדרה הגדולה (מספר שלם או 0 אם אין)" },
+                    title: { type: Type.STRING, description: "כותרת ספר פרטנית/נושאית ייחודית בלבד — השאר ריק (\"\") אם הערך כבר מופיע ב-sub_series או ב-set_name (לעולם אל תשכפל את sub_series לתוך title)" },
+                    volume: { type: Type.STRING, description: "סימון הכרך או החלק הפנימי בלבד ללא חזרה על שם תת-הסדרה (*, **, II, א׳, ב׳, חלק א׳, כרך ג׳ וכו׳). כשמופיעים גם מספר כללי בסט וגם חלק פנימי בתת-סדרה (כגון כרך ג׳ / מועד חלק א׳), רשום כאן רק את החלק הפנימי (חלק א׳) ואת 3 ב-set_global_number" },
+                    sub_series: { type: Type.STRING, description: "תת-סדרה, סדר, מסכת או חטיבה בתוך הסט אם קיימת (למשל מועד, נשים נזיקין, מסכת שבת)" },
+                    set_global_number: { type: Type.INTEGER, description: "מספר הכרך הכללי הרציף בסדרה כולה (מספר שלם 1, 2, 3... אם מופיע מספור כללי לצד תת-סדרה או בלעדיה, או 0 אם אין)" },
                     coverage_range: { type: Type.STRING, description: "טווח סימנים, דפים, פרשות או פרקים אם נראה על השדרה" },
                     format_size: { type: Type.STRING, description: "גודל/פורמט הכרך (כיס / רגיל / גדול / מוגדל)" },
                     pub_year: { type: Type.STRING, description: "שנת הוצאה אם מופיעה" },
@@ -1212,14 +1213,24 @@ export async function analyzeShelfSetImages(
   const rawText = (response.text || "{}").trim();
   const parsed = JSON.parse(rawText) as Partial<ExtractedShelfSet>;
   const rawVolumes = Array.isArray(parsed.volumes) ? parsed.volumes : [];
+  const resolvedSetName = String(parsed.set_name || existingSetContext?.set_name || "").trim();
   const prefUnit: CoverageUnit = existingSetContext?.dominantCoverageUnit || "any";
   const mappedVolumes = rawVolumes.map((v) => {
     const gn = Number(v.set_global_number);
+    const cleaned = normalizeShelfSetVolumeRow(
+      {
+        title: v.title ? String(v.title).trim() : "",
+        volume: String(v.volume || "").trim(),
+        sub_series: v.sub_series ? String(v.sub_series).trim() : "",
+        set_global_number: Number.isFinite(gn) && gn > 0 ? Math.round(gn) : null,
+      },
+      { setName: resolvedSetName }
+    );
     return {
-      title: v.title ? String(v.title).trim() : undefined,
-      volume: String(v.volume || "").trim(),
-      sub_series: v.sub_series ? String(v.sub_series).trim() : "",
-      set_global_number: Number.isFinite(gn) && gn > 0 ? Math.round(gn) : null,
+      title: cleaned.title || undefined,
+      volume: cleaned.volume || "",
+      sub_series: cleaned.sub_series || "",
+      set_global_number: cleaned.set_global_number ?? null,
       coverage_range: normalizeCoverageRange(v.coverage_range ? String(v.coverage_range).trim() : "", prefUnit),
       format_size: v.format_size ? String(v.format_size).trim() : undefined,
       pub_year: v.pub_year ? String(v.pub_year).trim() : undefined,

@@ -21,6 +21,7 @@ import {
 } from "../shared/torah/cascadingFilters.ts";
 import {
   hasShelfSetRowContent,
+  normalizeShelfSetVolumeRow,
   resolveShelfSetBookTitle,
   selectApprovableShelfSetRows,
 } from "../shared/torah/shelfSetRows.ts";
@@ -371,6 +372,67 @@ describe("Volume-optional shelf-set row validation & clean title builder", () =>
       }),
       "הגות - דרשות"
     );
+  });
+
+  it("cleans duplicate row title === sub_series/set_name and strips leading sub_series from volume", () => {
+    const dupSub = normalizeShelfSetVolumeRow(
+      {
+        title: "נשים נזיקין",
+        sub_series: "נשים נזיקין",
+        volume: "",
+        set_global_number: 5,
+      },
+      { setName: "משנה מבוארת", baseTitle: "משנה מבוארת" }
+    );
+    assert.equal(dupSub.title, "");
+    assert.equal(dupSub.sub_series, "נשים נזיקין");
+    assert.equal(dupSub.set_global_number, 5);
+    assert.equal(
+      resolveShelfSetBookTitle({
+        rowTitle: "נשים נזיקין",
+        subSeries: "נשים נזיקין",
+        setName: "משנה מבוארת",
+        baseTitle: "משנה מבוארת",
+        volume: "",
+      }),
+      "משנה מבוארת - נשים נזיקין"
+    );
+
+    const prefixedVol = normalizeShelfSetVolumeRow(
+      {
+        title: "מועד חלק א׳",
+        sub_series: "מועד",
+        volume: "מועד חלק א׳",
+        set_global_number: 3,
+      },
+      { setName: "משנה מבוארת", baseTitle: "משנה מבוארת" }
+    );
+    assert.equal(prefixedVol.title, "");
+    assert.equal(prefixedVol.sub_series, "מועד");
+    assert.equal(prefixedVol.volume, "חלק א׳");
+    assert.equal(prefixedVol.set_global_number, 3);
+    assert.equal(
+      resolveShelfSetBookTitle({
+        rowTitle: prefixedVol.title,
+        subSeries: prefixedVol.sub_series,
+        setName: "משנה מבוארת",
+        baseTitle: "משנה מבוארת",
+        volume: prefixedVol.volume,
+      }),
+      "משנה מבוארת - מועד (חלק א׳)"
+    );
+
+    const dupSetName = normalizeShelfSetVolumeRow(
+      {
+        title: "משנה מבוארת",
+        sub_series: "זרעים",
+        volume: "חלק א׳",
+        set_global_number: 0,
+      },
+      { setName: "משנה מבוארת" }
+    );
+    assert.equal(dupSetName.title, "");
+    assert.equal(dupSetName.set_global_number, null);
   });
 });
 

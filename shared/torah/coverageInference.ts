@@ -976,7 +976,7 @@ export function shouldSuppressSingleVolumeLabel(
       hasExplicitNum &&
       (!isCanonicalSingleUnitSub ||
         isCompoundSub ||
-        (globalNum != null && setHasNumberedVolumes) ||
+        (globalNum != null && (setHasNumberedVolumes || (volNumIdx != null && globalNum !== volNumIdx))) ||
         setMeta.distinctSetVolIndicesCount >= 2)
     ) {
       return false;

@@ -14,42 +14,47 @@ export interface SetSortableBook {
   barcode?: string;
 }
 
+function normalizePositiveGlobalNumber(raw: unknown): number | null {
+  if (raw == null || raw === "") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
 export function compareSetBooks(
   a: SetSortableBook,
   b: SetSortableBook,
   customRules?: VolumeNotationRule[]
 ): number {
+  // Strict Weak Ordering:
+  // Bucket 0: entries with explicit set_global_number > 0 ordered ascending by set_global_number.
+  // Bucket 1: entries without set_global_number ordered by canonical sub-series, non-empty sub-series, volume, title, barcode.
+  const ga = normalizePositiveGlobalNumber(a.set_global_number);
+  const gb = normalizePositiveGlobalNumber(b.set_global_number);
+
+  if (ga != null && gb == null) return -1;
+  if (ga == null && gb != null) return 1;
+  if (ga != null && gb != null && ga !== gb) return ga - gb;
+
   const sa = String(a.sub_series || "").trim();
   const sb = String(b.sub_series || "").trim();
   const ra = sa ? torahSubSeriesRank(sa) : 999999;
   const rb = sb ? torahSubSeriesRank(sb) : 999999;
-  const ga = a.set_global_number != null && Number.isFinite(Number(a.set_global_number)) ? Number(a.set_global_number) : null;
-  const gb = b.set_global_number != null && Number.isFinite(Number(b.set_global_number)) ? Number(b.set_global_number) : null;
+  if (ra !== rb) return ra - rb;
 
-  // Canonical Torah sub-series order takes precedence across distinct canonical sections
-  if (ra < 999999 && rb < 999999 && ra !== rb) {
-    return ra - rb;
-  }
-  if (ga != null && gb != null && ga !== gb && (sa === sb || ra === 999999 || rb === 999999)) {
-    return ga - gb;
-  }
   if (sa !== sb) {
-    if (ra !== rb) return ra - rb;
-    if (ga != null && gb == null) return -1;
-    if (ga == null && gb != null) return 1;
     if (!sa) return 1;
     if (!sb) return -1;
     const subVolCmp = torahNaturalVolumeRank(sa, customRules) - torahNaturalVolumeRank(sb, customRules);
     if (subVolCmp !== 0) return subVolCmp;
     return compareHebrewStrings(sa, sb);
   }
-  if (ga != null && gb == null) return -1;
-  if (ga == null && gb != null) return 1;
-  if (ga != null && gb != null && ga !== gb) return ga - gb;
+
   const volCmp = torahNaturalVolumeSort(a.volume, b.volume, customRules);
   if (volCmp !== 0) return volCmp;
+
   const titleCmp = compareHebrewStrings(String(a.title || ""), String(b.title || ""));
   if (titleCmp !== 0) return titleCmp;
+
   return compareHebrewStrings(String(a.barcode || ""), String(b.barcode || ""));
 }
 
@@ -62,10 +67,13 @@ export function compareSetBooksByVolume(
   b: SetSortableBook,
   customRules?: VolumeNotationRule[]
 ): number {
-  const ga = a.set_global_number != null && Number.isFinite(Number(a.set_global_number)) ? Number(a.set_global_number) : null;
-  const gb = b.set_global_number != null && Number.isFinite(Number(b.set_global_number)) ? Number(b.set_global_number) : null;
+  const ga = normalizePositiveGlobalNumber(a.set_global_number);
+  const gb = normalizePositiveGlobalNumber(b.set_global_number);
 
-  // 1. Explicit global volume index inside set (1, 2, 3...) when present on both
+  // Strict Weak Ordering:
+  // 1. Entries with explicit set_global_number > 0 come first, ordered by set_global_number
+  if (ga != null && gb == null) return -1;
+  if (ga == null && gb != null) return 1;
   if (ga != null && gb != null && ga !== gb) {
     return ga - gb;
   }
@@ -81,11 +89,7 @@ export function compareSetBooksByVolume(
     if (volTextCmp !== 0) return volTextCmp;
   }
 
-  // 3. Fallback when only one book has set_global_number
-  if (ga != null && gb == null) return -1;
-  if (ga == null && gb != null) return 1;
-
-  // 4. Fallback to canonical/sub-series, title, barcode
+  // 3. Tie-break deterministically via canonical/sub-series, title, barcode
   return compareSetBooks(a, b, customRules);
 }
 

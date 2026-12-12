@@ -1,4 +1,9 @@
-import { normalizeCanonInput } from "./gematriaAndCanon.ts";
+import {
+  extractVolumeNumberIndex,
+  normalizeCanonInput,
+  numberToHebrewGematriya,
+} from "./gematriaAndCanon.ts";
+import { formatHebrewNumeralWithPunctuation } from "./coverageParsing.ts";
 import {
   isVolumeAlreadyInTitle,
   shouldSuppressSingleVolumeLabel,
@@ -214,6 +219,47 @@ export function formatDisplayFieldValue(book: DisplayFormatBookInput, key: Displ
   }
 }
 
+function formatSetGlobalNumberAutoLabel(gnRaw: unknown): string {
+  const n = gnRaw != null ? Number(gnRaw) : Number.NaN;
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const gn = Math.round(n);
+  const heb =
+    gn <= 999
+      ? formatHebrewNumeralWithPunctuation(gn).replace(/'/g, "׳").replace(/"/g, "״")
+      : String(gn);
+  return `כרך ${heb} בסט`;
+}
+
+function isSetGlobalNumberRedundantInAutoDisplay(book: DisplayFormatBookInput): boolean {
+  const n = book.set_global_number != null ? Number(book.set_global_number) : Number.NaN;
+  if (!Number.isFinite(n) || n <= 0) return true;
+  const gn = Math.round(n);
+  const vol = String(book.volume || "").trim();
+  const sub = String(book.sub_series || "").trim();
+  const titleStr = String(book.title || "").trim();
+  const hebPlain = gn <= 999 ? numberToHebrewGematriya(gn) : String(gn);
+  const hebPunct = gn <= 999 ? formatHebrewNumeralWithPunctuation(gn) : String(gn);
+
+  if (vol) {
+    const volIdx = extractVolumeNumberIndex(vol, null);
+    if (volIdx != null && volIdx === gn) {
+      if (!sub || /^(?:כרך|ספר)\b/.test(vol) || !/^חלק\b/.test(vol)) {
+        return true;
+      }
+    }
+  }
+  if (
+    titleStr &&
+    (isVolumeAlreadyInTitle(titleStr, `כרך ${hebPunct}`) ||
+      isVolumeAlreadyInTitle(titleStr, `כרך ${hebPlain}`) ||
+      isVolumeAlreadyInTitle(titleStr, `כרך ${gn}`) ||
+      (!sub && (isVolumeAlreadyInTitle(titleStr, hebPunct) || isVolumeAlreadyInTitle(titleStr, String(gn)))))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export interface FormattedBookDisplayParts {
   headerParts: string[];
   subtitleParts: string[];
@@ -258,17 +304,23 @@ export function formatBookDisplayParts(
     !isVolumeAlreadyInTitle(book.title, book.volume);
   const mode = options?.mode || "desktop";
 
+  const titleNorm = normalizeCanonInput(book.title);
+  const subTrim = String(book.sub_series || "").trim();
+  const subNorm = normalizeCanonInput(subTrim);
+  const showSub = Boolean(subTrim) && (!titleNorm || subNorm !== titleNorm);
+  const globalAutoLabel = !isSetGlobalNumberRedundantInAutoDisplay(book)
+    ? formatSetGlobalNumberAutoLabel(book.set_global_number)
+    : "";
+
   if (mode === "mobile_list") {
     const headerParts = showVol && book.volume ? [String(book.volume).trim()] : [];
     const subtitleParts: string[] = [];
     const sn = String(book.set_name || "").trim();
     const titleStr = String(book.title || "").trim();
     if (sn && sn !== titleStr) subtitleParts.push(`סט: ${sn}`);
-    if (book.sub_series && String(book.sub_series).trim()) subtitleParts.push(String(book.sub_series).trim());
+    if (showSub) subtitleParts.push(subTrim);
+    if (globalAutoLabel) subtitleParts.push(globalAutoLabel);
     if (book.coverage_range && String(book.coverage_range).trim()) subtitleParts.push(String(book.coverage_range).trim());
-    if (book.set_global_number != null && Number(book.set_global_number) > 0) {
-      subtitleParts.push(`כרך #${Number(book.set_global_number)}`);
-    }
     return {
       headerParts,
       subtitleParts,
@@ -289,7 +341,8 @@ export function formatBookDisplayParts(
 
   const subtitleParts: string[] = [];
   if (book.set_name && String(book.set_name).trim()) subtitleParts.push(`סט: ${String(book.set_name).trim()}`);
-  if (book.sub_series && String(book.sub_series).trim()) subtitleParts.push(String(book.sub_series).trim());
+  if (showSub) subtitleParts.push(subTrim);
+  if (globalAutoLabel) subtitleParts.push(globalAutoLabel);
   subtitleParts.push(joinCategoriesDisplay(resolveBookCategories(book), book.category) || "כללי");
   if (book.coverage_range && String(book.coverage_range).trim()) subtitleParts.push(String(book.coverage_range).trim());
   if (book.edition && String(book.edition).trim()) subtitleParts.push(`מהדורה: ${String(book.edition).trim()}`);

@@ -1,14 +1,25 @@
 import React from "react";
-import { ArrowLeftRight, BookCopy, ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react";
+import {
+  ArrowLeftRight,
+  BookCopy,
+  ChevronDown,
+  ChevronUp,
+  FileText,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import type { VolumeNotationRule } from "../../types.ts";
 import { compareSetBooks, suggestNextVolume } from "../../lib/torahUtils.ts";
 import { useStrings } from "../../lib/stringsContext.tsx";
+import { isShelfSetRowTitleRedundant } from "../../../../shared/torah/shelfSetRows.ts";
 import type { RevVolumeRow } from "./catalogTypes.ts";
 
 interface ShelfSetVolumesEditorProps {
   revVolumes: RevVolumeRow[];
   setRevVolumes: React.Dispatch<React.SetStateAction<RevVolumeRow[]>>;
   revSubSeries: string;
+  revSetName?: string;
+  revTitle?: string;
   shelfScanSortMode: "scan" | "torah";
   setShelfScanSortMode: React.Dispatch<React.SetStateAction<"scan" | "torah">>;
   uncertainOrder?: boolean;
@@ -16,10 +27,15 @@ interface ShelfSetVolumesEditorProps {
   volumeNotationRules?: VolumeNotationRule[];
 }
 
+const SHELF_ROW_GRID_COLS =
+  "grid grid-cols-[44px_62px_minmax(100px,1.2fr)_minmax(115px,1.25fr)_54px_minmax(100px,1.15fr)_60px] gap-1.5 items-center";
+
 export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
   revVolumes,
   setRevVolumes,
   revSubSeries,
+  revSetName = "",
+  revTitle = "",
   shelfScanSortMode,
   setShelfScanSortMode,
   uncertainOrder: controlledUncertainOrder,
@@ -30,6 +46,33 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
   const [localUncertainOrder, setLocalUncertainOrder] = React.useState(false);
   const uncertainOrder = controlledUncertainOrder ?? localUncertainOrder;
   const setUncertainOrder = controlledSetUncertainOrder ?? setLocalUncertainOrder;
+  const [expandedOverrides, setExpandedOverrides] = React.useState<Record<number, boolean | undefined>>({});
+
+  React.useEffect(() => {
+    setExpandedOverrides({});
+  }, [revVolumes.length, uncertainOrder]);
+
+  const rowHasExtraDetails = (row: RevVolumeRow): boolean => {
+    if (String(row.notes || "").trim()) return true;
+    const rowTitle = String(row.title || "").trim();
+    if (!rowTitle) return false;
+    return !isShelfSetRowTitleRedundant(rowTitle, {
+      subSeries: row.sub_series || revSubSeries,
+      setName: revSetName,
+      baseTitle: revTitle,
+      volume: row.volume,
+    });
+  };
+
+  const isRowExpanded = (row: RevVolumeRow, idx: number): boolean => {
+    if (expandedOverrides[idx] !== undefined) return Boolean(expandedOverrides[idx]);
+    return uncertainOrder || rowHasExtraDetails(row);
+  };
+
+  const toggleRowExpanded = (row: RevVolumeRow, idx: number) => {
+    const currentlyOpen = isRowExpanded(row, idx);
+    setExpandedOverrides((prev) => ({ ...prev, [idx]: !currentlyOpen }));
+  };
 
   const moveRow = (fromIdx: number, delta: -1 | 1) => {
     const toIdx = fromIdx + delta;
@@ -40,10 +83,11 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
       next.splice(toIdx, 0, moved);
       return next;
     });
+    setExpandedOverrides({});
   };
 
   return (
-    <div className="md:col-span-2 rounded-xl border border-[var(--otzar-border)] bg-[var(--otzar-surface-alt)] p-3 space-y-2.5">
+    <div className="md:col-span-2 rounded-xl border border-[var(--otzar-border)] bg-[var(--otzar-surface-alt)] p-3 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[var(--otzar-border-muted)]">
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-xs font-bold flex items-center gap-1.5">
@@ -123,12 +167,17 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
               const nextVol = uncertainOrder
                 ? ""
                 : suggestNextVolume(lastVol) || `חלק ${revVolumes.length + 1}`;
+              const existingMaxGlobal = revVolumes.reduce((max, r) => {
+                const gn = r.set_global_number != null ? Number(r.set_global_number) : 0;
+                return Number.isFinite(gn) && gn > max ? Math.round(gn) : max;
+              }, 0);
               setRevVolumes((prev) => [
                 ...prev,
                 {
                   title: "",
                   volume: nextVol,
                   sub_series: revSubSeries,
+                  set_global_number: existingMaxGlobal > 0 ? existingMaxGlobal + 1 : null,
                   copiesCount: 1,
                   notes: "",
                 },
@@ -142,116 +191,179 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
         </div>
       </div>
 
-      <div className="space-y-1.5 max-h-72 overflow-y-auto">
-        {revVolumes.map((row, idx) => (
-          <div key={idx} className="p-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] space-y-1.5">
-            <div className="grid grid-cols-12 gap-1.5 items-center">
-              <div className="col-span-1 flex items-center justify-center gap-0.5">
-                <button
-                  type="button"
-                  disabled={idx === 0}
-                  onClick={() => moveRow(idx, -1)}
-                  title={t("catalog.moveRowUpTitle")}
-                  className="p-0.5 rounded hover:bg-[var(--otzar-surface)] text-[var(--otzar-text-muted)] disabled:opacity-30 cursor-pointer disabled:cursor-default"
-                >
-                  <ChevronUp className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={idx === revVolumes.length - 1}
-                  onClick={() => moveRow(idx, 1)}
-                  title={t("catalog.moveRowDownTitle")}
-                  className="p-0.5 rounded hover:bg-[var(--otzar-surface)] text-[var(--otzar-text-muted)] disabled:opacity-30 cursor-pointer disabled:cursor-default"
-                >
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <input
-                type="text"
-                value={row.title || ""}
-                onChange={(e) =>
-                  setRevVolumes((prev) =>
-                    prev.map((r, i) => (i === idx ? { ...r, title: e.target.value } : r))
-                  )
-                }
-                placeholder={t("catalog.rowTitlePlaceholder")}
-                className="col-span-4 px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs font-medium"
-              />
-              <input
-                type="text"
-                value={row.sub_series || ""}
-                onChange={(e) =>
-                  setRevVolumes((prev) =>
-                    prev.map((r, i) => (i === idx ? { ...r, sub_series: e.target.value } : r))
-                  )
-                }
-                placeholder="תת-סדרה / מסכת"
-                className="col-span-3 px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs"
-              />
-              <input
-                type="text"
-                value={row.volume}
-                onChange={(e) =>
-                  setRevVolumes((prev) =>
-                    prev.map((r, i) => (i === idx ? { ...r, volume: e.target.value } : r))
-                  )
-                }
-                placeholder="כרך / סימון (אופציונלי)"
-                className="col-span-2 px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs font-bold"
-              />
-              <input
-                type="number"
-                min={1}
-                max={50}
-                value={row.copiesCount}
-                onChange={(e) =>
-                  setRevVolumes((prev) =>
-                    prev.map((r, i) =>
-                      i === idx ? { ...r, copiesCount: Math.max(1, Number(e.target.value) || 1) } : r
-                    )
-                  )
-                }
-                title="כמות עותקים"
-                className="col-span-1 px-1 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs text-center tabular-nums font-bold"
-              />
-              <div className="col-span-1 flex justify-center">
-                <button
-                  type="button"
-                  onClick={() => setRevVolumes((prev) => prev.filter((_, i) => i !== idx))}
-                  className="p-1 text-red-600 hover:bg-red-50 rounded cursor-pointer"
-                  title="הסר שורה"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-12 gap-1.5 items-center pr-6">
-              <input
-                type="text"
-                value={row.coverage_range || ""}
-                onChange={(e) =>
-                  setRevVolumes((prev) =>
-                    prev.map((r, i) => (i === idx ? { ...r, coverage_range: e.target.value } : r))
-                  )
-                }
-                placeholder="טווח סימנים / דפים"
-                className="col-span-5 px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[11px]"
-              />
-              <input
-                type="text"
-                value={row.notes || ""}
-                onChange={(e) =>
-                  setRevVolumes((prev) =>
-                    prev.map((r, i) => (i === idx ? { ...r, notes: e.target.value } : r))
-                  )
-                }
-                placeholder="הערה לשורה (אופציונלי)"
-                className="col-span-7 px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[11px]"
-              />
-            </div>
+      <div className="overflow-x-auto">
+        <div className="min-w-[565px] space-y-1">
+          <div className={`${SHELF_ROW_GRID_COLS} px-1.5 pb-1 text-[11px] font-semibold text-[var(--otzar-text-muted)]`}>
+            <span className="text-center">{t("catalog.shelfSetColOrder")}</span>
+            <span className="text-center">{t("catalog.shelfSetColGlobalNumber")}</span>
+            <span>{t("catalog.shelfSetColSubSeries")}</span>
+            <span>{t("catalog.shelfSetColVolume")}</span>
+            <span className="text-center">{t("catalog.shelfSetColCopies")}</span>
+            <span>{t("catalog.shelfSetColCoverage")}</span>
+            <span className="text-center">{t("catalog.shelfSetColActions")}</span>
           </div>
-        ))}
+
+          <div className="space-y-1 max-h-[460px] overflow-y-auto pl-0.5">
+            {revVolumes.map((row, idx) => {
+              const expanded = isRowExpanded(row, idx);
+              const hasDetails = rowHasExtraDetails(row);
+              return (
+                <div
+                  key={idx}
+                  className="px-1.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
+                >
+                  <div className={SHELF_ROW_GRID_COLS}>
+                    <div className="flex items-center justify-center gap-0.5">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveRow(idx, -1)}
+                        title={t("catalog.moveRowUpTitle")}
+                        className="p-0.5 rounded hover:bg-[var(--otzar-surface)] text-[var(--otzar-text-muted)] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                      >
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === revVolumes.length - 1}
+                        onClick={() => moveRow(idx, 1)}
+                        title={t("catalog.moveRowDownTitle")}
+                        className="p-0.5 rounded hover:bg-[var(--otzar-surface)] text-[var(--otzar-text-muted)] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <input
+                      type="number"
+                      min={1}
+                      max={999}
+                      value={row.set_global_number != null && row.set_global_number > 0 ? row.set_global_number : ""}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        const parsed = raw ? Math.round(Number(raw)) : null;
+                        setRevVolumes((prev) =>
+                          prev.map((r, i) =>
+                            i === idx
+                              ? { ...r, set_global_number: parsed && Number.isFinite(parsed) && parsed > 0 ? parsed : null }
+                              : r
+                          )
+                        );
+                      }}
+                      placeholder="—"
+                      title={t("catalog.setGlobalNumberLabel")}
+                      className="w-full px-1.5 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs text-center tabular-nums"
+                    />
+
+                    <input
+                      type="text"
+                      value={row.sub_series || ""}
+                      onChange={(e) =>
+                        setRevVolumes((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, sub_series: e.target.value } : r))
+                        )
+                      }
+                      placeholder="תת-סדרה / מסכת"
+                      className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs"
+                    />
+
+                    <input
+                      type="text"
+                      value={row.volume}
+                      onChange={(e) =>
+                        setRevVolumes((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, volume: e.target.value } : r))
+                        )
+                      }
+                      placeholder="חלק א׳ / כרך ג׳"
+                      className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs font-bold"
+                    />
+
+                    <input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={row.copiesCount}
+                      onChange={(e) =>
+                        setRevVolumes((prev) =>
+                          prev.map((r, i) =>
+                            i === idx ? { ...r, copiesCount: Math.max(1, Number(e.target.value) || 1) } : r
+                          )
+                        )
+                      }
+                      title="כמות עותקים"
+                      className="w-full px-1 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs text-center tabular-nums font-bold"
+                    />
+
+                    <input
+                      type="text"
+                      value={row.coverage_range || ""}
+                      onChange={(e) =>
+                        setRevVolumes((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, coverage_range: e.target.value } : r))
+                        )
+                      }
+                      placeholder="טווח סימנים / דפים"
+                      className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs"
+                    />
+
+                    <div className="flex items-center justify-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleRowExpanded(row, idx)}
+                        title={t("catalog.shelfSetExpandRowTooltip")}
+                        className={`p-1 rounded cursor-pointer transition-colors ${
+                          expanded
+                            ? "bg-[var(--otzar-accent)]/15 text-[var(--otzar-accent)]"
+                            : hasDetails
+                            ? "text-[var(--otzar-accent)] hover:bg-[var(--otzar-surface)]"
+                            : "text-[var(--otzar-text-muted)] hover:bg-[var(--otzar-surface)]"
+                        }`}
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRevVolumes((prev) => prev.filter((_, i) => i !== idx))}
+                        className="p-1 text-red-600 hover:bg-red-50 rounded cursor-pointer"
+                        title="הסר שורה"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {expanded && (
+                    <div className="grid grid-cols-12 gap-1.5 items-center pt-1.5 mt-1.5 border-t border-dashed border-[var(--otzar-border-muted)]">
+                      <input
+                        type="text"
+                        value={row.title || ""}
+                        onChange={(e) =>
+                          setRevVolumes((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, title: e.target.value } : r))
+                          )
+                        }
+                        placeholder={t("catalog.rowTitlePlaceholder")}
+                        className="col-span-6 px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs font-medium"
+                      />
+                      <input
+                        type="text"
+                        value={row.notes || ""}
+                        onChange={(e) =>
+                          setRevVolumes((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, notes: e.target.value } : r))
+                          )
+                        }
+                        placeholder="הערה לשורה (אופציונלי)"
+                        className="col-span-6 px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs"
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -97,7 +97,13 @@ export function parseRomanNumeral(raw: string): number {
   return total > 0 && total <= 100 ? total : 0;
 }
 
-export const TORAH_CANONICAL_ENTRIES: Array<[string, number]> = [
+export const TORAH_CANONICAL_ENTRIES: Array<[string, number, boolean?]> = [
+  // Combined multi-Seder volumes (exact match, checked BEFORE single Masechet like "טהרות")
+  ["זרעים מועד", 11000, true],
+  ["נשים נזיקין", 14500, true],
+  ["קדשים טהרות", 19000, true],
+  ["קודשים טהרות", 19000, true],
+
   // 63 Masechtot (Mishnah / Shas) - checked BEFORE generic Seder names
   // Seder Zeraim (10000 - 11999)
   ["ברכות", 10010],
@@ -233,6 +239,14 @@ export const TORAH_CANONICAL_ENTRIES: Array<[string, number]> = [
   ["קנין", 40120],
   ["ספר משפטים", 40130],
   ["ספר שופטים", 40140],
+
+  // Bare Seder names (exact-match only so thematic titles like "הלכות מועד" or Rambam "ספר נשים" never collide)
+  ["זרעים", 10000, true],
+  ["מועד", 12000, true],
+  ["נשים", 14000, true],
+  ["נזיקין", 16000, true],
+  ["קדשים", 18000, true],
+  ["קודשים", 18000, true],
 
   // Chumashim & Parshiot (1000 - 1500)
   ["פרשת בראשית", 1001],
@@ -391,9 +405,11 @@ export function normalizeCanonInput(raw: unknown): string {
 }
 
 const TORAH_CANONICAL_PATTERNS: Array<{ rank: number; re: RegExp }> = TORAH_CANONICAL_ENTRIES.map(
-  ([term, rank]) => ({
+  ([term, rank, exactOnly]) => ({
     rank,
-    re: new RegExp(`(?:^|\\s)${escapeRegExpCanon(term)}(?=$|\\s)`),
+    re: exactOnly
+      ? new RegExp(`^${escapeRegExpCanon(term)}$`)
+      : new RegExp(`(?:^|\\s)${escapeRegExpCanon(term)}(?=$|\\s)`),
   })
 );
 
