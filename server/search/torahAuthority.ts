@@ -8,8 +8,10 @@ import {
   parseVolumeNotationRules,
   RABBINIC_HONORIFIC_TOKENS,
   cleanRabbinicTitles,
+  decomposeAuthorParentheses,
   hasAuthorHonorificOrGenericPrefix,
   pickPreferredUnifiedAuthorLabel,
+  type AuthorParenthesesInfo,
   normalizeAuthorFilterKey,
   normalizeAuthorsList,
   parseAuthorsJson,
@@ -148,31 +150,130 @@ export function findAuthorityMatch(
   const coreCandidate = normalizeHebrewText(cleanRabbinicTitles(cleanCandidate));
   const candidateHasBasicHonorific = /^(?:הרב|רבי)\s+/.test(cleanCandidate);
 
-  if (field === "author" && coreCandidate) {
-    const coreMatches: Array<[string, number]> = [];
-    for (const row of rows) {
-      const known = String(row.val || "").trim();
-      if (!known) continue;
-      const coreKnown = normalizeHebrewText(cleanRabbinicTitles(known));
-      if (coreKnown === coreCandidate) {
-        coreMatches.push([known, row.c]);
-      }
+  const candInfo = field === "author" ? decomposeAuthorParentheses(cleanCandidate) : null;
+  const parsedAuthorRows =
+    field === "author"
+      ? rows
+          .map((row) => {
+            const known = String(row.val || "").trim();
+            return known ? { known, c: row.c, info: decomposeAuthorParentheses(known) } : null;
+          })
+          .filter((x): x is { known: string; c: number; info: AuthorParenthesesInfo } => Boolean(x))
+      : [];
+
+  // Precompute distinct parenthetical signatures per baseKey to detect true ambiguity vs bare+parens unification
+  const parensByBase = new Map<string, Set<string>>();
+  for (const r of parsedAuthorRows) {
+    if (!r.info.baseKey || !r.info.hasParentheses) continue;
+    let set = parensByBase.get(r.info.baseKey);
+    if (!set) {
+      set = new Set<string>();
+      parensByBase.set(r.info.baseKey, set);
     }
-    if (coreMatches.length > 0) {
-      const preferred = pickPreferredUnifiedAuthorLabel(coreMatches);
-      const preferredHasHonorific = preferred ? hasAuthorHonorificOrGenericPrefix(preferred) : false;
-      if (candidateHasBasicHonorific && !preferredHasHonorific) {
+    set.add(r.info.parenSignature);
+  }
+
+  if (field === "author" && candInfo) {
+    if (!candInfo.hasParentheses && candInfo.baseKey) {
+      // 1A. Match by base name outside parentheses
+      const baseRows = parsedAuthorRows.filter((r) => r.info.baseKey === candInfo.baseKey);
+      const distinctBaseParens = parensByBase.get(candInfo.baseKey) || new Set<string>();
+
+      if (distinctBaseParens.size >= 2) {
+        // Two or more distinct parenthetical disambiguations share this base -> ambiguous, do not auto-upgrade
         return null;
       }
-      if (!preferred || preferred === cleanCandidate) {
+
+      if (distinctBaseParens.size === 1) {
+        // DB has one canonical parenthetical entity for this base (even if bare rows also exist) -> prefer parens version
+        const parenRowsOnly = baseRows.filter((r) => r.info.hasParentheses);
+        const preferred = pickPreferredUnifiedAuthorLabel(parenRowsOnly.map((r) => [r.known, r.c] as [string, number]));
+        const preferredHasHonorific = preferred ? hasAuthorHonorificOrGenericPrefix(preferred) : false;
+        if (candidateHasBasicHonorific && !preferredHasHonorific) {
+          return null;
+        }
+        if (!preferred || preferred === cleanCandidate) {
+          return null;
+        }
+        return {
+          match: preferred,
+          confidence: "high",
+          original: cleanCandidate,
+          score: 1.0,
+        };
+      }
+
+      // 1B. Check if candidate is a known alias that appears inside parentheses of a single unambiguous canonical author
+      const aliasParenRows = parsedAuthorRows.filter(
+        (r) => r.info.hasParentheses && r.info.parenAltKeys.includes(candInfo.baseAltKey)
+      );
+      if (aliasParenRows.length > 0) {
+        const distinctAliasBases = new Set(aliasParenRows.map((r) => r.info.baseKey).filter(Boolean));
+        if (distinctAliasBases.size >= 2) {
+          // Two different authors share this parenthetical alias -> ambiguous
+          return null;
+        }
+        if (distinctAliasBases.size === 1) {
+          const preferred = pickPreferredUnifiedAuthorLabel(aliasParenRows.map((r) => [r.known, r.c] as [string, number]));
+          const preferredHasHonorific = preferred ? hasAuthorHonorificOrGenericPrefix(preferred) : false;
+          if (candidateHasBasicHonorific && !preferredHasHonorific) {
+            return null;
+          }
+          if (preferred && preferred !== cleanCandidate) {
+            return {
+              match: preferred,
+              confidence: "high",
+              original: cleanCandidate,
+              score: 1.0,
+            };
+          }
+        }
+      }
+
+      if (baseRows.length > 0) {
+        const preferred = pickPreferredUnifiedAuthorLabel(baseRows.map((r) => [r.known, r.c] as [string, number]));
+        const preferredHasHonorific = preferred ? hasAuthorHonorificOrGenericPrefix(preferred) : false;
+        if (candidateHasBasicHonorific && !preferredHasHonorific) {
+          return null;
+        }
+        if (!preferred || preferred === cleanCandidate) {
+          return null;
+        }
+        return {
+          match: preferred,
+          confidence: "high",
+          original: cleanCandidate,
+          score: 1.0,
+        };
+      }
+    } else if (candInfo.hasParentheses && candInfo.baseKey) {
+      // 1C. Candidate itself includes parentheses: match exact base + normalized parentheses
+      const exactParenRows = parsedAuthorRows.filter(
+        (r) => r.info.baseKey === candInfo.baseKey && r.info.hasParentheses && r.info.parenSignature === candInfo.parenSignature
+      );
+      if (exactParenRows.length > 0) {
+        const preferred = pickPreferredUnifiedAuthorLabel(exactParenRows.map((r) => [r.known, r.c] as [string, number]));
+        const preferredHasHonorific = preferred ? hasAuthorHonorificOrGenericPrefix(preferred) : false;
+        if (candidateHasBasicHonorific && !preferredHasHonorific) {
+          return null;
+        }
+        if (!preferred || preferred === cleanCandidate) {
+          return null;
+        }
+        return {
+          match: preferred,
+          confidence: "high",
+          original: cleanCandidate,
+          score: 1.0,
+        };
+      }
+      // If DB has rows with same baseKey but conflicting parentheses, do not fall through to fuzzy match
+      const conflictingBase = parsedAuthorRows.some(
+        (r) => r.info.baseKey === candInfo.baseKey && r.info.hasParentheses && r.info.parenSignature !== candInfo.parenSignature
+      );
+      if (conflictingBase) {
         return null;
       }
-      return {
-        match: preferred,
-        confidence: "high",
-        original: cleanCandidate,
-        score: 1.0,
-      };
     }
   }
 
@@ -185,14 +286,35 @@ export function findAuthorityMatch(
     if (!known) continue;
     if (known === cleanCandidate) return null; // already identical, no substitution needed
 
-    const normKnown = normalizeHebrewText(known);
-    const coreKnown = normalizeHebrewText(cleanRabbinicTitles(known));
+    const rowAuthorInfo = field === "author" ? decomposeAuthorParentheses(known) : null;
+    if (field === "author" && candInfo && rowAuthorInfo) {
+      if (candInfo.hasParentheses && rowAuthorInfo.hasParentheses && candInfo.parenSignature !== rowAuthorInfo.parenSignature) {
+        continue;
+      }
+      if (candInfo.hasParentheses && !rowAuthorInfo.hasParentheses) {
+        continue;
+      }
+      const distinctForRowBase = parensByBase.get(rowAuthorInfo.baseKey);
+      if (distinctForRowBase && distinctForRowBase.size >= 2) {
+        continue;
+      }
+    }
+
+    const coreKnown =
+      field === "author" && rowAuthorInfo
+        ? rowAuthorInfo.baseKey
+        : normalizeHebrewText(cleanRabbinicTitles(known));
+    const cmpCandidate =
+      field === "author" && candInfo
+        ? candInfo.baseKey
+        : coreCandidate;
+
     if (field === "author" && candidateHasBasicHonorific && !hasAuthorHonorificOrGenericPrefix(known)) {
       continue;
     }
 
     // 1. Direct match on core name (without rabbinic titles)
-    if (coreKnown && coreCandidate && coreKnown === coreCandidate) {
+    if (coreKnown && cmpCandidate && coreKnown === cmpCandidate) {
       return {
         match: known,
         confidence: "high",
@@ -204,10 +326,10 @@ export function findAuthorityMatch(
     // 2. High overlap or prefix containment
     if (
       coreKnown.length >= 6 &&
-      coreCandidate.length >= 6 &&
-      (coreKnown.startsWith(coreCandidate) || coreCandidate.startsWith(coreKnown))
+      cmpCandidate.length >= 6 &&
+      (coreKnown.startsWith(cmpCandidate) || cmpCandidate.startsWith(coreKnown))
     ) {
-      const lenRatio = Math.min(coreKnown.length, coreCandidate.length) / Math.max(coreKnown.length, coreCandidate.length);
+      const lenRatio = Math.min(coreKnown.length, cmpCandidate.length) / Math.max(coreKnown.length, cmpCandidate.length);
       if (lenRatio >= 0.82) {
         return {
           match: known,
@@ -219,9 +341,9 @@ export function findAuthorityMatch(
     }
 
     // 3. Edit distance on core normalized name
-    if (coreKnown.length >= 4 && coreCandidate.length >= 4) {
-      const maxLen = Math.max(coreKnown.length, coreCandidate.length);
-      const dist = damerauLevenshtein(coreKnown, coreCandidate);
+    if (coreKnown.length >= 4 && cmpCandidate.length >= 4) {
+      const maxLen = Math.max(coreKnown.length, cmpCandidate.length);
+      const dist = damerauLevenshtein(coreKnown, cmpCandidate);
       const sim = (maxLen - dist) / maxLen;
       if (sim > bestScore) {
         bestScore = sim;
@@ -271,6 +393,67 @@ export function getAuthoritySuggestions(
            ORDER BY c DESC 
            LIMIT 500`
         );
+
+  if (field === "author") {
+    const qInfo = decomposeAuthorParentheses(queryText || "");
+    const rawNormQ = normalizeHebrewText(queryText || "");
+    const hasQuery = Boolean(qInfo.baseKey || qInfo.parenSignature || rawNormQ);
+
+    if (!hasQuery) {
+      return [...rows]
+        .sort((a, b) => {
+          const ap = decomposeAuthorParentheses(a.val).hasParentheses ? 1 : 0;
+          const bp = decomposeAuthorParentheses(b.val).hasParentheses ? 1 : 0;
+          if (b.c !== a.c) return b.c - a.c;
+          if (bp !== ap) return bp - ap;
+          return a.val.localeCompare(b.val, "he");
+        })
+        .slice(0, limitCount)
+        .map((r) => ({ value: r.val, count: r.c }));
+    }
+
+    const scored: Array<{ val: string; c: number; matchTier: number; hasParens: number }> = [];
+    for (const r of rows) {
+      const info = decomposeAuthorParentheses(r.val);
+      if (qInfo.hasParentheses) {
+        const parenMatch = info.parenAltKeys.some((p) => p.includes(qInfo.parenSignature));
+        const baseMatch = !qInfo.baseKey || info.baseKey.includes(qInfo.baseKey);
+        if (!parenMatch || !baseMatch) continue;
+        const exact = info.baseKey === qInfo.baseKey && info.parenSignature === qInfo.parenSignature ? 3 : 2;
+        scored.push({ val: r.val, c: r.c, matchTier: exact, hasParens: info.hasParentheses ? 1 : 0 });
+        continue;
+      }
+
+      const exactBase = Boolean(qInfo.baseKey) && info.baseKey === qInfo.baseKey;
+      const exactAlias = Boolean(qInfo.baseAltKey) && info.parenAltKeys.includes(qInfo.baseAltKey);
+      const prefixBase = Boolean(qInfo.baseKey) && info.baseKey.startsWith(qInfo.baseKey);
+      const prefixAlias = Boolean(qInfo.baseAltKey) && info.parenAltKeys.some((p) => p.startsWith(qInfo.baseAltKey));
+      const subBase = Boolean(qInfo.baseKey) && info.baseKey.includes(qInfo.baseKey);
+      const subAlias = Boolean(qInfo.baseAltKey) && info.parenAltKeys.some((p) => p.includes(qInfo.baseAltKey));
+      const rawSub = Boolean(rawNormQ) && normalizeHebrewText(r.val).includes(rawNormQ);
+
+      if (!exactBase && !exactAlias && !prefixBase && !prefixAlias && !subBase && !subAlias && !rawSub) {
+        continue;
+      }
+
+      const matchTier =
+        exactBase || exactAlias
+          ? 3
+          : prefixBase || prefixAlias
+          ? 2
+          : 1;
+      scored.push({ val: r.val, c: r.c, matchTier, hasParens: info.hasParentheses ? 1 : 0 });
+    }
+
+    scored.sort((a, b) => {
+      if (b.matchTier !== a.matchTier) return b.matchTier - a.matchTier;
+      if (b.hasParens !== a.hasParens) return b.hasParens - a.hasParens;
+      if (b.c !== a.c) return b.c - a.c;
+      return a.val.localeCompare(b.val, "he");
+    });
+
+    return scored.slice(0, limitCount).map((r) => ({ value: r.val, count: r.c }));
+  }
 
   const cleanQ = normalizeHebrewText(cleanRabbinicTitles(queryText || ""));
   if (!cleanQ) {

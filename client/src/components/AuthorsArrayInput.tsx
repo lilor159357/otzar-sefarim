@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useRef, useState } from "react";
 import { Plus, X, Check, RotateCcw, Trash2 } from "lucide-react";
 import { AutocompleteInput } from "./AutocompleteInput.tsx";
 import { hasAuthorHonorificOrGenericPrefix } from "../lib/torahUtils.ts";
@@ -59,11 +59,74 @@ export const AuthorsArrayInput: React.FC<AuthorsArrayInputProps> = ({
 }) => {
   const { t } = useStrings();
   const rows = values.length > 0 ? values : [""];
+  const latestRowsRef = useRef<string[]>(rows);
+  latestRowsRef.current = rows;
+
+  const [autoUnifiedRows, setAutoUnifiedRows] = useState<
+    Record<number, { original: string; matched: string }>
+  >({});
+  const restoredValuesRef = useRef<Set<string>>(new Set());
+
+  const clearAutoUnifiedRow = (idx: number) => {
+    setAutoUnifiedRows((prev) => {
+      if (!(idx in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[idx];
+      return copy;
+    });
+  };
 
   const handleRowChange = (idx: number, val: string) => {
+    clearAutoUnifiedRow(idx);
     const next = [...rows];
     next[idx] = val;
+    latestRowsRef.current = next;
     onChange(next);
+  };
+
+  const handleRowBlur = async (idx: number) => {
+    if (disabled) return;
+    const trimmed = (latestRowsRef.current[idx] || "").trim();
+    if (trimmed.length < 3) return;
+    if (restoredValuesRef.current.has(trimmed)) return;
+    const existingAuto = autoUnifiedRows[idx];
+    if (existingAuto && existingAuto.matched === trimmed) return;
+
+    try {
+      const res = await fetch(`/api/catalog/author-match?q=${encodeURIComponent(trimmed)}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        match?: { match: string; confidence: "high" | "suggestion"; original: string; score: number } | null;
+      };
+      const matchObj = data?.match;
+      if (!matchObj || matchObj.confidence !== "high" || !matchObj.match || matchObj.match === trimmed) {
+        return;
+      }
+      if ((latestRowsRef.current[idx] || "").trim() !== trimmed) return;
+      if (restoredValuesRef.current.has(trimmed)) return;
+
+      const next = [...latestRowsRef.current];
+      next[idx] = matchObj.match;
+      latestRowsRef.current = next;
+      onChange(next);
+      setAutoUnifiedRows((prev) => ({
+        ...prev,
+        [idx]: { original: trimmed, matched: matchObj.match },
+      }));
+    } catch {
+      // silent fail on network error
+    }
+  };
+
+  const handleRestoreAutoRow = (idx: number) => {
+    const info = autoUnifiedRows[idx];
+    if (!info) return;
+    restoredValuesRef.current.add(info.original.trim());
+    const next = [...latestRowsRef.current];
+    next[idx] = info.original;
+    latestRowsRef.current = next;
+    onChange(next);
+    clearAutoUnifiedRow(idx);
   };
 
   const handleAddRow = () => {
@@ -72,6 +135,15 @@ export const AuthorsArrayInput: React.FC<AuthorsArrayInputProps> = ({
 
   const handleRemoveRow = (idx: number) => {
     const next = rows.filter((_, i) => i !== idx);
+    setAutoUnifiedRows((prev) => {
+      const reindexed: Record<number, { original: string; matched: string }> = {};
+      for (const [kStr, v] of Object.entries(prev)) {
+        const k = Number(kStr);
+        if (k < idx) reindexed[k] = v;
+        else if (k > idx) reindexed[k - 1] = v;
+      }
+      return reindexed;
+    });
     onChange(next.length > 0 ? next : [""]);
   };
 
@@ -95,8 +167,11 @@ export const AuthorsArrayInput: React.FC<AuthorsArrayInputProps> = ({
           const trimmedVal = val.trim();
           const activeHonorific = !disabled && trimmedVal.length > 0 ? getAuthorActiveHonorific(trimmedVal) : null;
           const showAddHonorificButtons = !disabled && trimmedVal.length > 0 && !activeHonorific && !hasAuthorHonorificOrGenericPrefix(trimmedVal);
+          const rowAutoInfo = autoUnifiedRows[idx];
+          const showRowAutoBadge = Boolean(rowAutoInfo && trimmedVal === rowAutoInfo.matched);
           return (
-            <div key={idx} className="flex items-center gap-1.5">
+            <div key={idx} className="space-y-1">
+            <div className="flex items-center gap-1.5">
               {activeHonorific && (
                 <div className="flex items-center gap-1 shrink-0">
                   <button
@@ -145,6 +220,8 @@ export const AuthorsArrayInput: React.FC<AuthorsArrayInputProps> = ({
                 field="author"
                 value={val}
                 onChange={(nextVal) => handleRowChange(idx, nextVal)}
+                onBlur={() => void handleRowBlur(idx)}
+                onSelectSuggestion={() => clearAutoUnifiedRow(idx)}
                 placeholder={rows.length > 1 ? `מחבר ${idx + 1}...` : placeholder}
                 disabled={disabled}
                 className="flex-1"
@@ -162,6 +239,24 @@ export const AuthorsArrayInput: React.FC<AuthorsArrayInputProps> = ({
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
+            </div>
+            {showRowAutoBadge && rowAutoInfo && (
+              <div className="flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200/60 dark:border-amber-800/40 px-2 py-0.5 rounded-md">
+                <Check className="w-3 h-3 text-amber-600 shrink-0" />
+                <span className="truncate">
+                  {t("catalog.authorAutoUnifiedBadge")} ({rowAutoInfo.matched})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleRestoreAutoRow(idx)}
+                  title={`שחזר לשם המקורי: "${rowAutoInfo.original}"`}
+                  className="ms-auto shrink-0 flex items-center gap-1 text-[10px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 underline font-medium cursor-pointer"
+                >
+                  <RotateCcw className="w-2.5 h-2.5" />
+                  {t("catalog.authorRestoreOriginalBtn")}
+                </button>
+              </div>
+            )}
             </div>
           );
         })}

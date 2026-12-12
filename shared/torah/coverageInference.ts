@@ -971,9 +971,11 @@ export function shouldSuppressSingleVolumeLabel(
 
   if (sub) {
     const isCompoundSub = /[,/\-–—]/.test(sub);
+    const isCanonicalSingleUnitSub = torahSubSeriesRank(sub) < 999999;
     if (
       hasExplicitNum &&
-      (isCompoundSub ||
+      (!isCanonicalSingleUnitSub ||
+        isCompoundSub ||
         (globalNum != null && setHasNumberedVolumes) ||
         setMeta.distinctSetVolIndicesCount >= 2)
     ) {

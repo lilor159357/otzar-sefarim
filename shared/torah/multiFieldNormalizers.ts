@@ -52,6 +52,67 @@ export function normalizeAuthorFilterKey(name: string): string {
   return out.replace(/\s+/g, " ").trim();
 }
 
+export interface AuthorParenthesesInfo {
+  baseRaw: string;
+  baseKey: string;
+  baseAltKey: string;
+  parensRaw: string[];
+  parenKeys: string[];
+  parenAltKeys: string[];
+  parenSignature: string;
+  hasParentheses: boolean;
+}
+
+function stripLeadingHeForAuthorAlias(key: string): string {
+  const clean = String(key || "").trim();
+  if (clean.startsWith("ה") && clean.length >= 4 && !clean.includes(" ")) {
+    return clean.slice(1);
+  }
+  if (clean.startsWith("ה") && clean.length >= 5) {
+    return clean.slice(1);
+  }
+  return clean;
+}
+
+function normalizeAuthorCompareSegment(raw: string): string {
+  const cleanedRaw = String(raw || "")
+    .replace(/[()\[\]{}.,:;!?]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleanedRaw) return "";
+  return normalizeAuthorFilterKey(cleanedRaw)
+    .replace(/[()\[\]{}.,:;!?]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function decomposeAuthorParentheses(raw: string): AuthorParenthesesInfo {
+  const input = String(raw || "").replace(/\s+/g, " ").trim();
+  const parensRaw: string[] = [];
+  const re = /\(([^()]+)\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(input)) !== null) {
+    const inner = String(m[1] || "").replace(/\s+/g, " ").trim();
+    if (inner) parensRaw.push(inner);
+  }
+  const baseRaw = input.replace(/\([^()]*\)/g, " ").replace(/\s+/g, " ").trim();
+  const baseKey = normalizeAuthorCompareSegment(baseRaw);
+  const baseAltKey = stripLeadingHeForAuthorAlias(baseKey);
+  const parenKeys = parensRaw.map((p) => normalizeAuthorCompareSegment(p)).filter(Boolean);
+  const parenAltKeys = parenKeys.map((p) => stripLeadingHeForAuthorAlias(p)).filter(Boolean);
+  const parenSignature = parenAltKeys.join("|");
+  return {
+    baseRaw,
+    baseKey,
+    baseAltKey,
+    parensRaw,
+    parenKeys,
+    parenAltKeys,
+    parenSignature,
+    hasParentheses: parenKeys.length > 0,
+  };
+}
+
 export function normalizeAuthorsList(rawAuthors: unknown[]): string[] {
   if (!Array.isArray(rawAuthors)) return [];
   const out: string[] = [];
@@ -331,6 +392,7 @@ export function pickPreferredUnifiedAuthorLabel(
   const entries = Array.isArray(variants) ? variants : Array.from(variants.entries());
   let bestLabel = "";
   let bestTier = -1;
+  let bestHasParens = -1;
   let bestCount = -1;
   for (const [rawLabel, cnt] of entries) {
     const label = String(rawLabel || "").trim();
@@ -338,16 +400,19 @@ export function pickPreferredUnifiedAuthorLabel(
     const cleanOfSuffix = !hasAuthorHonorificSuffix(label);
     const hasBasicHonorific = BASIC_HONORIFIC_PREFIX_RE.test(label);
     const hasOtherHonorific = !hasBasicHonorific && HONORIFIC_PREFIX_RE.test(label);
+    const hasParens = decomposeAuthorParentheses(label).hasParentheses ? 1 : 0;
     let tier = 0;
     if (cleanOfSuffix && hasBasicHonorific) tier = 3;
     else if (cleanOfSuffix && hasOtherHonorific) tier = 2;
     else if (cleanOfSuffix) tier = 1;
     if (
       tier > bestTier ||
-      (tier === bestTier && cnt > bestCount) ||
-      (tier === bestTier && cnt === bestCount && bestLabel && label.length < bestLabel.length)
+      (tier === bestTier && hasParens > bestHasParens) ||
+      (tier === bestTier && hasParens === bestHasParens && cnt > bestCount) ||
+      (tier === bestTier && hasParens === bestHasParens && cnt === bestCount && bestLabel && label.length < bestLabel.length)
     ) {
       bestTier = tier;
+      bestHasParens = hasParens;
       bestCount = cnt;
       bestLabel = label;
     }

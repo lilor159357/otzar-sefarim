@@ -105,6 +105,8 @@ export {
   joinCategoriesDisplay,
   resolveBookCategories,
   isMultiCategoryBook,
+  type AuthorParenthesesInfo,
+  decomposeAuthorParentheses,
   hasAuthorHonorificOrGenericPrefix,
   hasAuthorHonorificSuffix,
   pickPreferredUnifiedAuthorLabel,

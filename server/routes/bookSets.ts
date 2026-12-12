@@ -4,7 +4,7 @@ import { buildNormalizedBookSearch, enqueueSyncOutbox } from "../db/schema.ts";
 import { resolvePreferredCoverageUnitForSet } from "../db/startupMigrations.ts";
 import { resolveNextLocationUpdatedAt } from "../../shared/torah/measuredShelfStale.ts";
 import { requireAdmin } from "../auth/adminAuth.ts";
-import { compareSetBooks, getAuthoritySuggestions, readCustomVolumeNotationRules } from "../search/torahAuthority.ts";
+import { compareSetBooks, findAuthorityMatch, getAuthoritySuggestions, readCustomVolumeNotationRules } from "../search/torahAuthority.ts";
 import {
   computeMissingSetSlots,
   inferDominantCoverageUnit,
@@ -61,6 +61,16 @@ export function registerBookSetRoutes(
     const q = String(req.query.q || "");
     const suggestions = getAuthoritySuggestions(db, field, q, 25);
     res.json({ suggestions });
+  });
+
+  // Safe unambiguous author match lookup (used on blur in AuthorsArrayInput)
+  app.get("/api/catalog/author-match", (req, res) => {
+    const q = String(req.query.q || "").trim();
+    if (!q || q.length < 3) {
+      return res.json({ match: null });
+    }
+    const result = findAuthorityMatch(db, "author", q);
+    return res.json({ match: result });
   });
 
   // Multi-volume series / set query with natural Torah volume sort

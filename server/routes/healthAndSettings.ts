@@ -1,7 +1,7 @@
 import type { Express } from "express";
 import type { DbClient } from "../db/adapter.ts";
 import { isAdminRequest, requireAdmin } from "../auth/adminAuth.ts";
-import { hasConfiguredAiKeys } from "../ai/geminiService.ts";
+import { getAiPromptsConfig, hasConfiguredAiKeys, saveAiPromptsConfig } from "../ai/geminiService.ts";
 import { saveUiPrefs, type UiPrefsSnapshot } from "../sync/releaseNotes.ts";
 import type { OtzarFirebaseSyncService } from "../sync/firebaseSync.ts";
 
@@ -78,6 +78,10 @@ export function registerHealthAndSettingsRoutes(app: Express, deps: HealthAndSet
     }
     db.transaction(() => {
       for (const [key, val] of Object.entries(body)) {
+        if (val === null) {
+          db.run("DELETE FROM settings WHERE key = ?", key);
+          continue;
+        }
         const str = typeof val === "string" ? val : JSON.stringify(val);
         db.run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, str);
       }
@@ -89,6 +93,19 @@ export function registerHealthAndSettingsRoutes(app: Express, deps: HealthAndSet
       void getSyncService()?.pushLibraryMeta(true).catch(() => {});
     }
     res.json({ ok: true });
+  });
+
+  app.get("/api/ai/prompts", requireAdmin, (_req, res) => {
+    res.json(getAiPromptsConfig(db));
+  });
+
+  app.put("/api/ai/prompts", requireAdmin, (req, res) => {
+    const body = (req.body || {}) as { singleBookPrompt?: string | null; shelfSetPrompt?: string | null };
+    const updated = saveAiPromptsConfig(db, {
+      singleBookPrompt: body.singleBookPrompt,
+      shelfSetPrompt: body.shelfSetPrompt,
+    });
+    res.json({ ok: true, ...updated });
   });
 
   // Read-only next barcode preview (used by Safe Book Duplication without advancing settings.next_barcode)

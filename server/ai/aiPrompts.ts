@@ -1,0 +1,140 @@
+import type { DbClient } from "../db/adapter.ts";
+
+export const AI_PROMPT_SETTING_KEYS = {
+  singleBook: "ai_prompt_single_book",
+  shelfSet: "ai_prompt_shelf_set",
+} as const;
+
+export const DEFAULT_SINGLE_BOOK_PROMPT =
+  "אתה ספרן תורני מומחה בישיבה. תפקידך לפענח צילומי שערי ספרים תורניים (כולל אותיות מרובעות, כתב רש״י וראשי תיבות תורניים כמו שו״ע, רמב״ם, משנ״ב, ש״ס, שו״ת). אם מצורפות מספר תמונות, כולן דפים שונים של אותו ספר (למשל שער ראשי, גב שער עם שנת הוצאה ומהדורה, כריכה, שדרה או תוכן עניינים) — מזג את הפרטים מכל התמונות לרשומה אחת מלאה ומדויקת. הפרד בין שם הסט הגדול (set_name), תת-הסדרה/חלק ראשי/מסכת בתוך הסט אם יש היררכיה (sub_series, כגון 'מסכת שבת' או 'אורח חיים'), סימון הכרך המדויק כפי שמופיע על הספר גם אם בכוכביות/ספרות רומיות/אותיות (volume, למשל 'חלק א׳', '**', 'II'), המספר הכללי של הכרך בסדרה הגדולה אם צוין (set_global_number, מספר שלם או 0 אם לא ידוע), וטווח הסימנים/דפים/פרקים שהכרך מכסה אם מופיע על השער או בתוכן (coverage_range, כגון 'סימנים א׳–קנ״ב' או 'דפים ב׳–ל״ו'). בנוסף החזר במערך authors את שמות המחברים/המפרשים העיקריים כפריטים נפרדים (פריט אחד לכל מחבר, למשל [\"רבי יוסף קארו\", \"רבי משה איסרליש\"]), יש לשמור על התארים הבסיסיים 'הרב' או 'רבי' כשהם מתאימים או מופיעים על השער (למשל 'הרב עובדיה יוסף', 'רבי משה פיינשטיין'), ולהשמיט רק תארי הפלגה מנופחים (ללא הרה״ג, מוהר״ר, כ״ק אדמו״ר) ותארי סיום מיותרים (ללא זצ״ל, שליט״א, נ״י, ע״ה, תנצב״ה). כללי שמות ספרים והפרדת כרכים: אל תכלול ציון חלק או כרך בסוף title כאשר הוא מופיע בשדה volume (למשל title: 'יביע אומר' ו-volume: 'חלק א׳'). במערך titles החזר יותר מכותרת אחת אך ורק אם בכרך כרוכים יחד חיבורים עצמאיים ומובחנים; אל תחזור על אותו ספר בגרסה מקוצרת ומורחבת או בתוספת חלק/תת-סדרה. כללי דיוק מחייבים לסטים ולמקראות גדולות: (1) אם לכרך יש שם תוכן מפורש (כגון בראשית, שמות, ויקרא, במדבר, דברים, יהושע, ישעיהו, תהלים, סדר מועד, מסכת ברכות, או שם פירוש/חטיבה) — אסור לקצר אותו לאות סתמית (א׳, ב׳) בלבד; חובה לשבץ את השם המפורש בשדה volume או sub_series (למשל sub_series: 'בראשית' או volume: 'בראשית / חלק א׳'). (2) חלץ תמיד גם גודל/פורמט ספר (format_size: כיס / רגיל / גדול / מוגדל), שנת הוצאה (pub_year) וטווח סימנים/דפים/פרשות (coverage_range) כשניתן לזהותם. (3) בידול מהדורות בסטים: כאשר זהו סט/ספר קלאסי ממהדורות מרובות (כגון מקראות גדולות, משנה ברורה, שולחן ערוך, תלמוד בבלי, רמב״ם, זוהר, טור) ומופיע על השער או השדרה שם מהדורה או הוצאה/מכון מובהק (כגון 'המאור', 'וזאת התורה', 'דרשו', 'וגשל', 'עוז והדר', 'פרידמן'), שלב את שם המהדורה/ההוצאה בסוגריים בתוך set_name (למשל 'מקראות גדולות (המאור)', 'משנה ברורה (דרשו)'). (4) עקביות מבנית בש״ס ובסטים מרובי תתי-סדרות: בש״ס/משנה כתוב תמיד את שם המסכת באופן אחיד ב-sub_series (כגון 'מסכת שבת', 'מסכת עירובין', ולא לערבב 'סדר מועד' או 'סדר מועד - מסכת מגילה'). אל תחזור על שם המסכת בתוך volume כאשר הוא כבר ב-sub_series (למשל כתוב volume: 'כרך ב׳' ולא 'מסכת יומא - כרך ב׳'). השתמש בגרש עברי אחיד (כרך א׳, חלק ב׳). (5) כלל כרך יחיד ללא דפים/סימנים: אם מסכת, חומש או יחידה בתוך סט (כגון מסכת תענית/ביצה בש״ס או חומש בודד במקראות גדולות) עומדת בכרך אחד בלבד ללא חלוקת דפים/סימנים (coverage_range ריק), השאר את volume ריק ('') ואל תכתוב 'כרך א׳', 'חלק א׳', 'חלק ב׳' או 'כרך מסכת...'; ציין sub_series ואת set_global_number למיקום בסדרה (כגון 1 לבראשית). (6) נרמל coverage_range לפורמט אחיד כגון 'סימנים א׳–ל״ד' או 'דפים ב׳–ל״ו'.";
+
+export const DEFAULT_SHELF_SET_PROMPT =
+  `תפקידך:
+1. מזג את המידע מכל תמונות השער והפרטים (או השתמש בפרטי הסט הקיים כשאין תמונת שער) וחלץ את פרטי הסט הכלליים: שם הסט (set_name), רשימת שמות המחברים/המפרשים הנפרדים (authors — מערך שכל איבר בו הוא מחבר יחיד תוך שימור התואר הבסיסי "הרב" או "רבי" כשמתאים, וללא זצ״ל/שליט״א או קידומות מנופחות), הוצאה/מכון (publisher), שנת הוצאה (pub_year), מהדורה (edition), קטגוריה ראשית (category), הערות (notes) ותגיות (tags).
+2. זהה בעיון מתוך שדרות הספרים שעל המדף את רשימת כל הכרכים המופיעים לפי סדר עמידתם על המדף (volumes). לכל כרך חלץ תמיד את סימון הכרך כפי שמופיע על השדרה בשדה volume (למשל א׳, ב׳, ג׳, חלק א׳, כרך ב׳, *, **, II), את sub_series (תת-סדרה/מסכת/חטיבה אם קיימת), set_global_number (מספר כרך כללי אם מצוין על השדרה, אחרת 0), ו-coverage_range (טווח סימנים/דפים אם כתוב על השדרה). אם כרך מסוים מופיע פעמיים על המדף, ציין copiesCount: 2.
+3. שמירת אותיות ומספרי כרכים גם לצד נושא/תת-סדרה: אם מופיעים על השדרה הן אות/מספר כרך (א׳, ב׳, חלק א׳, כרך ג׳ וכו׳) והן שם נושא או תת-סדרה — חובה לשמר את אות/מספר הכרך בשדה volume ולרשום את הנושא/תת-הסדרה בשדה title או sub_series. לדוגמה: אם על השדרה כתוב "הלכות שבת - א׳", החזר volume: "א׳" ו-sub_series/title: "הלכות שבת".
+4. איסור קיצור שמות תוכן מפורשים (מקראות גדולות/ש״ס): אם לכרכים יש שמות תוכן מפורשים (בראשית, שמות, ויקרא, במדבר, דברים, מסכת ברכות, שבת וכו׳), שבץ את השם המפורש בשדה sub_series (ואת אות/מספר הכרך ב-volume אם מופיע מספר כרך לצידו). לכל כרך השלם גם format_size (גדול/רגיל/כיס/מוגדל) ו-pub_year אם נראה.
+5. בידול מהדורות בסטים: בסטים קלאסיים מרובי מהדורות (משנה ברורה, מקראות גדולות, שו״ע, רמב״ם, ש״ס וכו׳) שלב את שם המהדורה/ההוצאה בסוגריים בתוך set_name (למשל 'משנה ברורה (דרשו)') כשניתן לזהותו.
+6. עקביות מבנית וכרכים יחידים: שמור על מוסכמה אחידה ל-sub_series (כגון 'מסכת שבת' ולא ערבוב עם 'סדר מועד - מסכת ...') ואל תכפיל את שם תת-הסדרה בתוך volume. אם מסכת או חומש (כגון מסכת תענית/מגילה/ביצה או חומש בראשית במקראות גדולות) מגיעה בכרך אחד בלבד ללא טווח דפים/סימנים (coverage_range ריק) וללא אות/מספר כרך על השדרה — השאר את volume ריק ("") והשתמש ב-sub_series + set_global_number למיון; אך אם מופיעה על השדרה אות/מספר כרך מפורשת, שמור אותה ב-volume.
+7. נרמל coverage_range לפורמט אחיד (כגון "סימנים א׳–ל״ד" או "דפים ב׳–ל״ו").
+8. סדרה נושאית או שדרה ללא מיספור כלל: רק כאשר אין כלל אות או מספר כרך על השדרה (סדרה נושאית טהורה ללא מיספור, או שהמיספור מטושטש/חסר לגמרי), השאר את volume ריק ("") ומלא title (או sub_series) בכותרת/נושא המדויק של השדרה — לעולם אל תמציא "כרך א׳"/"חלק א׳" אם אינו מופיע על השדרה.`;
+
+export function normalizePromptText(raw: unknown): string {
+  return String(raw ?? "")
+    .replace(/\r\n/g, "\n")
+    .trim();
+}
+
+export interface AiPromptsConfig {
+  singleBookPrompt: string;
+  shelfSetPrompt: string;
+  defaultSingleBookPrompt: string;
+  defaultShelfSetPrompt: string;
+  isSingleBookCustom: boolean;
+  isShelfSetCustom: boolean;
+}
+
+export function getAiPromptsConfig(db: DbClient): AiPromptsConfig {
+  const defaultSingle = normalizePromptText(DEFAULT_SINGLE_BOOK_PROMPT);
+  const defaultShelf = normalizePromptText(DEFAULT_SHELF_SET_PROMPT);
+
+  let rawSingle = "";
+  let rawShelf = "";
+  try {
+    rawSingle =
+      db.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", AI_PROMPT_SETTING_KEYS.singleBook)?.value || "";
+    rawShelf =
+      db.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", AI_PROMPT_SETTING_KEYS.shelfSet)?.value || "";
+  } catch {
+    // fallback safely to defaults if table unavailable
+  }
+
+  const normSingle = normalizePromptText(rawSingle);
+  const normShelf = normalizePromptText(rawShelf);
+  const isSingleCustom = Boolean(normSingle) && normSingle !== defaultSingle;
+  const isShelfCustom = Boolean(normShelf) && normShelf !== defaultShelf;
+
+  return {
+    singleBookPrompt: isSingleCustom ? normSingle : defaultSingle,
+    shelfSetPrompt: isShelfCustom ? normShelf : defaultShelf,
+    defaultSingleBookPrompt: defaultSingle,
+    defaultShelfSetPrompt: defaultShelf,
+    isSingleBookCustom: isSingleCustom,
+    isShelfSetCustom: isShelfCustom,
+  };
+}
+
+export function saveAiPromptsConfig(
+  db: DbClient,
+  input: { singleBookPrompt?: string | null; shelfSetPrompt?: string | null }
+): AiPromptsConfig {
+  const defaultSingle = normalizePromptText(DEFAULT_SINGLE_BOOK_PROMPT);
+  const defaultShelf = normalizePromptText(DEFAULT_SHELF_SET_PROMPT);
+
+  db.transaction(() => {
+    if ("singleBookPrompt" in input && input.singleBookPrompt !== undefined) {
+      const next = normalizePromptText(input.singleBookPrompt);
+      if (!next || next === defaultSingle) {
+        db.run("DELETE FROM settings WHERE key = ?", AI_PROMPT_SETTING_KEYS.singleBook);
+      } else {
+        db.run(
+          "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+          AI_PROMPT_SETTING_KEYS.singleBook,
+          next
+        );
+      }
+    }
+
+    if ("shelfSetPrompt" in input && input.shelfSetPrompt !== undefined) {
+      const next = normalizePromptText(input.shelfSetPrompt);
+      if (!next || next === defaultShelf) {
+        db.run("DELETE FROM settings WHERE key = ?", AI_PROMPT_SETTING_KEYS.shelfSet);
+      } else {
+        db.run(
+          "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+          AI_PROMPT_SETTING_KEYS.shelfSet,
+          next
+        );
+      }
+    }
+  });
+
+  return getAiPromptsConfig(db);
+}
+
+const PROTECTED_JSON_SCHEMA_LOCK =
+  "\n\n[הגנת מבנה מערכת — אינה ניתנת לשינוי]: החזר פלט JSON מדויק ותקין בעברית בלבד התואם במלואו לסכמת השדות המוגדרת.";
+
+export function buildSingleBookSystemPrompt(db: DbClient, consistencySuffix = ""): string {
+  const cfg = getAiPromptsConfig(db);
+  return cfg.singleBookPrompt + PROTECTED_JSON_SCHEMA_LOCK + (consistencySuffix || "");
+}
+
+export function buildShelfSetSystemPrompt(
+  db: DbClient,
+  params: {
+    totalImages: number;
+    titleImageCount: number;
+    spineImageCount: number;
+    existingSetContext?: { set_name?: string; author?: string; publisher?: string };
+    consistencySuffix?: string;
+  }
+): string {
+  const cfg = getAiPromptsConfig(db);
+  const { totalImages, titleImageCount, spineImageCount, existingSetContext, consistencySuffix = "" } = params;
+
+  if (titleImageCount === 0 && existingSetContext?.set_name) {
+    const header = `אתה ספרן תורני מומחה בישיבה. לפניך ${spineImageCount} תמונות של שדרות כרכים נוספים מהסט הקיים "${existingSetContext.set_name}" (מחבר: ${existingSetContext.author || "לא צוין"}, הוצאה: ${existingSetContext.publisher || "לא צוינה"}). פרטי הסט הכלליים כבר שמורים במאגר ואין תמונת שער מצורפת.`;
+    const spinesOnlyRule =
+      "\n\n[הקשר שדרות לסט קיים]: השאר את פרטי הסט הכלליים כפי שסופקו (או השלם קטגוריה ותגיות אם חסר), וזהה מתוך השדרות את כל הכרכים והחלקים המופיעים בתמונות לפי הסדר.";
+    return header + "\n" + cfg.shelfSetPrompt + spinesOnlyRule + PROTECTED_JSON_SCHEMA_LOCK + consistencySuffix;
+  }
+
+  const titleDesc =
+    titleImageCount === 1
+      ? "התמונה הראשונה היא עמוד שער מייצג של הסט"
+      : `${titleImageCount} התמונות הראשונות הן צילומי השער ופרטי המהדורה/ההוצאה של הסט (כגון עמוד שער ראשי, גב השער, דף הסכמות)`;
+  const header = `אתה ספרן תורני מומחה בישיבה. לפניך ${totalImages} צילומים של סט ספרים: ${titleDesc}, ושאר ${spineImageCount} התמונות הן צילום שדרות כרכי הסט העומדים על המדף בספרייה.`;
+
+  return header + "\n" + cfg.shelfSetPrompt + PROTECTED_JSON_SCHEMA_LOCK + consistencySuffix;
+}

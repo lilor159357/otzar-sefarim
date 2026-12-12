@@ -20,6 +20,8 @@ interface AutocompleteInputProps {
   onRestoreRaw?: () => void;
   rawRestorableValue?: string;
   labelAction?: React.ReactNode;
+  onBlur?: () => void;
+  onSelectSuggestion?: (val: string) => void;
 }
 
 export const AutocompleteInput: React.FC<AutocompleteInputProps> = ({
@@ -36,6 +38,8 @@ export const AutocompleteInput: React.FC<AutocompleteInputProps> = ({
   onRestoreRaw,
   rawRestorableValue,
   labelAction,
+  onBlur,
+  onSelectSuggestion,
 }) => {
   const [suggestions, setSuggestions] = useState<SuggestionItem[]>([]);
   const [isOpen, setIsOpen] = useState(false);
@@ -92,6 +96,7 @@ export const AutocompleteInput: React.FC<AutocompleteInputProps> = ({
 
   const handleSelect = (itemValue: string) => {
     onChange(itemValue);
+    onSelectSuggestion?.(itemValue);
     setIsOpen(false);
     setSuggestions([]);
   };
@@ -139,6 +144,7 @@ export const AutocompleteInput: React.FC<AutocompleteInputProps> = ({
           value={value}
           onChange={handleInputChange}
           onFocus={handleFocus}
+          onBlur={onBlur}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
           required={required}
@@ -181,6 +187,7 @@ export const AutocompleteInput: React.FC<AutocompleteInputProps> = ({
             return (
               <li
                 key={`${item.value}-${idx}`}
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => handleSelect(item.value)}
                 onMouseEnter={() => setHighlightIndex(idx)}
                 className={`px-3 py-2 cursor-pointer flex items-center justify-between transition-colors ${

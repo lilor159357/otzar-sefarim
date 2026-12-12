@@ -14,6 +14,7 @@ import {
   KeyRound,
 } from "lucide-react";
 import type { AiPoolKeyStatus } from "../types.ts";
+import { AiPromptsEditorSection } from "./settings/AiPromptsEditorSection.tsx";
 
 interface AiSettingsPanelProps {
   settings: Record<string, string>;
@@ -822,6 +823,9 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({ settings, setS
           </div>
         </div>
       </div>
+
+      {/* Editable AI Prompts (with protected schema & smart default tracking) */}
+      <AiPromptsEditorSection onReload={onReload} />
 
       {/* Semantic Embeddings Indexer + Image Disk Cleanup */}
       <div className="p-5 rounded-xl border border-[var(--otzar-border-muted)] space-y-4">
