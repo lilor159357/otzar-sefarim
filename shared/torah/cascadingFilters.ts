@@ -154,10 +154,18 @@ export function matchesFacetBook<T>(
       if (item.cabinetKey && item.cabinetKey !== "unassigned") return false;
     } else if (state.cabinet !== "all") {
       if (item.cabinetKey !== state.cabinet) return false;
-      if (omitDimension !== "shelf" && state.shelf !== "all") {
-        if (item.shelfKey !== state.shelf) return false;
-      }
     }
+  }
+
+  const skipShelfForCabinetLeaveOneOut =
+    omitDimension === "cabinet" && state.cabinet !== "all";
+  if (
+    omitDimension !== "shelf" &&
+    !skipShelfForCabinetLeaveOneOut &&
+    state.shelf !== "all" &&
+    state.cabinet !== "unassigned"
+  ) {
+    if (item.shelfKey !== state.shelf) return false;
   }
 
   if (omitDimension !== "setType") {
@@ -246,11 +254,18 @@ export function computeCascadingFacets<T>(
   }
   const cabinetOptions: FacetOption[] = [...populatedCabinets, ...emptyCabinets];
 
-  // 2. Shelf (derived when a specific cabinet is active; include full 1..shelvesCount even when empty)
+  // 2. Shelf: full 1..shelvesCount for active cabinet (or 1..max across cabinets when "all")
   const shelfCounts = new Map<string, number>();
-  if (state.cabinet !== "all" && state.cabinet !== "unassigned") {
-    const activeCab = cabinets.find((c) => c.key === state.cabinet);
-    const shelvesCount = Math.max(1, Math.floor(Number(activeCab?.shelvesCount) || 5));
+  if (state.cabinet !== "unassigned") {
+    const activeCab =
+      state.cabinet !== "all" ? cabinets.find((c) => c.key === state.cabinet) : undefined;
+    const shelvesCount =
+      state.cabinet !== "all"
+        ? Math.max(1, Math.floor(Number(activeCab?.shelvesCount) || 5))
+        : cabinets.reduce(
+            (mx, c) => Math.max(mx, Math.floor(Number(c.shelvesCount) || 5)),
+            5
+          );
     for (let s = 1; s <= shelvesCount; s++) {
       shelfCounts.set(String(s), 0);
     }
@@ -476,9 +491,12 @@ export function reconcileCascadingFilterChange<T, K extends FacetDimension>(
     }
   };
 
-  // Switching cabinet clears an active shelf selection cleanly
+  // Switching from an active cabinet clears shelf cleanly; narrowing from "all" keeps compatible shelf
   if (changedKey === "cabinet" && nextValue !== currentState.cabinet) {
-    if (nextState.shelf !== "all") {
+    if (
+      nextState.shelf !== "all" &&
+      (currentState.cabinet !== "all" || nextValue === "unassigned")
+    ) {
       markReset("shelf");
     }
   }

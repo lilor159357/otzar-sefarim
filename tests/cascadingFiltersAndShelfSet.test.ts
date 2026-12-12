@@ -266,6 +266,50 @@ describe("Leave-One-Out Cascading Faceted Filters & Auto-Reset", () => {
     const emptyShelfRes = computeCascadingFacets(withRoofItems, afterEmptyShelf.nextState, extCabinets);
     assert.equal(emptyShelfRes.filteredItems.length, 0);
   });
+
+  it("exposes shelf options when cabinet is all and filters/narrows cleanly", () => {
+    const allCabState = { ...DEFAULT_CASCADING_FILTER_STATE, shelf: "1" };
+    const res = computeCascadingFacets(items, allCabState, cabinets);
+    // Books 1 (cab1 shelf 1) and 3 (cab2 shelf 1) match
+    assert.equal(res.filteredItems.length, 2);
+    assert.deepEqual(
+      res.shelfOptions.map((s) => ({ value: s.value, count: s.count })),
+      [
+        { value: "1", count: 2 },
+        { value: "2", count: 1 },
+        { value: "3", count: 1 },
+        { value: "4", count: 0 },
+        { value: "5", count: 0 },
+      ]
+    );
+
+    // Narrowing from all+shelf="1" to cab1 keeps shelf="1" because cab1 has shelf 1 books
+    const narrowedMatch = reconcileCascadingFilterChange(items, allCabState, "cabinet", "cab1", {
+      shelf: "מדף",
+    });
+    assert.equal(narrowedMatch.nextState.cabinet, "cab1");
+    assert.equal(narrowedMatch.nextState.shelf, "1");
+
+    // Narrowing from all+shelf="2" to cab2 resets shelf because cab2 only has shelves 1 and 3
+    const narrowedMismatch = reconcileCascadingFilterChange(
+      items,
+      { ...DEFAULT_CASCADING_FILTER_STATE, shelf: "2" },
+      "cabinet",
+      "cab2",
+      { shelf: "מדף" }
+    );
+    assert.equal(narrowedMismatch.nextState.cabinet, "cab2");
+    assert.equal(narrowedMismatch.nextState.shelf, "all");
+    assert.ok(narrowedMismatch.resetDimensions.includes("shelf"));
+
+    // Unassigned cabinet exposes no shelf options
+    const unassignedRes = computeCascadingFacets(
+      items,
+      { ...DEFAULT_CASCADING_FILTER_STATE, cabinet: "unassigned" },
+      cabinets
+    );
+    assert.deepEqual(unassignedRes.shelfOptions, []);
+  });
 });
 
 describe("Volume-optional shelf-set row validation & clean title builder", () => {

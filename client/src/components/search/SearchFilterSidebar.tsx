@@ -154,23 +154,24 @@ export const SearchFilterSidebar: React.FC<SearchFilterSidebarProps> = ({
           compact
         />
 
-        {activeCabinet && (
-          <select
-            aria-label="בחירת מדף"
-            value={shelfFilter}
-            onChange={(e) => onShelfFilterChange(e.target.value)}
-            className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
-          >
-            <option value="all">
-              {t("search.filterAllShelves", { code: activeCabinet.code })}
+        <select
+          aria-label="בחירת מדף"
+          value={shelfFilter}
+          disabled={cabinetFilter === "unassigned" || facets.shelfOptions.length === 0}
+          onChange={(e) => onShelfFilterChange(e.target.value)}
+          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums disabled:opacity-50"
+        >
+          <option value="all">
+            {activeCabinet
+              ? t("search.filterAllShelves", { code: activeCabinet.code })
+              : t("search.filterAllShelvesGeneric")}
+          </option>
+          {facets.shelfOptions.map((sh) => (
+            <option key={sh.value} value={sh.value}>
+              {sh.label} ({sh.count})
             </option>
-            {facets.shelfOptions.map((sh) => (
-              <option key={sh.value} value={sh.value}>
-                {sh.label} ({sh.count})
-              </option>
-            ))}
-          </select>
-        )}
+          ))}
+        </select>
       </div>
 
       {/* Sets & Missing Volumes */}
