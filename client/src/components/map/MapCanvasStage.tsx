@@ -37,7 +37,7 @@ interface MapCanvasStageProps {
   t: StringsTranslateFn;
 }
 
-export const MapCanvasStage: React.FC<MapCanvasStageProps> = ({
+export const MapCanvasStage: React.FC<MapCanvasStageProps> = React.memo(({
   svgRef,
   canvasW,
   canvasH,
@@ -410,4 +410,4 @@ export const MapCanvasStage: React.FC<MapCanvasStageProps> = ({
       </svg>
     </div>
   );
-};
+});

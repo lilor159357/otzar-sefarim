@@ -363,6 +363,20 @@ export const TORAH_CANONICAL_ENTRIES: Array<[string, number]> = [
   ["נספחים", 95030],
 ];
 
+export const HEBREW_COLLATOR = new Intl.Collator("he");
+export const HEBREW_NUMERIC_COLLATOR = new Intl.Collator("he", { numeric: true });
+export const DEFAULT_NUMERIC_COLLATOR = new Intl.Collator(undefined, { numeric: true });
+
+export function compareHebrewStrings(a: string, b: string): number {
+  if (a === b) return 0;
+  return HEBREW_COLLATOR.compare(a, b);
+}
+
+export function compareHebrewNumericStrings(a: string, b: string): number {
+  if (a === b) return 0;
+  return HEBREW_NUMERIC_COLLATOR.compare(a, b);
+}
+
 export function escapeRegExpCanon(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -376,22 +390,57 @@ export function normalizeCanonInput(raw: unknown): string {
     .trim();
 }
 
+const TORAH_CANONICAL_PATTERNS: Array<{ rank: number; re: RegExp }> = TORAH_CANONICAL_ENTRIES.map(
+  ([term, rank]) => ({
+    rank,
+    re: new RegExp(`(?:^|\\s)${escapeRegExpCanon(term)}(?=$|\\s)`),
+  })
+);
+
+const MAX_TORAH_RANK_CACHE = 4096;
+const subSeriesRankCache = new Map<string, number>();
+const naturalVolumeRankCache = new Map<string, number>();
+const volumeIndexCache = new Map<string, number | null>();
+
+function setBoundedCache<V>(cache: Map<string, V>, key: string, value: V): V {
+  if (cache.size >= MAX_TORAH_RANK_CACHE) {
+    cache.clear();
+  }
+  cache.set(key, value);
+  return value;
+}
+
 export function torahSubSeriesRank(val: unknown): number {
-  const norm = normalizeCanonInput(val);
-  if (!norm) return 999999;
-  for (const [term, rank] of TORAH_CANONICAL_ENTRIES) {
-    const re = new RegExp(`(?:^|\\s)${escapeRegExpCanon(term)}(?=$|\\s)`);
-    if (re.test(norm)) {
-      return rank;
+  if (val == null) return 999999;
+  const rawStr = String(val);
+  if (!rawStr) return 999999;
+  const rawCached = subSeriesRankCache.get(rawStr);
+  if (rawCached !== undefined) return rawCached;
+  const norm = normalizeCanonInput(rawStr);
+  if (!norm) return setBoundedCache(subSeriesRankCache, rawStr, 999999);
+  for (let i = 0; i < TORAH_CANONICAL_PATTERNS.length; i++) {
+    const entry = TORAH_CANONICAL_PATTERNS[i];
+    if (entry.re.test(norm)) {
+      return setBoundedCache(subSeriesRankCache, rawStr, entry.rank);
     }
   }
-  return 999999;
+  return setBoundedCache(subSeriesRankCache, rawStr, 999999);
 }
 
 export function torahNaturalVolumeRank(val: unknown, customRules?: VolumeNotationRule[]): number {
   if (!val) return 999999;
   const s = String(val).trim();
   if (!s) return 999999;
+  const useCache = !customRules || customRules.length === 0;
+  if (useCache) {
+    const cached = naturalVolumeRankCache.get(s);
+    if (cached !== undefined) return cached;
+  }
+  const rank = computeTorahNaturalVolumeRank(s, customRules);
+  return useCache ? setBoundedCache(naturalVolumeRankCache, s, rank) : rank;
+}
+
+function computeTorahNaturalVolumeRank(s: string, customRules?: VolumeNotationRule[]): number {
 
   const stripped = s
     .replace(/^(חלק|כרך|ספר|מסכת|ח['"״׳]|כ['"״׳])\s*/i, "")
@@ -489,7 +538,41 @@ export function torahNaturalVolumeSort(
   const ra = torahNaturalVolumeRank(a, customRules);
   const rb = torahNaturalVolumeRank(b, customRules);
   if (ra !== rb) return ra - rb;
-  return String(a || "").localeCompare(String(b || ""), "he");
+  return compareHebrewStrings(String(a || ""), String(b || ""));
+}
+
+function parseVolumeNumberIndexFromText(s: string): number | null {
+  const cleaned = s
+    .replace(/^(כרך|חלק|ספר|כ['"״׳]|ח['"״׳])\s+/i, "")
+    .replace(/["'״׳]/g, "")
+    .trim();
+  // Avoid matching full tractate / Chumash names as volume numbers
+  const hasPrefix = /^(כרך|חלק|ספר|כ['"״׳]|ח['"״׳])\s+/i.test(s);
+  if (/^\d{1,3}$/.test(cleaned)) {
+    const n = Number.parseInt(cleaned, 10);
+    if (n > 0 && n <= 200) return n;
+  }
+  const roman = parseRomanNumeral(cleaned);
+  if (roman > 0 && roman <= 100) return roman;
+  // Only interpret Hebrew letters as a volume number if <= 3 letters AND (hasPrefix or single/2-letter gematria <= 60)
+  if (/^[א-ת]{1,3}$/.test(cleaned)) {
+    const g = hebrewGematriya(cleaned);
+    if (g > 0 && (hasPrefix || g <= 60) && torahSubSeriesRank(cleaned) === 999999) {
+      return g;
+    }
+  }
+  // Check explicit trailing volume number after dash e.g. "בראשית / חלק א'" or "מסכת שבת - כרך ג'"
+  const tail = s.match(/(?:כרך|חלק|ספר)\s+([א-ת]{1,3}['"״׳]?|\d{1,3})\s*$/);
+  if (tail) {
+    const tok = tail[1].replace(/["'״׳]/g, "");
+    if (/^\d+$/.test(tok)) {
+      const n = Number.parseInt(tok, 10);
+      if (n > 0 && n <= 200) return n;
+    }
+    const g = hebrewGematriya(tok);
+    if (g > 0 && g <= 100) return g;
+  }
+  return null;
 }
 
 export function extractVolumeNumberIndex(
@@ -498,36 +581,12 @@ export function extractVolumeNumberIndex(
 ): number | null {
   const s = String(volume || "").trim();
   if (s) {
-    const cleaned = s
-      .replace(/^(כרך|חלק|ספר|כ['"״׳]|ח['"״׳])\s+/i, "")
-      .replace(/["'״׳]/g, "")
-      .trim();
-    // Avoid matching full tractate / Chumash names as volume numbers
-    const hasPrefix = /^(כרך|חלק|ספר|כ['"״׳]|ח['"״׳])\s+/i.test(s);
-    if (/^\d{1,3}$/.test(cleaned)) {
-      const n = Number.parseInt(cleaned, 10);
-      if (n > 0 && n <= 200) return n;
+    let parsedIdx = volumeIndexCache.get(s);
+    if (parsedIdx === undefined) {
+      parsedIdx = parseVolumeNumberIndexFromText(s);
+      setBoundedCache(volumeIndexCache, s, parsedIdx);
     }
-    const roman = parseRomanNumeral(cleaned);
-    if (roman > 0 && roman <= 100) return roman;
-    // Only interpret Hebrew letters as a volume number if <= 3 letters AND (hasPrefix or single/2-letter gematria <= 60)
-    if (/^[א-ת]{1,3}$/.test(cleaned)) {
-      const g = hebrewGematriya(cleaned);
-      if (g > 0 && (hasPrefix || g <= 60) && torahSubSeriesRank(cleaned) === 999999) {
-        return g;
-      }
-    }
-    // Check explicit trailing volume number after dash e.g. "בראשית / חלק א'" or "מסכת שבת - כרך ג'"
-    const tail = s.match(/(?:כרך|חלק|ספר)\s+([א-ת]{1,3}['"״׳]?|\d{1,3})\s*$/);
-    if (tail) {
-      const tok = tail[1].replace(/["'״׳]/g, "");
-      if (/^\d+$/.test(tok)) {
-        const n = Number.parseInt(tok, 10);
-        if (n > 0 && n <= 200) return n;
-      }
-      const g = hebrewGematriya(tok);
-      if (g > 0 && g <= 100) return g;
-    }
+    if (parsedIdx != null) return parsedIdx;
   }
   if (setGlobalNumber != null && Number.isFinite(Number(setGlobalNumber)) && Number(setGlobalNumber) > 0 && Number(setGlobalNumber) <= 200) {
     return Math.round(Number(setGlobalNumber));

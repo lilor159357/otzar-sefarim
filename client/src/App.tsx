@@ -95,6 +95,9 @@ export default function App() {
   const [recentUpdate, setRecentUpdate] = useState<RecentUpdateInfo | null>(null);
   const [smartCsvFilteredBarcodes, setSmartCsvFilteredBarcodes] = useState<string[] | null>(null);
   const [smartCsvFocusNonce, setSmartCsvFocusNonce] = useState(0);
+  const loadAllReqIdRef = React.useRef(0);
+  const loadAllAbortRef = React.useRef<AbortController | null>(null);
+  const searchDebounceRef = React.useRef<number | null>(null);
 
   const roomDimensions: RoomDimensions | undefined = settings.room_dimensions;
   const volumeNotationRules: VolumeNotationRule[] = React.useMemo(() => {
@@ -114,7 +117,53 @@ export default function App() {
     }
   };
 
+  const applySemanticNoticeHeader = (sem: boolean, q: string, semHeader: string | null) => {
+    if (sem && q.trim().length >= 2) {
+      if (semHeader === "used") {
+        setSemanticNotice("חיפוש מורחב לפי הקשר ומשמעות פעיל.");
+      } else if (semHeader === "fallback:no_key") {
+        setSemanticNotice("שירות החיפוש המורחב אינו מוגדר — מוצגות תוצאות החיפוש התורני המקומי.");
+      } else if (semHeader === "fallback:no_vectors") {
+        setSemanticNotice("טרם בוצע עדכון אינדקס חיפוש בהגדרות — מוצגות תוצאות החיפוש המקומי.");
+      } else if (semHeader === "fallback:offline") {
+        setSemanticNotice("אין חיבור רשת כעת — מוצגות תוצאות החיפוש המקומי.");
+      } else {
+        setSemanticNotice(null);
+      }
+    } else {
+      setSemanticNotice(null);
+    }
+  };
+
+  const loadBooksQueryOnly = async (q: string, sem: boolean) => {
+    const reqId = ++loadAllReqIdRef.current;
+    loadAllAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAllAbortRef.current = controller;
+    try {
+      setErrorMsg(null);
+      const params = new URLSearchParams({ q, status: "all", category: "all" });
+      if (sem && q.trim().length >= 2) {
+        params.set("semantic", "1");
+      }
+      const bRes = await fetch("/api/books?" + params.toString(), { signal: controller.signal });
+      if (!bRes.ok) throw new Error("שגיאה בטעינת נתונים מהשרת המקומי");
+      const semHeader = bRes.headers.get("X-Semantic-Status");
+      const bData = await bRes.json();
+      if (reqId !== loadAllReqIdRef.current || controller.signal.aborted) return;
+      applySemanticNoticeHeader(sem, q, semHeader);
+      setBooks(bData);
+    } catch (err: any) {
+      if (err?.name === "AbortError") return;
+      setErrorMsg(err?.message || "כשל בחיבור למסד הנתונים המקומי");
+    }
+  };
+
   const loadAll = async (q = searchQuery, _st = statusFilter, _cat = categoryFilter, sem = semanticMode) => {
+    const reqId = ++loadAllReqIdRef.current;
+    loadAllAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAllAbortRef.current = controller;
     try {
       setErrorMsg(null);
       const params = new URLSearchParams({ q, status: "all", category: "all" });
@@ -122,29 +171,14 @@ export default function App() {
         params.set("semantic", "1");
       }
       const [hRes, sRes, bRes, cRes, csRes] = await Promise.all([
-        fetch("/api/health"),
-        fetch("/api/settings"),
-        fetch("/api/books?" + params.toString()),
-        fetch("/api/cabinets"),
-        fetch("/api/cabinet-shelves"),
+        fetch("/api/health", { signal: controller.signal }),
+        fetch("/api/settings", { signal: controller.signal }),
+        fetch("/api/books?" + params.toString(), { signal: controller.signal }),
+        fetch("/api/cabinets", { signal: controller.signal }),
+        fetch("/api/cabinet-shelves", { signal: controller.signal }),
       ]);
       if (!hRes.ok || !bRes.ok) throw new Error("שגיאה בטעינת נתונים מהשרת המקומי");
       const semHeader = bRes.headers.get("X-Semantic-Status");
-      if (sem && q.trim().length >= 2) {
-        if (semHeader === "used") {
-          setSemanticNotice("חיפוש מורחב לפי הקשר ומשמעות פעיל.");
-        } else if (semHeader === "fallback:no_key") {
-          setSemanticNotice("שירות החיפוש המורחב אינו מוגדר — מוצגות תוצאות החיפוש התורני המקומי.");
-        } else if (semHeader === "fallback:no_vectors") {
-          setSemanticNotice("טרם בוצע עדכון אינדקס חיפוש בהגדרות — מוצגות תוצאות החיפוש המקומי.");
-        } else if (semHeader === "fallback:offline") {
-          setSemanticNotice("אין חיבור רשת כעת — מוצגות תוצאות החיפוש המקומי.");
-        } else {
-          setSemanticNotice(null);
-        }
-      } else {
-        setSemanticNotice(null);
-      }
       const [hData, sData, bData, cData, csData] = await Promise.all([
         hRes.json(),
         sRes.json(),
@@ -152,6 +186,8 @@ export default function App() {
         cRes.json(),
         csRes.ok ? csRes.json().catch(() => []) : Promise.resolve([]),
       ]);
+      if (reqId !== loadAllReqIdRef.current || controller.signal.aborted) return;
+      applySemanticNoticeHeader(sem, q, semHeader);
       setHealth(hData);
       setSettings(sData);
       setBooks(bData);
@@ -162,10 +198,47 @@ export default function App() {
       setCatalogRefreshTick((tick) => tick + 1);
       applyTheme(sData.theme_preset || "otzar-orange", sData.theme_mode || "light");
     } catch (err: any) {
+      if (err?.name === "AbortError") return;
       setErrorMsg(err?.message || "כשל בחיבור למסד הנתונים המקומי");
     } finally {
-      setLoading(false);
+      if (reqId === loadAllReqIdRef.current) {
+        setLoading(false);
+      }
     }
+  };
+
+  const refreshMapReload = async (codeChanged = true) => {
+    if (codeChanged) {
+      await loadAll(searchQuery, statusFilter, categoryFilter, semanticMode);
+      return;
+    }
+    try {
+      const [hRes, sRes, cRes, csRes] = await Promise.all([
+        fetch("/api/health"),
+        fetch("/api/settings"),
+        fetch("/api/cabinets"),
+        fetch("/api/cabinet-shelves"),
+      ]);
+      if (hRes.ok) {
+        const nextH = await hRes.json();
+        setHealth(nextH);
+      }
+      if (sRes.ok) {
+        const nextS = await sRes.json();
+        setSettings(nextS);
+        applyTheme(nextS.theme_preset || "otzar-orange", nextS.theme_mode || "light");
+      }
+      if (cRes.ok) {
+        const nextC = await cRes.json();
+        setCabinets(nextC);
+      }
+      if (csRes.ok) {
+        const nextCs = await csRes.json();
+        if (Array.isArray(nextCs)) {
+          setCabinetShelves(nextCs);
+        }
+      }
+    } catch {}
   };
 
   const refreshCabinetShelves = async () => {
@@ -242,6 +315,15 @@ export default function App() {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (searchDebounceRef.current) {
+        window.clearTimeout(searchDebounceRef.current);
+      }
+      loadAllAbortRef.current?.abort();
+    };
   }, []);
 
   const refreshSettingsAndCabinetsIfChanged = async () => {
@@ -500,7 +582,7 @@ export default function App() {
           )}
 
           {isAdmin && updateBehindCount > 0 && !dismissUpdateBanner && !(effectiveTab === "admin" && adminSubTab === "settings") && (
-            <div className="shrink-0 p-3 rounded-xl border border-[var(--otzar-accent)]/40 bg-[var(--otzar-surface)] flex flex-wrap items-center justify-between gap-2 text-sm">
+            <div className="fixed bottom-4 left-4 z-40 max-w-md p-3 rounded-xl border border-[var(--otzar-accent)]/40 bg-[var(--otzar-surface)] shadow-lg flex flex-wrap items-center justify-between gap-2 text-sm">
               <div className="flex items-center gap-2 font-medium">
                 <RefreshCw className="w-4 h-4 text-[var(--otzar-accent)] shrink-0" />
                 <span>
@@ -575,7 +657,18 @@ export default function App() {
                 searchQuery={searchQuery}
                 onSearchChange={(q) => {
                   setSearchQuery(q);
-                  void loadAll(q, statusFilter, categoryFilter, semanticMode);
+                  if (searchDebounceRef.current) {
+                    window.clearTimeout(searchDebounceRef.current);
+                    searchDebounceRef.current = null;
+                  }
+                  if (!q.trim()) {
+                    void loadBooksQueryOnly("", semanticMode);
+                    return;
+                  }
+                  searchDebounceRef.current = window.setTimeout(() => {
+                    searchDebounceRef.current = null;
+                    void loadBooksQueryOnly(q, semanticMode);
+                  }, 210);
                 }}
                 statusFilter={statusFilter}
                 onStatusFilterChange={(st) => {
@@ -647,6 +740,7 @@ export default function App() {
                         : null,
                   }}
                   onReload={() => loadAll(searchQuery, statusFilter, categoryFilter)}
+                  onReloadMap={refreshMapReload}
                 />
               ) : (
                 <SettingsTab

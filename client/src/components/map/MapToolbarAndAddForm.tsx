@@ -1,5 +1,5 @@
 import React from "react";
-import { AlertTriangle, Magnet, Plus, Ruler } from "lucide-react";
+import { Magnet, Plus, Ruler } from "lucide-react";
 import type { RoomDimensions } from "../../types.ts";
 
 interface MapToolbarAndAddFormProps {
@@ -28,11 +28,9 @@ interface MapToolbarAndAddFormProps {
   newDepthCm: string;
   setNewDepthCm: (v: string) => void;
   handleAddCabinet: (e: React.FormEvent) => void;
-  overlappingCount: number;
-  handleResolveAllOverlaps: () => void;
 }
 
-export const MapToolbarAndAddForm: React.FC<MapToolbarAndAddFormProps> = ({
+export const MapToolbarAndAddForm: React.FC<MapToolbarAndAddFormProps> = React.memo(({
   lengthInput,
   setLengthInput,
   widthInput,
@@ -58,8 +56,6 @@ export const MapToolbarAndAddForm: React.FC<MapToolbarAndAddFormProps> = ({
   newDepthCm,
   setNewDepthCm,
   handleAddCabinet,
-  overlappingCount,
-  handleResolveAllOverlaps,
 }) => {
   return (
     <>
@@ -235,22 +231,6 @@ export const MapToolbarAndAddForm: React.FC<MapToolbarAndAddFormProps> = ({
           </button>
         </div>
       </form>
-
-      {overlappingCount > 0 && (
-        <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 font-medium">
-            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
-            <span>זוהתה חפיפה בין {overlappingCount} ארונות במפה הקיימת. גרור ארון להפרדה או לחץ לסידור אוטומטי:</span>
-          </div>
-          <button
-            type="button"
-            onClick={handleResolveAllOverlaps}
-            className="px-3 py-1 rounded-md text-xs font-bold bg-amber-600 text-white hover:bg-amber-700 cursor-pointer"
-          >
-            הפרד חפיפות אוטומטית
-          </button>
-        </div>
-      )}
     </>
   );
-};
+});

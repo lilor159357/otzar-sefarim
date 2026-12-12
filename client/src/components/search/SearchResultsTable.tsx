@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   MapPin,
   Barcode,
@@ -18,10 +18,13 @@ import {
   type BookDisplayLayoutConfig,
 } from "../../lib/torahUtils.ts";
 
+const RESULTS_BATCH_SIZE = 90;
+
 interface SearchResultsTableProps {
   isAdmin: boolean;
   loading: boolean;
   searchQuery: string;
+  resultsViewKey?: string;
   displayBooks: BookRow[];
   booksBySetMap: Map<string, BookRow[]>;
   bookDisplayLayout?: BookDisplayLayoutConfig | null;
@@ -45,10 +48,11 @@ const SORTABLE_COLUMNS = [
   { key: "map", label: "מפה", align: "text-left" },
 ] as const;
 
-export const SearchResultsTable: React.FC<SearchResultsTableProps> = ({
+export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(({
   isAdmin,
   loading,
   searchQuery,
+  resultsViewKey,
   displayBooks,
   booksBySetMap,
   bookDisplayLayout,
@@ -62,8 +66,64 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = ({
   onAssignOfficialBarcode,
   onRequestDeleteBook,
 }) => {
+  const [visibleCount, setVisibleCount] = useState(RESULTS_BATCH_SIZE);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const loadMoreRowRef = useRef<HTMLTableRowElement>(null);
+
+  useEffect(() => {
+    setVisibleCount(RESULTS_BATCH_SIZE);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [resultsViewKey]);
+
+  const loadMoreRows = useCallback(() => {
+    setVisibleCount((prev) =>
+      prev >= displayBooks.length ? prev : Math.min(displayBooks.length, prev + RESULTS_BATCH_SIZE)
+    );
+  }, [displayBooks.length]);
+
+  const handleContainerScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      if (visibleCount >= displayBooks.length) return;
+      const el = e.currentTarget;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < 280) {
+        loadMoreRows();
+      }
+    },
+    [visibleCount, displayBooks.length, loadMoreRows]
+  );
+
+  useEffect(() => {
+    const sentinel = loadMoreRowRef.current;
+    const root = scrollContainerRef.current;
+    if (!sentinel || !root || visibleCount >= displayBooks.length || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          loadMoreRows();
+        }
+      },
+      { root, rootMargin: "220px" }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [visibleCount, displayBooks.length, loadMoreRows]);
+
+  const visibleBooks = useMemo(
+    () => (displayBooks.length <= visibleCount ? displayBooks : displayBooks.slice(0, visibleCount)),
+    [displayBooks, visibleCount]
+  );
+  const hasMoreRows = visibleBooks.length < displayBooks.length;
+
   return (
-    <div className="flex-1 min-h-0 rounded-xl border border-[var(--otzar-border-muted)] overflow-auto bg-[var(--otzar-bg)]">
+    <div
+      ref={scrollContainerRef}
+      onScroll={handleContainerScroll}
+      className="flex-1 min-h-0 rounded-xl border border-[var(--otzar-border-muted)] overflow-auto bg-[var(--otzar-bg)]"
+    >
       <table className="w-full text-sm text-right border-collapse">
         <thead className="sticky top-0 z-10 bg-[var(--otzar-surface-alt)] border-b border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)] text-xs shadow-[0_1px_0_var(--otzar-border-muted)]">
           <tr>
@@ -133,7 +193,8 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = ({
               </td>
             </tr>
           ) : (
-            displayBooks.map((b, idx) => {
+            <>
+              {visibleBooks.map((b, idx) => {
               const isChecked = selectedSet.has(b.barcode);
               const sameSet = b.set_name ? booksBySetMap.get(b.set_name.trim()) : undefined;
               const displayParts = formatBookDisplayParts(b, sameSet, bookDisplayLayout, { mode: "desktop" });
@@ -298,10 +359,26 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = ({
                   </td>
                 </tr>
               );
-            })
+            })}
+              {hasMoreRows && (
+                <tr ref={loadMoreRowRef} className="bg-[var(--otzar-surface-alt)]/60">
+                  <td colSpan={isAdmin ? 7 : 6} className="py-3 px-4 text-center">
+                    <button
+                      type="button"
+                      onClick={loadMoreRows}
+                      className="inline-flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs font-semibold border border-[var(--otzar-border)] bg-[var(--otzar-bg)] text-[var(--otzar-accent)] hover:bg-[var(--otzar-surface)] cursor-pointer tabular-nums"
+                    >
+                      <span>
+                        טען עוד {Math.min(RESULTS_BATCH_SIZE, displayBooks.length - visibleBooks.length)} תוצאות (מציג {visibleBooks.length} מתוך {displayBooks.length})
+                      </span>
+                    </button>
+                  </td>
+                </tr>
+              )}
+            </>
           )}
         </tbody>
       </table>
     </div>
   );
-};
+});

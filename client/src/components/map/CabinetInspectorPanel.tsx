@@ -50,6 +50,8 @@ interface CabinetInspectorPanelProps {
   editingDistFieldRef: React.MutableRefObject<keyof DistInputsState | null>;
   commitDistanceInput: (field: keyof DistInputsState) => void;
   updateSelectedField: (patch: Partial<CabinetRow>) => void;
+  updateCabinetFieldById: (id: number, patch: Partial<CabinetRow>) => void;
+  flushInspectorTextRef?: React.MutableRefObject<(() => { id: number; patch: Partial<CabinetRow> } | null) | null>;
   dupCopyBooks: boolean;
   setDupCopyBooks: (v: boolean) => void;
   duplicatingCab: boolean;
@@ -70,7 +72,7 @@ interface CabinetInspectorPanelProps {
   t: StringsTranslateFn;
 }
 
-export const CabinetInspectorPanel: React.FC<CabinetInspectorPanelProps> = ({
+export const CabinetInspectorPanel: React.FC<CabinetInspectorPanelProps> = React.memo(({
   selectedCab,
   selectedPosLocked,
   selectedDimLocked,
@@ -101,6 +103,8 @@ export const CabinetInspectorPanel: React.FC<CabinetInspectorPanelProps> = ({
   editingDistFieldRef,
   commitDistanceInput,
   updateSelectedField,
+  updateCabinetFieldById,
+  flushInspectorTextRef,
   dupCopyBooks,
   setDupCopyBooks,
   duplicatingCab,
@@ -120,6 +124,104 @@ export const CabinetInspectorPanel: React.FC<CabinetInspectorPanelProps> = ({
   handleDeleteCabinet,
   t,
 }) => {
+  const [cabCodeInput, setCabCodeInput] = React.useState(selectedCab?.code ?? "");
+  const [cabSubjectInput, setCabSubjectInput] = React.useState(selectedCab?.main_subject ?? "");
+  const editingCodeRef = React.useRef(false);
+  const editingSubjectRef = React.useRef(false);
+  const pendingTextRef = React.useRef<{
+    id: number;
+    code: string;
+    origCode: string;
+    subject: string;
+    origSubject: string;
+  } | null>(
+    selectedCab
+      ? {
+          id: selectedCab.id,
+          code: selectedCab.code,
+          origCode: selectedCab.code,
+          subject: selectedCab.main_subject,
+          origSubject: selectedCab.main_subject,
+        }
+      : null
+  );
+  const prevCabIdRef = React.useRef<number | null>(selectedCab?.id ?? null);
+
+  React.useEffect(() => {
+    const prevId = prevCabIdRef.current;
+    const nextId = selectedCab?.id ?? null;
+    if (prevId !== null && prevId !== nextId && pendingTextRef.current && pendingTextRef.current.id === prevId) {
+      const p = pendingTextRef.current;
+      const diff: Partial<CabinetRow> = {};
+      if (p.code !== p.origCode) diff.code = p.code;
+      if (p.subject !== p.origSubject) diff.main_subject = p.subject;
+      if (Object.keys(diff).length > 0) {
+        updateCabinetFieldById(prevId, diff);
+      }
+      editingCodeRef.current = false;
+      editingSubjectRef.current = false;
+    }
+    prevCabIdRef.current = nextId;
+
+    if (!selectedCab) {
+      pendingTextRef.current = null;
+      setCabCodeInput("");
+      setCabSubjectInput("");
+      return;
+    }
+
+    if (prevId !== selectedCab.id) {
+      pendingTextRef.current = {
+        id: selectedCab.id,
+        code: selectedCab.code,
+        origCode: selectedCab.code,
+        subject: selectedCab.main_subject,
+        origSubject: selectedCab.main_subject,
+      };
+      setCabCodeInput(selectedCab.code);
+      setCabSubjectInput(selectedCab.main_subject);
+    } else {
+      if (!editingCodeRef.current) {
+        setCabCodeInput(selectedCab.code);
+        if (pendingTextRef.current) {
+          pendingTextRef.current.code = selectedCab.code;
+          pendingTextRef.current.origCode = selectedCab.code;
+        }
+      } else if (pendingTextRef.current) {
+        pendingTextRef.current.origCode = selectedCab.code;
+      }
+      if (!editingSubjectRef.current) {
+        setCabSubjectInput(selectedCab.main_subject);
+        if (pendingTextRef.current) {
+          pendingTextRef.current.subject = selectedCab.main_subject;
+          pendingTextRef.current.origSubject = selectedCab.main_subject;
+        }
+      } else if (pendingTextRef.current) {
+        pendingTextRef.current.origSubject = selectedCab.main_subject;
+      }
+    }
+  }, [selectedCab?.id, selectedCab?.code, selectedCab?.main_subject, updateCabinetFieldById]);
+
+  React.useEffect(() => {
+    if (!flushInspectorTextRef) return;
+    flushInspectorTextRef.current = () => {
+      const p = pendingTextRef.current;
+      if (!p) return null;
+      const diff: Partial<CabinetRow> = {};
+      if (p.code !== p.origCode) diff.code = p.code;
+      if (p.subject !== p.origSubject) diff.main_subject = p.subject;
+      editingCodeRef.current = false;
+      editingSubjectRef.current = false;
+      if (Object.keys(diff).length === 0) return null;
+      p.origCode = p.code;
+      p.origSubject = p.subject;
+      return { id: p.id, patch: diff };
+    };
+    return () => {
+      flushInspectorTextRef.current = null;
+    };
+  }, [flushInspectorTextRef]);
+
   return (
     <div className="space-y-4">
       <div className="p-4 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] space-y-4">
@@ -136,8 +238,39 @@ export const CabinetInspectorPanel: React.FC<CabinetInspectorPanelProps> = ({
               <input
                 id="map-sel-cab-code"
                 type="text"
-                value={selectedCab.code}
-                onChange={(e) => updateSelectedField({ code: e.target.value })}
+                value={cabCodeInput}
+                onFocus={() => {
+                  editingCodeRef.current = true;
+                }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCabCodeInput(val);
+                  if (pendingTextRef.current && selectedCab && pendingTextRef.current.id === selectedCab.id) {
+                    pendingTextRef.current.code = val;
+                  }
+                }}
+                onBlur={() => {
+                  editingCodeRef.current = false;
+                  if (selectedCab && cabCodeInput !== selectedCab.code) {
+                    if (pendingTextRef.current && pendingTextRef.current.id === selectedCab.id) {
+                      pendingTextRef.current.origCode = cabCodeInput;
+                    }
+                    updateCabinetFieldById(selectedCab.id, { code: cabCodeInput });
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && selectedCab) {
+                    e.preventDefault();
+                    editingCodeRef.current = false;
+                    if (cabCodeInput !== selectedCab.code) {
+                      if (pendingTextRef.current && pendingTextRef.current.id === selectedCab.id) {
+                        pendingTextRef.current.origCode = cabCodeInput;
+                      }
+                      updateCabinetFieldById(selectedCab.id, { code: cabCodeInput });
+                    }
+                    e.currentTarget.blur();
+                  }
+                }}
                 className="w-full px-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
               />
             </div>
@@ -146,8 +279,39 @@ export const CabinetInspectorPanel: React.FC<CabinetInspectorPanelProps> = ({
               <input
                 id="map-sel-cab-subject"
                 type="text"
-                value={selectedCab.main_subject}
-                onChange={(e) => updateSelectedField({ main_subject: e.target.value })}
+                value={cabSubjectInput}
+                onFocus={() => {
+                  editingSubjectRef.current = true;
+                }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCabSubjectInput(val);
+                  if (pendingTextRef.current && selectedCab && pendingTextRef.current.id === selectedCab.id) {
+                    pendingTextRef.current.subject = val;
+                  }
+                }}
+                onBlur={() => {
+                  editingSubjectRef.current = false;
+                  if (selectedCab && cabSubjectInput !== selectedCab.main_subject) {
+                    if (pendingTextRef.current && pendingTextRef.current.id === selectedCab.id) {
+                      pendingTextRef.current.origSubject = cabSubjectInput;
+                    }
+                    updateCabinetFieldById(selectedCab.id, { main_subject: cabSubjectInput });
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && selectedCab) {
+                    e.preventDefault();
+                    editingSubjectRef.current = false;
+                    if (cabSubjectInput !== selectedCab.main_subject) {
+                      if (pendingTextRef.current && pendingTextRef.current.id === selectedCab.id) {
+                        pendingTextRef.current.origSubject = cabSubjectInput;
+                      }
+                      updateCabinetFieldById(selectedCab.id, { main_subject: cabSubjectInput });
+                    }
+                    e.currentTarget.blur();
+                  }
+                }}
                 className="w-full px-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
               />
             </div>
@@ -599,4 +763,4 @@ export const CabinetInspectorPanel: React.FC<CabinetInspectorPanelProps> = ({
       </div>
     </div>
   );
-};
+});

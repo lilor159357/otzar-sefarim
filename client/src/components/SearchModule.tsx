@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Search,
   Plus,
@@ -160,6 +160,24 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     };
   }, []);
 
+  const activeBooksRef = useRef(books);
+  const activeCabinetsRef = useRef(cabinets);
+  const activeQueryRef = useRef(searchQuery);
+  const activeRulesRef = useRef(volumeNotationRules);
+  const activeIgnoredMissingRef = useRef(ignoredMissingKeys);
+  if (isActive) {
+    activeBooksRef.current = books;
+    activeCabinetsRef.current = cabinets;
+    activeQueryRef.current = searchQuery;
+    activeRulesRef.current = volumeNotationRules;
+    activeIgnoredMissingRef.current = ignoredMissingKeys;
+  }
+  const effBooks = activeBooksRef.current;
+  const effCabinets = activeCabinetsRef.current;
+  const effSearchQuery = activeQueryRef.current;
+  const effVolumeNotationRules = activeRulesRef.current;
+  const effIgnoredMissingKeys = activeIgnoredMissingRef.current;
+
   useEffect(() => {
     if (!isActive) return;
     fetch("/api/settings")
@@ -172,11 +190,11 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
         }
       })
       .catch(() => {});
-  }, [books, isActive]);
+  }, [effBooks, isActive]);
 
   const booksBySetMap = useMemo(() => {
     const map = new Map<string, BookRow[]>();
-    for (const b of books) {
+    for (const b of effBooks) {
       const s = (b.set_name || "").trim();
       if (!s) continue;
       const arr = map.get(s) || [];
@@ -184,18 +202,18 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
       map.set(s, arr);
     }
     return map;
-  }, [books]);
+  }, [effBooks]);
 
   const setsWithMissingSet = useMemo(() => {
     const setNamesWithGaps = new Set<string>();
     for (const [sName, list] of booksBySetMap.entries()) {
-      const slots = computeMissingSetSlots(list, sName, ignoredMissingKeys);
+      const slots = computeMissingSetSlots(list, sName, effIgnoredMissingKeys);
       if (slots.some((sl) => !sl.ignored)) {
         setNamesWithGaps.add(sName);
       }
     }
     return setNamesWithGaps;
-  }, [booksBySetMap, ignoredMissingKeys]);
+  }, [booksBySetMap, effIgnoredMissingKeys]);
 
   const cascadingState: CascadingFilterState = useMemo(
     () => ({
@@ -228,18 +246,18 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
   const facetCabinets: FacetCabinetDef[] = useMemo(
     () =>
-      cabinets.map((c) => ({
+      effCabinets.map((c) => ({
         key: String(c.id),
         code: c.code,
         mainSubject: c.main_subject,
         shelvesCount: c.shelves_count || 6,
       })),
-    [cabinets]
+    [effCabinets]
   );
 
   const facetItems: FacetBookItem<BookRow>[] = useMemo(
     () =>
-      books.map((b) => {
+      effBooks.map((b) => {
         const rawSetName = (b.set_name || "").trim();
         const authorsList = resolveBookAuthors(b);
         return {
@@ -263,7 +281,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
           aiCsvStatus: resolveBookAiCsvStatus(b),
         };
       }),
-    [books, setsWithMissingSet]
+    [effBooks, setsWithMissingSet]
   );
 
   const facets = useMemo(
@@ -375,10 +393,44 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
       sortDisplayBooks(
         facets.filteredItems.map((it) => it.raw),
         sortBy,
-        searchQuery,
-        volumeNotationRules
+        effSearchQuery,
+        effVolumeNotationRules
       ),
-    [facets.filteredItems, sortBy, searchQuery, volumeNotationRules]
+    [facets.filteredItems, sortBy, effSearchQuery, effVolumeNotationRules]
+  );
+
+  const resultsViewKey = useMemo(
+    () =>
+      [
+        effSearchQuery,
+        sortBy,
+        statusFilter,
+        categoryFilter,
+        cabinetFilter,
+        shelfFilter,
+        setTypeFilter,
+        specificSetFilter,
+        missingSetOnly ? "1" : "0",
+        authorFilter,
+        publisherFilter,
+        formatFilter,
+        aiCheckedFilter,
+      ].join("\u0000"),
+    [
+      effSearchQuery,
+      sortBy,
+      statusFilter,
+      categoryFilter,
+      cabinetFilter,
+      shelfFilter,
+      setTypeFilter,
+      specificSetFilter,
+      missingSetOnly,
+      authorFilter,
+      publisherFilter,
+      formatFilter,
+      aiCheckedFilter,
+    ]
   );
 
   const selectedBook = books.find((b) => b.barcode === selectedBarcode) || null;
@@ -415,7 +467,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     });
   }, [books]);
 
-  const toggleRowSelection = (barcode: string, index: number, shiftKey: boolean) => {
+  const toggleRowSelection = useCallback((barcode: string, index: number, shiftKey: boolean) => {
     if (shiftKey && lastClickedIndexRef.current !== null && lastClickedIndexRef.current !== index) {
       const start = Math.min(lastClickedIndexRef.current, index);
       const end = Math.max(lastClickedIndexRef.current, index);
@@ -427,12 +479,14 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
       );
     }
     lastClickedIndexRef.current = index;
-  };
+  }, [displayBooks]);
 
-  const allDisplaySelected =
-    displayBooks.length > 0 && displayBooks.every((b) => selectedSet.has(b.barcode));
+  const allDisplaySelected = useMemo(
+    () => displayBooks.length > 0 && displayBooks.every((b) => selectedSet.has(b.barcode)),
+    [displayBooks, selectedSet]
+  );
 
-  const toggleSelectAllInView = () => {
+  const toggleSelectAllInView = useCallback(() => {
     if (allDisplaySelected) {
       const displaySet = new Set(displayBooks.map((b) => b.barcode));
       setSelectedBarcodes((prev) => prev.filter((bc) => !displaySet.has(bc)));
@@ -440,7 +494,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
       const allView = displayBooks.map((b) => b.barcode);
       setSelectedBarcodes((prev) => Array.from(new Set([...prev, ...allView])));
     }
-  };
+  }, [allDisplaySelected, displayBooks]);
 
   const handleConfirmDeleteBook = async () => {
     if (!confirmDeleteBook || deletingBook) return;
@@ -561,7 +615,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     }
   };
 
-  const handleAssignOfficialBarcode = async (oldBarcode: string) => {
+  const handleAssignOfficialBarcode = useCallback(async (oldBarcode: string) => {
     setSaveNotice(null);
     setSaveError(null);
     const res = await fetch(`/api/books/${encodeURIComponent(oldBarcode)}/assign-official-barcode`, {
@@ -574,7 +628,22 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     } else {
       setSaveError(data.error || "שגיאה בהקצאת ברקוד רשמי");
     }
-  };
+  }, [onReload]);
+
+  const handleSelectBookRow = useCallback((barcode: string, editMode: boolean, cloneMode = false) => {
+    setOpenInEditMode(editMode);
+    setOpenInCloneMode(cloneMode);
+    setSelectedBarcode(barcode);
+  }, []);
+
+  const handleAssignOfficialBarcodeRow = useCallback((barcode: string) => {
+    void handleAssignOfficialBarcode(barcode);
+  }, [handleAssignOfficialBarcode]);
+
+  const handleRequestDeleteBookRow = useCallback((book: BookRow) => {
+    setDeleteBookError(null);
+    setConfirmDeleteBook(book);
+  }, []);
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter" && displayBooks.length === 1) {
@@ -865,7 +934,8 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
           <SearchResultsTable
             isAdmin={isAdmin}
             loading={loading}
-            searchQuery={searchQuery}
+            searchQuery={effSearchQuery}
+            resultsViewKey={resultsViewKey}
             displayBooks={displayBooks}
             booksBySetMap={booksBySetMap}
             bookDisplayLayout={bookDisplayLayout}
@@ -875,16 +945,9 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
             allDisplaySelected={allDisplaySelected}
             onToggleSelectAllInView={toggleSelectAllInView}
             onToggleRowSelection={toggleRowSelection}
-            onSelectBook={(barcode, editMode, cloneMode = false) => {
-              setOpenInEditMode(editMode);
-              setOpenInCloneMode(cloneMode);
-              setSelectedBarcode(barcode);
-            }}
-            onAssignOfficialBarcode={(barcode) => void handleAssignOfficialBarcode(barcode)}
-            onRequestDeleteBook={(book) => {
-              setDeleteBookError(null);
-              setConfirmDeleteBook(book);
-            }}
+            onSelectBook={handleSelectBookRow}
+            onAssignOfficialBarcode={handleAssignOfficialBarcodeRow}
+            onRequestDeleteBook={handleRequestDeleteBookRow}
           />
         </div>
       </div>

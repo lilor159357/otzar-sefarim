@@ -1,4 +1,5 @@
 import {
+  compareHebrewStrings,
   torahNaturalVolumeRank,
   torahNaturalVolumeSort,
   torahSubSeriesRank,
@@ -40,16 +41,16 @@ export function compareSetBooks(
     if (!sb) return -1;
     const subVolCmp = torahNaturalVolumeRank(sa, customRules) - torahNaturalVolumeRank(sb, customRules);
     if (subVolCmp !== 0) return subVolCmp;
-    return sa.localeCompare(sb, "he");
+    return compareHebrewStrings(sa, sb);
   }
   if (ga != null && gb == null) return -1;
   if (ga == null && gb != null) return 1;
   if (ga != null && gb != null && ga !== gb) return ga - gb;
   const volCmp = torahNaturalVolumeSort(a.volume, b.volume, customRules);
   if (volCmp !== 0) return volCmp;
-  const titleCmp = String(a.title || "").localeCompare(String(b.title || ""), "he");
+  const titleCmp = compareHebrewStrings(String(a.title || ""), String(b.title || ""));
   if (titleCmp !== 0) return titleCmp;
-  return String(a.barcode || "").localeCompare(String(b.barcode || ""), "he");
+  return compareHebrewStrings(String(a.barcode || ""), String(b.barcode || ""));
 }
 
 export interface CatalogSortableBook extends SetSortableBook {
@@ -76,7 +77,7 @@ export function compareSetBooksByVolume(
   const rb = torahNaturalVolumeRank(vb, customRules);
   if (ra !== rb) return ra - rb;
   if (va !== vb) {
-    const volTextCmp = va.localeCompare(vb, "he");
+    const volTextCmp = compareHebrewStrings(va, vb);
     if (volTextCmp !== 0) return volTextCmp;
   }
 
@@ -97,7 +98,7 @@ export function compareCatalogBooksByVolume(
   const sb = String(b.set_name || "").trim();
   const groupA = sa || String(a.title || "").trim();
   const groupB = sb || String(b.title || "").trim();
-  const grpCmp = groupA.localeCompare(groupB, "he");
+  const grpCmp = compareHebrewStrings(groupA, groupB);
   if (grpCmp !== 0) return grpCmp;
   return compareSetBooksByVolume(a, b, customRules);
 }
@@ -111,7 +112,7 @@ export function compareCatalogBooksByVolumeDesc(
   const sb = String(b.set_name || "").trim();
   const groupA = sa || String(a.title || "").trim();
   const groupB = sb || String(b.title || "").trim();
-  const grpCmp = groupA.localeCompare(groupB, "he");
+  const grpCmp = compareHebrewStrings(groupA, groupB);
   if (grpCmp !== 0) return grpCmp;
   return compareSetBooksByVolume(b, a, customRules);
 }

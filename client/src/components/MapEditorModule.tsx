@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
-import { Save, CheckCircle2, BarChart3, Sparkles, Ruler } from "lucide-react";
+import { Save, CheckCircle2, BarChart3, Sparkles, Ruler, AlertTriangle } from "lucide-react";
 import type { CabinetRow, MapEntrance, RoomDimensions, ShelvingReport } from "../types.ts";
 import { adaptCabinetsToCanvas, DEFAULT_ENTRANCE, getRoomCanvasSize, getSourceCanvasForCabinets } from "./LibraryMap2D.tsx";
 const SmartShelfOrganizerModal = lazy(() =>
@@ -40,9 +40,10 @@ interface MapEditorModuleProps {
   roomDimensions?: RoomDimensions;
   thicknessDefaults?: CabinetCapacityDefaults;
   onReload: () => Promise<void>;
+  onReloadMap?: (codeChanged: boolean) => Promise<void>;
 }
 
-export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entrance, roomDimensions, thicknessDefaults, onReload }) => {
+export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entrance, roomDimensions, thicknessDefaults, onReload, onReloadMap }) => {
   const { t } = useStrings();
   const initialRoom: RoomDimensions = {
     width_m: Number(roomDimensions?.width_m) > 0 ? Number(roomDimensions?.width_m) : 8,
@@ -69,6 +70,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
   const [distInputs, setDistInputs] = useState<DistInputsState>({ left: "", right: "", top: "", bottom: "", nLeft: "", nRight: "", nTop: "", nBottom: "" });
   const editingDistFieldRef = useRef<keyof DistInputsState | null>(null);
   const cabinetFrameRef = useRef<{ w: number; h: number }>({ w: initialTargetCanvas.canvasW, h: initialTargetCanvas.canvasH });
+  const flushInspectorTextRef = useRef<(() => { id: number; patch: Partial<CabinetRow> } | null) | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(cabinets[0]?.id ?? null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -418,12 +420,11 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
     setSnapGuides({ x: [], y: [] });
   };
 
-  const updateSelectedField = (patch: Partial<CabinetRow>) => {
-    if (!selectedCab) return;
+  const updateCabinetFieldById = React.useCallback((cabId: number, patch: Partial<CabinetRow>) => {
     setDraftCabinets((prev) => {
-      const others = prev.filter((c) => c.id !== selectedCab.id);
+      const others = prev.filter((c) => c.id !== cabId);
       return prev.map((c) => {
-        if (c.id !== selectedCab.id) return c;
+        if (c.id !== cabId) return c;
         const posLocked = isCabPositionLocked(c);
         const dimLocked = isCabDimensionsLocked(c);
         const safePatch: Partial<CabinetRow> = { ...patch };
@@ -459,6 +460,21 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
         return { ...merged, x: clamped.x, y: clamped.y };
       });
     });
+  }, [roomBounds.minX, roomBounds.maxX, roomBounds.minY, roomBounds.maxY, snapEnabled, pxPerCm, thicknessDefaults?.default_wall_thickness_cm]);
+
+  const updateSelectedField = React.useCallback((patch: Partial<CabinetRow>) => {
+    if (!selectedId) return;
+    updateCabinetFieldById(selectedId, patch);
+  }, [selectedId, updateCabinetFieldById]);
+
+  const flushPendingCabinetText = (): CabinetRow[] => {
+    const pending = flushInspectorTextRef.current?.();
+    if (!pending) return draftCabinets;
+    const updated = draftCabinets.map((c) =>
+      c.id === pending.id ? { ...c, ...pending.patch } : c
+    );
+    setDraftCabinets(updated);
+    return updated;
   };
 
   const handleResolveAllOverlaps = () => {
@@ -491,7 +507,14 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
     setError(null);
     setNotice(null);
     try {
-      const roundedCabinets = draftCabinets.map((c) => {
+      const sourceCabinets = flushPendingCabinetText();
+      const codeChanged =
+        sourceCabinets.length !== cabinets.length ||
+        sourceCabinets.some((sc) => {
+          const orig = cabinets.find((oc) => oc.id === sc.id);
+          return !orig || orig.code !== sc.code;
+        });
+      const roundedCabinets = sourceCabinets.map((c) => {
         const cl = isCabPositionLocked(c) ? { x: c.x, y: c.y } : clampRotatedCabinet(c, c.x, c.y, roomBounds);
         return {
           ...c,
@@ -524,7 +547,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
         throw new Error("שגיאה בשמירת המפה (" + cabRes.status + ")");
       }
       setNotice(t("map.saveMapSuccess"));
-      await onReload();
+      await (onReloadMap ? onReloadMap(codeChanged) : onReload());
     } catch (err: any) {
       setError(err?.message || "שגיאה בשמירה");
     } finally {
@@ -571,7 +594,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
       setNewShelves("5");
       setSelectedId(data.id);
       setNotice("הארון נוסף למפה — גרור אותו למיקום הרצוי ולחץ שמירה.");
-      await onReload();
+      await (onReloadMap ? onReloadMap(true) : onReload());
     } catch (err: any) {
       setError(err?.message || "שגיאה בהוספת ארון");
     }
@@ -582,7 +605,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
     const res = await fetch("/api/cabinets/" + id, { method: "DELETE" });
     if (res.ok) {
       setNotice("הארון הוסר מהמפה.");
-      await onReload();
+      await (onReloadMap ? onReloadMap(true) : onReload());
     }
   };
 
@@ -621,6 +644,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
 
   const handleDuplicateCabinet = async () => {
     if (!selectedCab) return;
+    flushPendingCabinetText();
     setDuplicatingCab(true);
     setError(null);
     setNotice(null);
@@ -638,7 +662,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
           ? `הארון שוכפל בהצלחה (${data.cabinet?.code}) יחד עם ${data.copiedBooksCount || 0} ספרים.`
           : `הארון שוכפל בהצלחה (${data.cabinet?.code}).`
       );
-      await onReload();
+      await (onReloadMap ? onReloadMap(true) : onReload());
       await loadShelvingReport();
     } catch (err: any) {
       setError(err?.message || "שגיאה בשכפול ארון");
@@ -649,6 +673,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
 
   const handleAddShelfToSelected = async () => {
     if (!selectedCab || isCabDimensionsLocked(selectedCab)) return;
+    flushPendingCabinetText();
     setRunningShelfAction(true);
     setError(null);
     try {
@@ -660,7 +685,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "שגיאה בהוספת מדף");
       setNotice(`נוסף מדף לארון ${selectedCab.code} (סה״כ ${data.shelves_count} מדפים).`);
-      await onReload();
+      await (onReloadMap ? onReloadMap(false) : onReload());
       await loadShelvingReport();
     } catch (err: any) {
       setError(err?.message || "שגיאה בהוספת מדף");
@@ -671,6 +696,7 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
 
   const handleRunShelfAction = async () => {
     if (!selectedCab) return;
+    flushPendingCabinetText();
     setRunningShelfAction(true);
     setError(null);
     setNotice(null);
@@ -786,15 +812,18 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
     }, 0) * 100
   ) / 100;
   const aisleFreePct = roomAreaSqm > 0 ? Math.max(0, Math.round(((roomAreaSqm - cabFootprintSqm) / roomAreaSqm) * 100)) : 0;
-  const overlappingIds = new Set<number>();
-  for (let i = 0; i < draftCabinets.length; i++) {
-    for (let j = i + 1; j < draftCabinets.length; j++) {
-      if (analyzeCabinetPairOverlap(draftCabinets[i], draftCabinets[j], mapOverlapCtx).excessArea > 0) {
-        overlappingIds.add(draftCabinets[i].id);
-        overlappingIds.add(draftCabinets[j].id);
+  const overlappingIds = React.useMemo(() => {
+    const ids = new Set<number>();
+    for (let i = 0; i < draftCabinets.length; i++) {
+      for (let j = i + 1; j < draftCabinets.length; j++) {
+        if (analyzeCabinetPairOverlap(draftCabinets[i], draftCabinets[j], mapOverlapCtx).excessArea > 0) {
+          ids.add(draftCabinets[i].id);
+          ids.add(draftCabinets[j].id);
+        }
       }
     }
-  }
+    return ids;
+  }, [draftCabinets, pxPerCm, thicknessDefaults?.default_wall_thickness_cm]);
   const sharedOverlapSeams = React.useMemo(
     () => collectSharedOverlapSeams(draftCabinets, { pxPerCm, thicknessDefaults }),
     [draftCabinets, pxPerCm, thicknessDefaults?.default_wall_thickness_cm]
@@ -851,13 +880,13 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
       </div>
 
       {notice && (
-        <div className="flex items-center gap-2 p-3 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-sm">
+        <div className="fixed bottom-4 left-4 z-40 max-w-lg shadow-lg flex items-center gap-2 p-3 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 text-sm">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{notice}</span>
         </div>
       )}
       {error && (
-        <div className="p-3 rounded-lg border border-red-300 bg-red-50 text-red-800 text-sm">{error}</div>
+        <div className="fixed bottom-4 left-4 z-40 max-w-lg shadow-lg p-3 rounded-xl border border-red-300 bg-red-50 text-red-800 text-sm">{error}</div>
       )}
 
       <MapToolbarAndAddForm
@@ -886,8 +915,6 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
         newDepthCm={newDepthCm}
         setNewDepthCm={setNewDepthCm}
         handleAddCabinet={handleAddCabinet}
-        overlappingCount={overlappingIds.size}
-        handleResolveAllOverlaps={handleResolveAllOverlaps}
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
@@ -944,6 +971,8 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
           editingDistFieldRef={editingDistFieldRef}
           commitDistanceInput={commitDistanceInput}
           updateSelectedField={updateSelectedField}
+          updateCabinetFieldById={updateCabinetFieldById}
+          flushInspectorTextRef={flushInspectorTextRef}
           dupCopyBooks={dupCopyBooks}
           setDupCopyBooks={setDupCopyBooks}
           duplicatingCab={duplicatingCab}
@@ -964,6 +993,22 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
           t={t}
         />
       </div>
+
+      {overlappingIds.size > 0 && (
+        <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-medium">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+            <span>זוהתה חפיפה בין {overlappingIds.size} ארונות במפה הקיימת. גרור ארון להפרדה או לחץ לסידור אוטומטי:</span>
+          </div>
+          <button
+            type="button"
+            onClick={handleResolveAllOverlaps}
+            className="px-3 py-1 rounded-md text-xs font-bold bg-amber-600 text-white hover:bg-amber-700 cursor-pointer"
+          >
+            הפרד חפיפות אוטומטית
+          </button>
+        </div>
+      )}
 
       {reportOpen && (
         <ShelvingReportModal

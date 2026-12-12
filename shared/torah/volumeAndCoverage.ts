@@ -2,6 +2,11 @@
 // Implementation split across focused single-responsibility modules under shared/torah/.
 
 export {
+  HEBREW_COLLATOR,
+  HEBREW_NUMERIC_COLLATOR,
+  DEFAULT_NUMERIC_COLLATOR,
+  compareHebrewStrings,
+  compareHebrewNumericStrings,
   hebrewGematriya,
   numberToHebrewGematriya,
   parseVolumeNotationRules,

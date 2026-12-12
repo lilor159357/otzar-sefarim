@@ -792,6 +792,8 @@ function hasExplicitVolumeNumberSuffix(vol: string): boolean {
   return false;
 }
 
+const sepEndReCache = new Map<string, RegExp | null>();
+
 export function isVolumeAlreadyInTitle(title: string | undefined | null, volume: string | undefined | null): boolean {
   const rawTitle = String(title || "").trim().replace(/["״]/g, '"').replace(/['׳]/g, "'");
   const rawVol = String(volume || "").trim().replace(/["״]/g, '"').replace(/['׳]/g, "'");
@@ -800,17 +802,112 @@ export function isVolumeAlreadyInTitle(title: string | undefined | null, volume:
   const normVol = normalizeCanonInput(rawVol);
   if (!normTitle || !normVol) return false;
   if (normTitle === normVol) return true;
-  const escRaw = escapeRegExpCanon(rawVol);
-  let sepEndRe: RegExp;
-  try {
-    sepEndRe = new RegExp("(?:[\\-–—·/(]|^)\\s*" + escRaw + "\\)?\\s*$");
-  } catch {
+  let sepEndRe = sepEndReCache.get(rawVol);
+  if (sepEndRe === undefined) {
+    try {
+      sepEndRe = new RegExp("(?:[\\-–—·/(]|^)\\s*" + escapeRegExpCanon(rawVol) + "\\)?\\s*$");
+    } catch {
+      sepEndRe = null;
+    }
+    if (sepEndReCache.size >= 2048) sepEndReCache.clear();
+    sepEndReCache.set(rawVol, sepEndRe);
+  }
+  if (!sepEndRe) {
     return normTitle.endsWith(" " + normVol) || rawTitle.endsWith(rawVol);
   }
   if (normVol.length <= 2) {
     return sepEndRe.test(rawTitle);
   }
   return normTitle.endsWith(" " + normVol) || sepEndRe.test(rawTitle);
+}
+
+interface SameSetMetaBook {
+  sub_series?: string;
+  volume?: string;
+  coverage_range?: string;
+  title?: string;
+  set_global_number?: number | null;
+}
+
+interface PrecomputedSetSubSeriesStats {
+  count: number;
+  distinctVolsSize: number;
+  anyCov: boolean;
+}
+
+interface PrecomputedSetDisplayMeta {
+  setHasNumberedVolumes: boolean;
+  distinctSetVolIndicesCount: number;
+  allSubsCount: number;
+  bySubSeries: Map<string, PrecomputedSetSubSeriesStats>;
+}
+
+const setDisplayMetaCache = new WeakMap<
+  readonly SameSetMetaBook[],
+  { length: number; meta: PrecomputedSetDisplayMeta }
+>();
+
+const EMPTY_SET_DISPLAY_META: PrecomputedSetDisplayMeta = {
+  setHasNumberedVolumes: false,
+  distinctSetVolIndicesCount: 0,
+  allSubsCount: 0,
+  bySubSeries: new Map(),
+};
+
+function getPrecomputedSetDisplayMeta(setBooks: readonly SameSetMetaBook[]): PrecomputedSetDisplayMeta {
+  if (setBooks.length === 0) return EMPTY_SET_DISPLAY_META;
+  const cached = setDisplayMetaCache.get(setBooks);
+  if (cached && cached.length === setBooks.length) {
+    return cached.meta;
+  }
+  let numberedCount = 0;
+  const distinctSetVolIndices = new Set<number>();
+  let allSubsCount = 0;
+  const subBuckets = new Map<string, { count: number; distinctVols: Set<string>; anyCov: boolean }>();
+
+  for (let i = 0; i < setBooks.length; i++) {
+    const b = setBooks[i];
+    if (b.set_global_number != null && Number.isFinite(Number(b.set_global_number)) && Number(b.set_global_number) > 0) {
+      numberedCount++;
+    }
+    const idx = extractVolumeNumberIndex(b.volume, null);
+    if (idx != null && idx > 0) {
+      distinctSetVolIndices.add(idx);
+    }
+    const bSub = String(b.sub_series || "").trim();
+    if (bSub) {
+      allSubsCount++;
+      let bucket = subBuckets.get(bSub);
+      if (!bucket) {
+        bucket = { count: 0, distinctVols: new Set<string>(), anyCov: false };
+        subBuckets.set(bSub, bucket);
+      }
+      bucket.count++;
+      const bVol = String(b.volume || "").trim();
+      if (bVol) bucket.distinctVols.add(bVol);
+      if (!bucket.anyCov && String(b.coverage_range || "").trim()) {
+        bucket.anyCov = true;
+      }
+    }
+  }
+
+  const bySubSeries = new Map<string, PrecomputedSetSubSeriesStats>();
+  for (const [k, bucket] of subBuckets.entries()) {
+    bySubSeries.set(k, {
+      count: bucket.count,
+      distinctVolsSize: bucket.distinctVols.size,
+      anyCov: bucket.anyCov,
+    });
+  }
+
+  const meta: PrecomputedSetDisplayMeta = {
+    setHasNumberedVolumes: numberedCount >= 2,
+    distinctSetVolIndicesCount: distinctSetVolIndices.size,
+    allSubsCount,
+    bySubSeries,
+  };
+  setDisplayMetaCache.set(setBooks, { length: setBooks.length, meta });
+  return meta;
 }
 
 export function shouldSuppressSingleVolumeLabel(
@@ -869,13 +966,8 @@ export function shouldSuppressSingleVolumeLabel(
   const globalNum = book.set_global_number != null && Number.isFinite(Number(book.set_global_number)) && Number(book.set_global_number) > 0
     ? Number(book.set_global_number)
     : null;
-  const setHasNumberedVolumes =
-    setBooks.filter((b) => b.set_global_number != null && Number(b.set_global_number) > 0).length >= 2;
-  const distinctSetVolIndices = new Set(
-    setBooks
-      .map((b) => extractVolumeNumberIndex(b.volume, null))
-      .filter((n): n is number => n != null && n > 0)
-  );
+  const setMeta = getPrecomputedSetDisplayMeta(setBooks);
+  const setHasNumberedVolumes = setMeta.setHasNumberedVolumes;
 
   if (sub) {
     const isCompoundSub = /[,/\-–—]/.test(sub);
@@ -883,15 +975,13 @@ export function shouldSuppressSingleVolumeLabel(
       hasExplicitNum &&
       (isCompoundSub ||
         (globalNum != null && setHasNumberedVolumes) ||
-        distinctSetVolIndices.size >= 2)
+        setMeta.distinctSetVolIndicesCount >= 2)
     ) {
       return false;
     }
-    const siblings = setBooks.filter((b) => String(b.sub_series || "").trim() === sub);
-    if (siblings.length <= 1) return true;
-    const distinctVols = new Set(siblings.map((b) => String(b.volume || "").trim()).filter(Boolean));
-    const anyCov = siblings.some((b) => Boolean(String(b.coverage_range || "").trim()));
-    if (distinctVols.size <= 1 && !anyCov) return true;
+    const subStats = setMeta.bySubSeries.get(sub);
+    if (!subStats || subStats.count <= 1) return true;
+    if (subStats.distinctVolsSize <= 1 && !subStats.anyCov) return true;
     return false;
   }
 
@@ -904,11 +994,10 @@ export function shouldSuppressSingleVolumeLabel(
   }
 
   if (setBooks.length > 0) {
-    if (hasExplicitNum && ((globalNum != null && setHasNumberedVolumes) || distinctSetVolIndices.size >= 2)) {
+    if (hasExplicitNum && ((globalNum != null && setHasNumberedVolumes) || setMeta.distinctSetVolIndicesCount >= 2)) {
       return false;
     }
-    const allSubs = setBooks.map((b) => String(b.sub_series || "").trim()).filter(Boolean);
-    if (allSubs.length >= 2 && !hasExplicitNum) {
+    if (setMeta.allSubsCount >= 2 && !hasExplicitNum) {
       return true;
     }
   }

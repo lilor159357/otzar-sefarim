@@ -1,5 +1,6 @@
 import type { BookRow, VolumeNotationRule } from "../types.ts";
 import {
+  compareHebrewStrings,
   hebrewGematriya,
   numberToHebrewGematriya,
   torahNaturalVolumeRank,
@@ -202,7 +203,7 @@ export function compareCatalogBooks(
   const sb = String(b.set_name || "").trim();
   const groupA = sa || String(a.title || "").trim();
   const groupB = sb || String(b.title || "").trim();
-  const grpCmp = groupA.localeCompare(groupB, "he");
+  const grpCmp = compareHebrewStrings(groupA, groupB);
   if (grpCmp !== 0) return grpCmp;
   return compareSetBooks(a, b, customRules);
 }
@@ -363,7 +364,7 @@ export function groupSetBySubSeries(
     if (a.subSeriesLabel && !b.subSeriesLabel) return -1;
     const subVolCmp = torahNaturalVolumeRank(a.subSeriesLabel, customRules) - torahNaturalVolumeRank(b.subSeriesLabel, customRules);
     if (subVolCmp !== 0) return subVolCmp;
-    return a.subSeriesLabel.localeCompare(b.subSeriesLabel, "he");
+    return compareHebrewStrings(a.subSeriesLabel, b.subSeriesLabel);
   });
   return sections;
 }
