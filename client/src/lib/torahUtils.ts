@@ -3,6 +3,8 @@ import {
   compareHebrewStrings,
   hebrewGematriya,
   numberToHebrewGematriya,
+  formatHebrewGlobalNumber,
+  parseGlobalNumberInput,
   torahNaturalVolumeRank,
   torahNaturalVolumeSort,
   torahSubSeriesRank,
@@ -100,6 +102,8 @@ import {
 export {
   hebrewGematriya,
   numberToHebrewGematriya,
+  formatHebrewGlobalNumber,
+  parseGlobalNumberInput,
   torahNaturalVolumeRank,
   torahNaturalVolumeSort,
   torahSubSeriesRank,

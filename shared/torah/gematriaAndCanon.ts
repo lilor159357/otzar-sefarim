@@ -39,6 +39,52 @@ export function numberToHebrewGematriya(num: number): string {
   return hundreds[h] + tens[t] + ones[o];
 }
 
+export function formatHebrewGlobalNumber(num: number | null | undefined): string {
+  if (num == null) return "";
+  const n = Math.round(Number(num));
+  if (!Number.isFinite(n) || n <= 0) return "";
+  if (n > 999) return String(n);
+  const letters = numberToHebrewGematriya(n);
+  if (!letters) return String(n);
+  if (letters.length === 1) return `${letters}׳`;
+  return `${letters.slice(0, -1)}״${letters.slice(-1)}`;
+}
+
+function normalizeFinalHebrewLetters(letters: string): string {
+  return letters
+    .replace(/ך/g, "כ")
+    .replace(/ם/g, "מ")
+    .replace(/ן/g, "נ")
+    .replace(/ף/g, "פ")
+    .replace(/ץ/g, "צ");
+}
+
+export function parseGlobalNumberInput(raw: string | number | null | undefined): number | null {
+  if (raw == null) return null;
+  if (typeof raw === "number") {
+    const n = Math.round(raw);
+    return Number.isFinite(n) && n > 0 && n <= 999 ? n : null;
+  }
+  let s = String(raw).trim();
+  if (!s) return null;
+  s = s.replace(/^(?:כרך|חלק|מספר|מס[׳']?)\s+/i, "").replace(/^#+/, "").trim();
+  if (!s || /\s/.test(s)) return null;
+  if (/^\d{1,4}$/.test(s)) {
+    const n = Number(s);
+    return Number.isFinite(n) && n > 0 && n <= 999 ? Math.round(n) : null;
+  }
+  const letters = normalizeFinalHebrewLetters(s.replace(/["'״׳]/g, ""));
+  if (!/^[א-ת]{1,4}$/.test(letters)) return null;
+  const val = hebrewGematriya(letters);
+  if (val <= 0 || val > 999) return null;
+  const canonical = numberToHebrewGematriya(val);
+  if (letters === canonical) return val;
+  const rem = val % 100;
+  if (rem === 15 && canonical.endsWith("טו") && letters === canonical.slice(0, -2) + "יה") return val;
+  if (rem === 16 && canonical.endsWith("טז") && letters === canonical.slice(0, -2) + "יו") return val;
+  return null;
+}
+
 export function parseVolumeNotationRules(raw: unknown): VolumeNotationRule[] {
   let list: unknown[] = [];
   if (Array.isArray(raw)) {

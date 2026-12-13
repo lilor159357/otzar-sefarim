@@ -10,10 +10,12 @@ import {
   resolveShelfVolumeCopiesCount,
 } from "../../../../shared/torah/relayCopies.ts";
 import {
+  formatHebrewGlobalNumber,
   joinAuthorsDisplay,
   normalizeAuthorsList,
   normalizeCategoriesList,
   normalizeTitlesList,
+  parseGlobalNumberInput,
 } from "../../lib/torahUtils.ts";
 import type { CatalogSubTab, RevExistingSetInfo, RevVolumeRow } from "./catalogTypes.ts";
 
@@ -196,7 +198,7 @@ export function useAiReviewQueue({
     }
     setRevVolume(ex?.volume || "");
     setRevSubSeries(ex?.sub_series || "");
-    setRevSetGlobalNumber(ex?.set_global_number != null ? String(ex.set_global_number) : "");
+    setRevSetGlobalNumber(formatHebrewGlobalNumber(ex?.set_global_number));
     setRevCoverageRange(ex?.coverage_range || "");
     setShelfScanSortMode("scan");
     const rawVols =
@@ -215,6 +217,7 @@ export function useAiReviewQueue({
                   volume: String(v.volume || ""),
                   sub_series: v.sub_series ? String(v.sub_series) : "",
                   set_global_number: v.set_global_number ?? null,
+                  notes: v.notes ? String(v.notes) : "",
                 },
                 { setName: ex?.set_name, baseTitle: exTitles[0] || ex?.title || "" }
               );
@@ -227,7 +230,7 @@ export function useAiReviewQueue({
                 format_size: (v as any).format_size ? String((v as any).format_size) : "",
                 pub_year: (v as any).pub_year ? String((v as any).pub_year) : "",
                 copiesCount: resolveShelfVolumeCopiesCount(v.copiesCount, ex as any),
-                notes: v.notes ? String(v.notes) : "",
+                notes: cleaned.notes ? String(cleaned.notes) : "",
               };
             })
           : [{ title: "", volume: ex?.volume || "", copiesCount: resolveReviewCopiesCount(ex as any), notes: "" }]
@@ -424,7 +427,7 @@ export function useAiReviewQueue({
           titles: normalizeTitlesList(revTitles.length > 0 && revTitles[0].trim() ? revTitles : [effectiveTitle]),
           set_name: revSetName.trim(),
           sub_series: revSubSeries.trim() || null,
-          set_global_number: revSetGlobalNumber.trim() ? Number(revSetGlobalNumber) : null,
+          set_global_number: isBatchShelfSet ? null : parseGlobalNumberInput(revSetGlobalNumber),
           coverage_range: revCoverageRange.trim() || null,
           authors: normalizeAuthorsList(revAuthors),
           author: joinAuthorsDisplay(revAuthors),

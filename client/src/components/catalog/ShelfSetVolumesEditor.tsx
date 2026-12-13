@@ -9,7 +9,12 @@ import {
   Trash2,
 } from "lucide-react";
 import type { VolumeNotationRule } from "../../types.ts";
-import { compareSetBooks, suggestNextVolume } from "../../lib/torahUtils.ts";
+import {
+  compareSetBooks,
+  formatHebrewGlobalNumber,
+  parseGlobalNumberInput,
+  suggestNextVolume,
+} from "../../lib/torahUtils.ts";
 import { useStrings } from "../../lib/stringsContext.tsx";
 import { isShelfSetRowTitleRedundant } from "../../../../shared/torah/shelfSetRows.ts";
 import type { RevVolumeRow } from "./catalogTypes.ts";
@@ -28,7 +33,59 @@ interface ShelfSetVolumesEditorProps {
 }
 
 const SHELF_ROW_GRID_COLS =
-  "grid grid-cols-[44px_62px_minmax(100px,1.2fr)_minmax(115px,1.25fr)_54px_minmax(100px,1.15fr)_60px] gap-1.5 items-center";
+  "grid grid-cols-[40px_48px_minmax(0,1.05fr)_minmax(0,1.15fr)_46px_minmax(0,1.05fr)_54px] gap-1 items-center";
+
+interface GlobalNumberCellInputProps {
+  value: number | null | undefined;
+  onCommit: (next: number | null) => void;
+  title: string;
+}
+
+const GlobalNumberCellInput: React.FC<GlobalNumberCellInputProps> = ({
+  value,
+  onCommit,
+  title,
+}) => {
+  const [draft, setDraft] = React.useState<string | null>(null);
+  const formatted = formatHebrewGlobalNumber(value);
+  const displayValue = draft !== null ? draft : formatted;
+
+  return (
+    <input
+      type="text"
+      value={displayValue}
+      onFocus={() => setDraft(formatted)}
+      onChange={(e) => {
+        const nextDraft = e.target.value;
+        setDraft(nextDraft);
+        if (!nextDraft.trim()) {
+          onCommit(null);
+          return;
+        }
+        const parsed = parseGlobalNumberInput(nextDraft);
+        if (parsed != null) {
+          onCommit(parsed);
+        }
+      }}
+      onBlur={() => {
+        if (draft !== null) {
+          const parsed = parseGlobalNumberInput(draft);
+          onCommit(parsed);
+          setDraft(null);
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.currentTarget.blur();
+        }
+      }}
+      placeholder="—"
+      title={title}
+      className="w-full min-w-0 px-1 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs text-center font-medium"
+    />
+  );
+};
 
 export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
   revVolumes,
@@ -191,17 +248,16 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
         </div>
       </div>
 
-      <div className="overflow-x-auto">
-        <div className="min-w-[565px] space-y-1">
-          <div className={`${SHELF_ROW_GRID_COLS} px-1.5 pb-1 text-[11px] font-semibold text-[var(--otzar-text-muted)]`}>
-            <span className="text-center">{t("catalog.shelfSetColOrder")}</span>
-            <span className="text-center">{t("catalog.shelfSetColGlobalNumber")}</span>
-            <span>{t("catalog.shelfSetColSubSeries")}</span>
-            <span>{t("catalog.shelfSetColVolume")}</span>
-            <span className="text-center">{t("catalog.shelfSetColCopies")}</span>
-            <span>{t("catalog.shelfSetColCoverage")}</span>
-            <span className="text-center">{t("catalog.shelfSetColActions")}</span>
-          </div>
+      <div className="space-y-1">
+        <div className={`${SHELF_ROW_GRID_COLS} px-1.5 pb-1 text-[11px] font-semibold text-[var(--otzar-text-muted)]`}>
+          <span className="text-center truncate">{t("catalog.shelfSetColOrder")}</span>
+          <span className="text-center truncate">{t("catalog.shelfSetColGlobalNumber")}</span>
+          <span className="truncate">{t("catalog.shelfSetColSubSeries")}</span>
+          <span className="truncate">{t("catalog.shelfSetColVolume")}</span>
+          <span className="text-center truncate">{t("catalog.shelfSetColCopies")}</span>
+          <span className="truncate">{t("catalog.shelfSetColCoverage")}</span>
+          <span className="text-center truncate">{t("catalog.shelfSetColActions")}</span>
+        </div>
 
           <div className="space-y-1 max-h-[460px] overflow-y-auto pl-0.5">
             {revVolumes.map((row, idx) => {
@@ -234,25 +290,14 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
                       </button>
                     </div>
 
-                    <input
-                      type="number"
-                      min={1}
-                      max={999}
-                      value={row.set_global_number != null && row.set_global_number > 0 ? row.set_global_number : ""}
-                      onChange={(e) => {
-                        const raw = e.target.value.trim();
-                        const parsed = raw ? Math.round(Number(raw)) : null;
-                        setRevVolumes((prev) =>
-                          prev.map((r, i) =>
-                            i === idx
-                              ? { ...r, set_global_number: parsed && Number.isFinite(parsed) && parsed > 0 ? parsed : null }
-                              : r
-                          )
-                        );
-                      }}
-                      placeholder="—"
+                    <GlobalNumberCellInput
+                      value={row.set_global_number}
                       title={t("catalog.setGlobalNumberLabel")}
-                      className="w-full px-1.5 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs text-center tabular-nums"
+                      onCommit={(nextGn) =>
+                        setRevVolumes((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, set_global_number: nextGn } : r))
+                        )
+                      }
                     />
 
                     <input
@@ -264,7 +309,7 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
                         )
                       }
                       placeholder="תת-סדרה / מסכת"
-                      className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs"
+                      className="w-full min-w-0 px-1.5 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs"
                     />
 
                     <input
@@ -276,7 +321,7 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
                         )
                       }
                       placeholder="חלק א׳ / כרך ג׳"
-                      className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs font-bold"
+                      className="w-full min-w-0 px-1.5 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs font-bold"
                     />
 
                     <input
@@ -292,7 +337,7 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
                         )
                       }
                       title="כמות עותקים"
-                      className="w-full px-1 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs text-center tabular-nums font-bold"
+                      className="w-full min-w-0 px-0.5 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs text-center tabular-nums font-bold"
                     />
 
                     <input
@@ -304,7 +349,7 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
                         )
                       }
                       placeholder="טווח סימנים / דפים"
-                      className="w-full px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs"
+                      className="w-full min-w-0 px-1.5 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs"
                     />
 
                     <div className="flex items-center justify-center gap-0.5">
@@ -362,7 +407,6 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
                 </div>
               );
             })}
-          </div>
         </div>
       </div>
     </div>

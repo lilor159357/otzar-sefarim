@@ -16,6 +16,58 @@ function cleanStr(val: unknown): string {
   return String(val ?? "").replace(/\s+/g, " ").trim();
 }
 
+const UNREADABLE_VOLUME_TOKENS_RE =
+  /^(?:[?\-–—_.]+|unknown|unreadable|missing|illegible|n\/?a|none|null)$/i;
+
+const UNREADABLE_VOLUME_PHRASE_RE =
+  /^(?:(?:כרך|חלק|ספר|שדרה|השדרה)\s+)?(?:לא\s+ידוע[ה]?|לא\s+ברור[ה]?|לא\s+קריא[ה]?|בלתי\s+קריא[ה]?|לא\s+מזוהה|בלתי\s+מזוהה|מטושטש[ת]?|חסר[ה]?|קרוע[ה]?|קרוע[ה]?\s+וחסר[ה]?|חסר[ה]?\s+וקרוע[ה]?|פגומ[ה]?|אינ[הו]\s+קריא[ה]?|לא\s+ניתן\s+לקריאה)$/;
+
+const UNREADABLE_SPINE_ISSUE_RE =
+  /(?:לא\s+ידוע[ה]?|לא\s+ברור[ה]?|לא\s+קריא[ה]?|בלתי\s+קריא[ה]?|מטושטש[ת]?|שדרה\s+קרועה|השדרה\s+קרועה|שדרה\s+חסרה|השדרה\s+חסרה|קרועה\s+וחסרה|חסרה\s+וקרועה|אין\s+כיתוב|ללא\s+כיתוב|ללא\s+מספור|ללא\s+מספר|בלי\s+מספור|חסר\s+כיתוב|חסר\s+מספור)/;
+
+const PHYSICAL_ISSUE_HINT_RE =
+  /(?:קרוע|חסר|מטושטש|פגומ|מחוק|שחוק|שדרה|אין\s+כיתוב|ללא\s+כיתוב|ללא\s+מספור|ללא\s+מספר|בלי\s+מספור|אינה\s+קריאה|בלתי\s+קריא|לא\s+קריא|לא\s+ברור)/;
+
+export function extractUnreadableVolumeNote(rawValue: unknown): {
+  isUnreadable: boolean;
+  suggestedNote: string;
+} {
+  const raw = cleanStr(rawValue);
+  if (!raw) return { isUnreadable: false, suggestedNote: "" };
+  const stripped = cleanStr(
+    raw
+      .replace(/[()[\]{}]/g, " ")
+      .replace(/["'״׳]/g, "")
+      .replace(/[?!.]+$/g, "")
+  );
+  const compactPunct = raw.replace(/\s+/g, "");
+  const isMatch =
+    UNREADABLE_VOLUME_TOKENS_RE.test(compactPunct) ||
+    UNREADABLE_VOLUME_TOKENS_RE.test(stripped) ||
+    UNREADABLE_VOLUME_PHRASE_RE.test(stripped) ||
+    UNREADABLE_SPINE_ISSUE_RE.test(stripped);
+  if (!isMatch) {
+    return { isUnreadable: false, suggestedNote: "" };
+  }
+  const hasDescriptivePhysicalDetail = PHYSICAL_ISSUE_HINT_RE.test(raw);
+  return {
+    isUnreadable: true,
+    suggestedNote: hasDescriptivePhysicalDetail ? raw : "השדרה אינה קריאה / חסרה",
+  };
+}
+
+function mergeUnreadableNote(existingNotes: string, candidateNote: string): string {
+  const cur = cleanStr(existingNotes);
+  const cand = cleanStr(candidateNote);
+  if (!cand) return cur;
+  if (!cur) return cand;
+  if (cur.includes(cand)) return cur;
+  if (cand === "השדרה אינה קריאה / חסרה" && PHYSICAL_ISSUE_HINT_RE.test(cur)) {
+    return cur;
+  }
+  return `${cur} · ${cand}`;
+}
+
 function canonEq(a: unknown, b: unknown): boolean {
   const ca = normalizeCanonInput(cleanStr(a)).toLowerCase();
   const cb = normalizeCanonInput(cleanStr(b)).toLowerCase();
@@ -68,16 +120,29 @@ export function normalizeShelfSetVolumeRow<T extends ShelfSetVolumeInput>(
 ): T {
   const subSeries = cleanStr(row.sub_series);
   const rawVol = cleanStr(row.volume);
-  const cleanedVolume = stripLeadingSubSeriesFromVolume(rawVol, subSeries);
-  const rawTitle = cleanStr(row.title);
-  const cleanedTitle = isShelfSetRowTitleRedundant(rawTitle, {
-    subSeries,
-    setName: context?.setName,
-    baseTitle: context?.baseTitle,
-    volume: cleanedVolume || rawVol,
-  })
+  let nextNotes = cleanStr(row.notes);
+  const volIssue = extractUnreadableVolumeNote(rawVol);
+  const cleanedVolume = volIssue.isUnreadable
     ? ""
-    : rawTitle;
+    : stripLeadingSubSeriesFromVolume(rawVol, subSeries);
+  if (volIssue.isUnreadable) {
+    nextNotes = mergeUnreadableNote(nextNotes, volIssue.suggestedNote);
+  }
+  const rawTitle = cleanStr(row.title);
+  const titleIssue = extractUnreadableVolumeNote(rawTitle);
+  if (titleIssue.isUnreadable) {
+    nextNotes = mergeUnreadableNote(nextNotes, titleIssue.suggestedNote);
+  }
+  const cleanedTitle =
+    titleIssue.isUnreadable ||
+    isShelfSetRowTitleRedundant(rawTitle, {
+      subSeries,
+      setName: context?.setName,
+      baseTitle: context?.baseTitle,
+      volume: cleanedVolume || rawVol,
+    })
+      ? ""
+      : rawTitle;
   const gnRaw = row.set_global_number != null && row.set_global_number !== ("" as any) ? Number(row.set_global_number) : Number.NaN;
   const cleanedGlobalNum = Number.isFinite(gnRaw) && gnRaw > 0 ? Math.round(gnRaw) : null;
 
@@ -87,6 +152,7 @@ export function normalizeShelfSetVolumeRow<T extends ShelfSetVolumeInput>(
     sub_series: subSeries,
     volume: cleanedVolume,
     set_global_number: cleanedGlobalNum,
+    notes: nextNotes,
   };
 }
 
@@ -146,18 +212,31 @@ export function resolveShelfSetBookTitle(params: {
   const setName = cleanStr(params.setName);
   const baseTitle = cleanStr(params.baseTitle);
   const subSeries = cleanStr(params.subSeries);
-  const volume = stripLeadingSubSeriesFromVolume(cleanStr(params.volume), subSeries);
-  const coverage = cleanStr(params.coverageRange);
-  const notes = cleanStr(params.notes);
-
-  const rowTitle = isShelfSetRowTitleRedundant(rawRowTitle, {
-    subSeries,
-    setName,
-    baseTitle,
-    volume,
-  })
+  const rawVolume = cleanStr(params.volume);
+  const volIssue = extractUnreadableVolumeNote(rawVolume);
+  const volume = volIssue.isUnreadable
     ? ""
-    : rawRowTitle;
+    : stripLeadingSubSeriesFromVolume(rawVolume, subSeries);
+  const coverage = cleanStr(params.coverageRange);
+  let notes = cleanStr(params.notes);
+  if (volIssue.isUnreadable) {
+    notes = mergeUnreadableNote(notes, volIssue.suggestedNote);
+  }
+  const titleIssue = extractUnreadableVolumeNote(rawRowTitle);
+  if (titleIssue.isUnreadable) {
+    notes = mergeUnreadableNote(notes, titleIssue.suggestedNote);
+  }
+
+  const rowTitle =
+    titleIssue.isUnreadable ||
+    isShelfSetRowTitleRedundant(rawRowTitle, {
+      subSeries,
+      setName,
+      baseTitle,
+      volume,
+    })
+      ? ""
+      : rawRowTitle;
 
   if (rowTitle) {
     return rowTitle;

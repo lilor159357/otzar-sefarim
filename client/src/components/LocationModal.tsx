@@ -6,6 +6,7 @@ import { STATUS_LABELS } from "../types.ts";
 import { BookAiCsvStatusBadge } from "./BookAiCsvStatusBadge.tsx";
 import {
   formatBookDisplayParts,
+  formatHebrewGlobalNumber,
   joinCategoriesDisplay,
   resolveBookAuthors,
   resolveBookCategories,
@@ -140,7 +141,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 {book.set_name ? `סט: ${book.set_name} · ` : ""}
                 {book.sub_series ? `תת-סדרה: ${book.sub_series} · ` : ""}
                 {book.coverage_range ? `כיסוי: ${book.coverage_range} · ` : ""}
-                {book.set_global_number != null ? `כרך כללי: #${book.set_global_number} · ` : ""}
+                {book.set_global_number != null && Number(book.set_global_number) > 0 ? `כרך כללי: ${formatHebrewGlobalNumber(book.set_global_number)} · ` : ""}
                 {viewAuthors.length >= 2 ? `מחברים (${viewAuthors.length}): ${viewAuthors.join(", ")}` : viewAuthors.length === 1 ? `מאת: ${viewAuthors[0]}` : "מחבר לא צוין"}
                 {book.publisher ? ` · הוצאה: ${book.publisher}` : ""}
                 {book.edition ? ` · מהדורה: ${book.edition}` : ""}

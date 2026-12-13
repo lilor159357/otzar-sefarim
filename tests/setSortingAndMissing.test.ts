@@ -6,7 +6,11 @@ import {
   compareSetBooks,
   compareSetBooksByVolume,
   computeMissingSetSlots,
+  formatBookDisplayParts,
+  formatDisplayFieldValue,
+  formatHebrewGlobalNumber,
   makeMissingVolumeIgnoreKey,
+  parseGlobalNumberInput,
 } from "../shared/torah/volumeAndCoverage.ts";
 
 describe("Torah set sorting (canonical sub-series & volume)", () => {
@@ -145,5 +149,55 @@ describe("Missing set slot & coverage anomaly detection", () => {
     ];
     const covSlots = computeMissingSetSlots(covIssueSet, "שוע");
     assert.equal(covSlots.some((s) => s.kind === "anomaly" && s.sourceBookBarcode === "302"), true);
+  });
+});
+
+describe("Hebrew global number gematria formatting & parsing", () => {
+  it("formats positive integers 1..125 into canonical Hebrew numerals with geresh/gershayim", () => {
+    assert.equal(formatHebrewGlobalNumber(1), "א׳");
+    assert.equal(formatHebrewGlobalNumber(3), "ג׳");
+    assert.equal(formatHebrewGlobalNumber(10), "י׳");
+    assert.equal(formatHebrewGlobalNumber(15), "ט״ו");
+    assert.equal(formatHebrewGlobalNumber(16), "ט״ז");
+    assert.equal(formatHebrewGlobalNumber(24), "כ״ד");
+    assert.equal(formatHebrewGlobalNumber(115), "קט״ו");
+    assert.equal(formatHebrewGlobalNumber(124), "קכ״ד");
+    assert.equal(formatHebrewGlobalNumber(0), "");
+    assert.equal(formatHebrewGlobalNumber(null), "");
+  });
+
+  it("parses both Hebrew letters and Arabic digits cleanly and rejects non-numeral words", () => {
+    assert.equal(parseGlobalNumberInput("ג"), 3);
+    assert.equal(parseGlobalNumberInput("ג׳"), 3);
+    assert.equal(parseGlobalNumberInput("כרך ג׳"), 3);
+    assert.equal(parseGlobalNumberInput("ט״ו"), 15);
+    assert.equal(parseGlobalNumberInput("טו"), 15);
+    assert.equal(parseGlobalNumberInput("ט״ז"), 16);
+    assert.equal(parseGlobalNumberInput("כ״ד"), 24);
+    assert.equal(parseGlobalNumberInput("3"), 3);
+    assert.equal(parseGlobalNumberInput("24"), 24);
+    assert.equal(parseGlobalNumberInput("#12"), 12);
+    for (let n = 1; n <= 125; n++) {
+      const formatted = formatHebrewGlobalNumber(n);
+      assert.equal(parseGlobalNumberInput(formatted), n);
+    }
+    assert.equal(parseGlobalNumberInput("לא ידוע"), null);
+    assert.equal(parseGlobalNumberInput("ידוע"), null);
+    assert.equal(parseGlobalNumberInput("מועד"), null);
+    assert.equal(parseGlobalNumberInput(""), null);
+    assert.equal(parseGlobalNumberInput("0"), null);
+  });
+
+  it("renders set_global_number in Hebrew letters in both explicit field and auto display", () => {
+    assert.equal(formatDisplayFieldValue({ set_global_number: 3 }, "set_global_number"), "כרך ג׳ בסט");
+    assert.equal(formatDisplayFieldValue({ set_global_number: 15 }, "set_global_number"), "כרך ט״ו בסט");
+    const autoParts = formatBookDisplayParts({
+      title: "משנה תורה",
+      set_name: "משנה תורה",
+      sub_series: "מועד",
+      volume: "חלק א׳",
+      set_global_number: 3,
+    });
+    assert.ok(autoParts.subtitleParts.includes("כרך ג׳ בסט"));
   });
 });

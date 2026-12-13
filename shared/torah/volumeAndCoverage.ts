@@ -9,6 +9,8 @@ export {
   compareHebrewNumericStrings,
   hebrewGematriya,
   numberToHebrewGematriya,
+  formatHebrewGlobalNumber,
+  parseGlobalNumberInput,
   parseVolumeNotationRules,
   parseRomanNumeral,
   TORAH_CANONICAL_ENTRIES,

@@ -755,6 +755,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
                     sub_series: v.sub_series ? String(v.sub_series) : "",
                     volume: String(v.volume || ""),
                     set_global_number: (v as any).set_global_number ?? null,
+                    notes: (v as any).notes ? String((v as any).notes) : "",
                   },
                   { setName: setExtracted.set_name, baseTitle: (setExtracted as any).title }
                 );
@@ -769,6 +770,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
                   set_global_number: cleaned.set_global_number ?? null,
                   volume: volLabel,
                   coverage_range: cov,
+                  notes: cleaned.notes ? String(cleaned.notes) : undefined,
                 };
               });
             }
@@ -1855,6 +1857,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               sub_series: volItem?.sub_series ?? sub_series ?? "",
               volume: volItem?.volume ? String(volItem.volume) : "",
               set_global_number: volItem?.set_global_number != null && volItem?.set_global_number !== "" ? Number(volItem.set_global_number) : parsedTopGlobalNum,
+              notes: volItem?.notes ? String(volItem.notes) : "",
             },
             { setName: cleanTopSetName, baseTitle: topBaseTitle }
           );
@@ -1866,7 +1869,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           const vPubYear = String(volItem?.pub_year ?? pub_year ?? "").trim();
           const vFormatSize = String(volItem?.format_size ?? format_size ?? "").trim();
           const vCopies = Math.max(1, Math.min(20, Number(volItem.copiesCount) || 1));
-          const vRowNotes = String(volItem?.notes || "").trim();
+          const vRowNotes = String(cleanedRow.notes || "").trim();
           const vTitle = resolveShelfSetBookTitle({
             rowTitle: vRowTitle,
             setName: cleanTopSetName,
@@ -1880,7 +1883,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             ? normalizeTitlesList([vTitle, ...resolvedApproveTitles.titles.slice(1)])
             : (vTitle ? [vTitle] : []);
           const vTitlesJson = serializeTitlesJson(vTitles);
-          const vNotes = volItem.notes ? `${notes ? notes + " | " : ""}${volItem.notes}` : notes;
+          const vNotes = vRowNotes ? `${notes ? notes + " | " : ""}${vRowNotes}` : notes;
 
           for (let c = 0; c < vCopies; c++) {
             while (db.get("SELECT barcode FROM books WHERE barcode = ?", prefix + String(nextNum))) {

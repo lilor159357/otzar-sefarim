@@ -1188,14 +1188,14 @@ export async function analyzeShelfSetImages(
                   type: Type.OBJECT,
                   properties: {
                     title: { type: Type.STRING, description: "כותרת ספר פרטנית/נושאית ייחודית בלבד — השאר ריק (\"\") אם הערך כבר מופיע ב-sub_series או ב-set_name (לעולם אל תשכפל את sub_series לתוך title)" },
-                    volume: { type: Type.STRING, description: "סימון הכרך או החלק הפנימי בלבד ללא חזרה על שם תת-הסדרה (*, **, II, א׳, ב׳, חלק א׳, כרך ג׳ וכו׳). כשמופיעים גם מספר כללי בסט וגם חלק פנימי בתת-סדרה (כגון כרך ג׳ / מועד חלק א׳), רשום כאן רק את החלק הפנימי (חלק א׳) ואת 3 ב-set_global_number" },
+                    volume: { type: Type.STRING, description: "סימון הכרך או החלק הפנימי בלבד ללא חזרה על שם תת-הסדרה (*, **, II, א׳, ב׳, חלק א׳, כרך ג׳ וכו׳). כשמופיעים גם מספר כללי בסט וגם חלק פנימי בתת-סדרה (כגון כרך ג׳ / מועד חלק א׳), רשום כאן רק את החלק הפנימי (חלק א׳) ואת 3 ב-set_global_number. אם השדרה קרועה/חסרה/בלתי קריאה — השאר מחרוזת ריקה (\"\") ואל תכתוב כאן \"לא ידוע\"!" },
                     sub_series: { type: Type.STRING, description: "תת-סדרה, סדר, מסכת או חטיבה בתוך הסט אם קיימת (למשל מועד, נשים נזיקין, מסכת שבת)" },
                     set_global_number: { type: Type.INTEGER, description: "מספר הכרך הכללי הרציף בסדרה כולה (מספר שלם 1, 2, 3... אם מופיע מספור כללי לצד תת-סדרה או בלעדיה, או 0 אם אין)" },
                     coverage_range: { type: Type.STRING, description: "טווח סימנים, דפים, פרשות או פרקים אם נראה על השדרה" },
                     format_size: { type: Type.STRING, description: "גודל/פורמט הכרך (כיס / רגיל / גדול / מוגדל)" },
                     pub_year: { type: Type.STRING, description: "שנת הוצאה אם מופיעה" },
                     copiesCount: { type: Type.INTEGER, description: "מספר העותקים של כרך זה שנראים על המדף (ברירת מחדל 1)" },
-                    notes: { type: Type.STRING, description: "הערה על הכרך במידה ויש" },
+                    notes: { type: Type.STRING, description: "הערה על הכרך במידה ויש (כאן יש לכתוב הסבר כגון \"השדרה קרועה וחסרה\" כשהכיתוב אינו קריא)" },
                   },
                   required: ["volume"],
                 },
@@ -1223,6 +1223,7 @@ export async function analyzeShelfSetImages(
         volume: String(v.volume || "").trim(),
         sub_series: v.sub_series ? String(v.sub_series).trim() : "",
         set_global_number: Number.isFinite(gn) && gn > 0 ? Math.round(gn) : null,
+        notes: v.notes ? String(v.notes).trim() : "",
       },
       { setName: resolvedSetName }
     );
@@ -1235,7 +1236,7 @@ export async function analyzeShelfSetImages(
       format_size: v.format_size ? String(v.format_size).trim() : undefined,
       pub_year: v.pub_year ? String(v.pub_year).trim() : undefined,
       copiesCount: Math.max(1, Number(v.copiesCount) || 1),
-      notes: v.notes ? String(v.notes).trim() : undefined,
+      notes: cleaned.notes ? String(cleaned.notes).trim() : undefined,
     };
   });
   const combinedSiblings = [

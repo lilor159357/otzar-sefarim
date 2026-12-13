@@ -10,8 +10,10 @@ import { CategoriesArrayInput } from "../CategoriesArrayInput.tsx";
 import type { PatternTargetField } from "../SetPatternBuilderModal.tsx";
 import {
   deriveTitleFromSetTemplate,
+  formatHebrewGlobalNumber,
   normalizeAuthorsList,
   normalizeCategoriesList,
+  parseGlobalNumberInput,
 } from "../../lib/torahUtils.ts";
 import type { CatalogSubTab, RevExistingSetInfo, RevVolumeRow } from "./catalogTypes.ts";
 import { SetSyncFieldCheckbox } from "./SetSyncFieldCheckbox.tsx";
@@ -463,18 +465,23 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
                     placeholder="למשל: אורח חיים"
                   />
                 </div>
-                <div>
-                  <label htmlFor="cat-rev-set-global-number" className="block text-xs font-medium mb-1">מספר כרך כללי בסט (אופציונלי)</label>
-                  <input
-                    id="cat-rev-set-global-number"
-                    type="number"
-                    min={1}
-                    value={revSetGlobalNumber}
-                    onChange={(e) => setRevSetGlobalNumber(e.target.value)}
-                    placeholder="למשל: 3 מתוך 50"
-                    className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
-                  />
-                </div>
+                {!activeReviewItem.is_shelf_set && (
+                  <div>
+                    <label htmlFor="cat-rev-set-global-number" className="block text-xs font-medium mb-1">מספר כרך כללי בסט (אופציונלי)</label>
+                    <input
+                      id="cat-rev-set-global-number"
+                      type="text"
+                      value={revSetGlobalNumber}
+                      onChange={(e) => setRevSetGlobalNumber(e.target.value)}
+                      onBlur={() => {
+                        const parsed = parseGlobalNumberInput(revSetGlobalNumber);
+                        setRevSetGlobalNumber(parsed ? formatHebrewGlobalNumber(parsed) : "");
+                      }}
+                      placeholder="למשל: ג׳ או 3"
+                      className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
+                    />
+                  </div>
+                )}
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <label htmlFor="cat-rev-coverage" className="block text-xs font-medium">טווח סימנים / דפים / פרקים</label>

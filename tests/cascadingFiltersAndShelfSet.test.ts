@@ -560,4 +560,53 @@ describe("Shelf-set approval & smart-meta integration with empty volumes", () =>
     assert.ok(foundSet.cabinetIds?.includes(cabId));
     assert.equal(foundSet.countsByCabinet?.[String(cabId)], 5);
   });
+
+  it("strips unreadable spine placeholders like 'לא ידוע' or 'שדרה קרועה' from volume into notes", async () => {
+    const { normalizeShelfSetVolumeRow, resolveShelfSetBookTitle } = await import("../shared/torah/shelfSetRows.ts");
+
+    const rowGeneric = normalizeShelfSetVolumeRow({
+      title: "",
+      sub_series: "נשים",
+      volume: "לא ידוע",
+      notes: "",
+    });
+    assert.equal(rowGeneric.volume, "");
+    assert.equal(rowGeneric.notes, "השדרה אינה קריאה / חסרה");
+
+    const rowWithExistingNote = normalizeShelfSetVolumeRow({
+      title: "",
+      sub_series: "נשים",
+      volume: "לא ידוע",
+      notes: "השדרה קרועה וחסרה",
+    });
+    assert.equal(rowWithExistingNote.volume, "");
+    assert.equal(rowWithExistingNote.notes, "השדרה קרועה וחסרה");
+
+    const rowPhysicalInVolume = normalizeShelfSetVolumeRow({
+      title: "",
+      sub_series: "",
+      volume: "השדרה קרועה וחסרה",
+      notes: "",
+    });
+    assert.equal(rowPhysicalInVolume.volume, "");
+    assert.equal(rowPhysicalInVolume.notes, "השדרה קרועה וחסרה");
+
+    const rowQuestionMark = normalizeShelfSetVolumeRow({
+      title: "לא ידוע",
+      sub_series: "",
+      volume: "?",
+      notes: "",
+    });
+    assert.equal(rowQuestionMark.title, "");
+    assert.equal(rowQuestionMark.volume, "");
+    assert.equal(rowQuestionMark.notes, "השדרה אינה קריאה / חסרה");
+
+    const resolvedTitle = resolveShelfSetBookTitle({
+      setName: "סט בדיקה",
+      subSeries: "",
+      volume: "לא ידוע",
+      notes: "השדרה קרועה וחסרה",
+    });
+    assert.equal(resolvedTitle, "סט בדיקה - השדרה קרועה וחסרה");
+  });
 });
