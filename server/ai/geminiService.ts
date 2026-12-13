@@ -911,7 +911,7 @@ export async function analyzeBookCoverImage(
   const systemPrompt = buildSingleBookSystemPrompt(db, buildExistingSetConsistencyPrompt(options?.existingSetContext));
 
   const baseUserPrompt =
-    "פענח את דפי הספר המצולמים וחלץ: title, titles (אם מופיעים על השער יותר מחיבור או שם ספר אחד, הפרד כל חיבור כפריט משלו במערך titles), set_name, sub_series, set_global_number, volume, coverage_range, authors (מערך של מחברים נפרדים ללא תארי סיום), publisher, pub_year, edition, category, categories (מערך של 1-3 קטגוריות רלוונטיות כשמתאים), notes, ו-5 עד 10 tags. אם שדה לא מופיע באף תמונה השאר מחרוזת ריקה (או 0 עבור set_global_number, או [] עבור מערכים).";
+    "פענח את דפי הספר המצולמים וחלץ: title, titles (אם מופיעים על השער יותר מחיבור או שם ספר אחד, הפרד כל חיבור כפריט משלו במערך titles), set_name, sub_series, set_global_number, volume, coverage_range, authors (מערך של 1–3 המחברים העיקריים בלבד של החיבור המרכזי, ללא מפרשים משניים ונושאי כלים וללא תארי סיום; מפרשים משניים יש להעביר ל-tags ול-notes), publisher, pub_year, edition, category, categories (מערך של 1-3 קטגוריות רלוונטיות כשמתאים), notes, ו-5 עד 10 tags. אם שדה לא מופיע באף תמונה השאר מחרוזת ריקה (או 0 עבור set_global_number, או [] עבור מערכים).";
   const userPrompt = options?.customPrompt?.trim()
     ? `${baseUserPrompt}\nהנחיית עריכה מיוחדת מהמשתמש: ${options.customPrompt.trim()}`
     : baseUserPrompt;
@@ -960,9 +960,9 @@ export async function analyzeBookCoverImage(
               authors: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: "רשימת שמות המחברים או המפרשים כפריטים נפרדים (יש לשמר תואר בסיסי הרב/רבי כשמתאים, ללא תארי סיום כגון זצ״ל/שליט״א וללא קידומות מנופחות כגון הרה״ג/מוהר״ר)",
+                description: "רשימת המחברים העיקריים של החיבור המרכזי בלבד (לרוב 1–3 מחברים; אין לכלול נושאי כלים, מתרגמים ומפרשים משניים מהשער — אותם יש להכניס ל-tags ול-notes). יש לשמר תואר בסיסי הרב/רבי כשמתאים, ללא תארי סיום כגון זצ״ל/שליט״א וללא קידומות מנופחות כגון הרה״ג/מוהר״ר",
               },
-              author: { type: Type.STRING, description: "שם המחבר הראשי או המפרש" },
+              author: { type: Type.STRING, description: "שם המחבר הראשי של החיבור" },
               publisher: { type: Type.STRING, description: "הוצאה לאור או מכון" },
               pub_year: { type: Type.STRING, description: "שנת הוצאה (עברי או לועזי) אם מופיעה בשער" },
               edition: { type: Type.STRING, description: "מהדורה אם מופיעה בשער" },
@@ -973,7 +973,7 @@ export async function analyzeBookCoverImage(
                 items: { type: Type.STRING },
                 description: "רשימת קטגוריות רלוונטיות באוצר הספרים (הראשית ראשונה)",
               },
-              notes: { type: Type.STRING, description: "פרטי מהדורה או מפרשים עיקריים" },
+              notes: { type: Type.STRING, description: "פרטי מהדורה ותמצית נושאי כלים/מפרשים שעל השער" },
               tags: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
@@ -1165,7 +1165,7 @@ export async function analyzeShelfSetImages(
               authors: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: "מערך שמות המחברים/המפרשים הנפרדים (פריט לכל מחבר תוך שימור הרב/רבי כשמתאים, ללא זצ״ל/שליט״א וללא קידומות מנופחות)",
+                description: "מערך המחברים העיקריים של הסט בלבד (לרוב 1–3 מחברים; אין לדחוף לכאן רשימות של נושאי כלים, מתרגמים ומפרשים משניים מהשער — אותם יש להכניס ל-tags ול-notes). יש לשמר הרב/רבי כשמתאים, ללא זצ״ל/שליט״א וללא קידומות מנופחות",
               },
               author: { type: Type.STRING, description: "שם המחבר או המפרש הראשי" },
               publisher: { type: Type.STRING, description: "הוצאה לאור או מכון" },
@@ -1177,7 +1177,7 @@ export async function analyzeShelfSetImages(
                 items: { type: Type.STRING },
                 description: "רשימת קטגוריות רלוונטיות לסט (הראשית ראשונה)",
               },
-              notes: { type: Type.STRING, description: "הערות" },
+              notes: { type: Type.STRING, description: "הערות, פרטי מהדורה ותמצית נושאי כלים/מפרשים משניים מהשער" },
               tags: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },

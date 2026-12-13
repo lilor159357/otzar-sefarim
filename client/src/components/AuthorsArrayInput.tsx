@@ -42,6 +42,7 @@ interface AuthorsArrayInputProps {
   badgeText?: string;
   onRestoreRaw?: () => void;
   rawRestorableValue?: string;
+  onMoveSecondaryToTagsNotes?: (primaryAuthor: string, secondaryAuthors: string[]) => void;
 }
 
 export const AuthorsArrayInput: React.FC<AuthorsArrayInputProps> = ({
@@ -56,9 +57,11 @@ export const AuthorsArrayInput: React.FC<AuthorsArrayInputProps> = ({
   badgeText,
   onRestoreRaw,
   rawRestorableValue,
+  onMoveSecondaryToTagsNotes,
 }) => {
   const { t } = useStrings();
   const rows = values.length > 0 ? values : [""];
+  const nonEmptyRows = rows.map((x) => x.trim()).filter(Boolean);
   const latestRowsRef = useRef<string[]>(rows);
   latestRowsRef.current = rows;
 
@@ -159,6 +162,39 @@ export const AuthorsArrayInput: React.FC<AuthorsArrayInputProps> = ({
             <span />
           )}
           {labelAction}
+        </div>
+      )}
+
+      {!disabled && nonEmptyRows.length >= 2 && (
+        <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+          {onMoveSecondaryToTagsNotes && (
+            <button
+              type="button"
+              onClick={() => {
+                const primary = nonEmptyRows[0] || "";
+                const secondary = nonEmptyRows.slice(1);
+                setAutoUnifiedRows({});
+                onChange([primary]);
+                onMoveSecondaryToTagsNotes(primary, secondary);
+              }}
+              title="השאר את המחבר הראשון בלבד והעבר את כל השאר לתגיות חיפוש ולהערות"
+              className="px-2 py-0.5 rounded-md border border-[var(--otzar-accent)]/40 bg-[var(--otzar-accent-soft)] text-[11px] font-semibold text-[var(--otzar-accent)] hover:bg-[var(--otzar-accent)] hover:text-white transition-colors cursor-pointer"
+            >
+              העבר משניים לתגיות והערות ({nonEmptyRows.length - 1})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              const primary = nonEmptyRows[0] || "";
+              setAutoUnifiedRows({});
+              onChange([primary]);
+            }}
+            title="מחק את כל המחברים הנוספים והשאר רק את הראשון"
+            className="px-2 py-0.5 rounded-md border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors cursor-pointer"
+          >
+            השאר רק ראשון
+          </button>
         </div>
       )}
 

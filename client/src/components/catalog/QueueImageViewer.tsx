@@ -53,7 +53,7 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
   const currentImgUrl = `/api/ai-queue/image/${activeReviewItem.id}?index=${activeImageIndex}&adminToken=${encodeURIComponent(getAdminToken())}&t=${imgCacheBuster}`;
 
   return (
-    <div className="lg:col-span-5 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3 space-y-2.5">
+    <div className="lg:col-span-5 lg:sticky lg:top-2 lg:self-start rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3 space-y-2.5">
       <div className="flex items-center justify-between text-xs">
         <span className="font-semibold">
           צילום שער הספר (#{activeReviewItem.id})
@@ -185,7 +185,7 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
           setIsDraggingImg(false);
           imgDragRef.current = null;
         }}
-        className={`h-[430px] overflow-auto rounded-lg border border-[var(--otzar-border-muted)] bg-black/5 select-none ${
+        className={`h-[380px] lg:h-[calc(100vh-225px)] min-h-[280px] max-h-[540px] overflow-auto rounded-lg border border-[var(--otzar-border-muted)] bg-black/5 select-none ${
           imgZoom > 1 ? (isDraggingImg ? "cursor-grabbing" : "cursor-grab") : ""
         }`}
       >

@@ -22,6 +22,7 @@ import { ShelfSetVolumesEditor } from "./ShelfSetVolumesEditor.tsx";
 import { AiReviewBanners } from "./AiReviewBanners.tsx";
 import { SearchableSelect } from "../SearchableSelect.tsx";
 import { selectApprovableShelfSetRows } from "../../../../shared/torah/shelfSetRows.ts";
+import { joinTagsDisplay, parseTagsSafe } from "../../../../shared/torah/tags.ts";
 
 interface AiReviewQueueTabProps {
   reviewNotice: string | null;
@@ -433,6 +434,17 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
                         }
                         values={revAuthors}
                         onChange={setRevAuthors}
+                        onMoveSecondaryToTagsNotes={(_primary, secondary) => {
+                          if (secondary.length === 0) return;
+                          setRevTags((prev) => joinTagsDisplay([...parseTagsSafe(prev), ...secondary]));
+                          setRevNotes((prev) => {
+                            const cleanPrev = String(prev || "").trim();
+                            const addition = `כולל מפרשים: ${secondary.join(", ")}`;
+                            if (cleanPrev.includes(addition)) return cleanPrev;
+                            return cleanPrev ? `${cleanPrev} · ${addition}` : addition;
+                          });
+                          setReviewNotice(`הועברו ${secondary.length} מפרשים לתגיות ולהערות`);
+                        }}
                         badgeText={uniObj ? `אוחד עם השם הקיים במאגר (${uniObj.matched})` : uni ? "אוחד עם השם הקיים במאגר" : undefined}
                         rawRestorableValue={uniObj?.original}
                         onRestoreRaw={uniObj?.original ? () => setRevAuthors((prev) => { const arr = prev.length > 0 ? [...prev] : [""]; const idx = arr.findIndex((x) => x.trim() === (uniObj.matched || "")); arr[idx >= 0 ? idx : 0] = uniObj.original; return arr; }) : undefined}

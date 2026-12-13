@@ -152,6 +152,9 @@ describe("Editable AI prompts with schema protection & smart DB storage", () => 
     assert.ok(defaultShelfSys.includes("סדר עמידתם הפיזי על המדף"));
     assert.ok(defaultShelfSys.includes("חל איסור מוחלט למיין מחדש את רשימת volumes לפי א-ב"));
     assert.ok(!defaultShelfSys.includes("למיון;"));
+    assert.ok(defaultShelfSys.includes("נושאי כלים"));
+    const defaultSingleSys = buildSingleBookSystemPrompt(db);
+    assert.ok(defaultSingleSys.includes("חל איסור להכניס ל-authors עשרות מפרשים משניים"));
   });
 });
 
