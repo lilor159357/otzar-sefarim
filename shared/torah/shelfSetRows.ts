@@ -1,4 +1,8 @@
-import { escapeRegExpCanon, normalizeCanonInput } from "./gematriaAndCanon.ts";
+import {
+  escapeRegExpCanon,
+  extractVolumeNumberIndex,
+  normalizeCanonInput,
+} from "./gematriaAndCanon.ts";
 
 export interface ShelfSetVolumeInput {
   title?: string | null;
@@ -10,6 +14,7 @@ export interface ShelfSetVolumeInput {
   pub_year?: string | null;
   copiesCount?: number | null;
   notes?: string | null;
+  scanOrder?: number;
 }
 
 function cleanStr(val: unknown): string {
@@ -114,6 +119,41 @@ export function isShelfSetRowTitleRedundant(
   return false;
 }
 
+const INTERNAL_SUB_PART_PREFIX_RE = /^(?:חלק|ח["'״׳]|ספר|שער|קונטרס|פרק|סימן|מאמר|מדור)/;
+
+/**
+ * Checks whether a spine volume label merely repeats the row's set_global_number
+ * (e.g., "ז׳", "7", or "כרך א׳") when sub_series already identifies the volume.
+ * Preserves explicit internal sub-parts (e.g., "חלק א׳"), differing internal indices,
+ * empty-sub_series sets ("כרך ג׳"), and symbolic markers ("*").
+ */
+export function isRedundantGlobalVolumeMarker(
+  volume: unknown,
+  subSeries: unknown,
+  setGlobalNumber: unknown
+): boolean {
+  const vol = cleanStr(volume);
+  const sub = cleanStr(subSeries);
+  if (!vol || !sub) return false;
+  const gnRaw =
+    setGlobalNumber != null && setGlobalNumber !== ("" as any)
+      ? Number(setGlobalNumber)
+      : Number.NaN;
+  if (!Number.isFinite(gnRaw) || gnRaw <= 0) return false;
+  const gn = Math.round(gnRaw);
+  if (INTERNAL_SUB_PART_PREFIX_RE.test(vol)) return false;
+
+  const volNoQuotes = vol.replace(/["'״׳]/g, "");
+  const isPureNumericOrKerech =
+    /^\d{1,3}$/.test(vol) ||
+    /^[א-ת]{1,3}$/.test(volNoQuotes) ||
+    /^כרך\s+(?:\d{1,3}|[א-ת]{1,3})(?:\s+בסט)?$/.test(volNoQuotes);
+  if (!isPureNumericOrKerech) return false;
+
+  const parsedIdx = extractVolumeNumberIndex(vol, null);
+  return parsedIdx != null && parsedIdx === gn;
+}
+
 export function normalizeShelfSetVolumeRow<T extends ShelfSetVolumeInput>(
   row: T,
   context?: { setName?: unknown; baseTitle?: unknown }
@@ -121,10 +161,15 @@ export function normalizeShelfSetVolumeRow<T extends ShelfSetVolumeInput>(
   const subSeries = cleanStr(row.sub_series);
   const rawVol = cleanStr(row.volume);
   let nextNotes = cleanStr(row.notes);
+  const gnRaw = row.set_global_number != null && row.set_global_number !== ("" as any) ? Number(row.set_global_number) : Number.NaN;
+  const cleanedGlobalNum = Number.isFinite(gnRaw) && gnRaw > 0 ? Math.round(gnRaw) : null;
   const volIssue = extractUnreadableVolumeNote(rawVol);
-  const cleanedVolume = volIssue.isUnreadable
+  const strippedVolume = volIssue.isUnreadable
     ? ""
     : stripLeadingSubSeriesFromVolume(rawVol, subSeries);
+  const cleanedVolume = isRedundantGlobalVolumeMarker(strippedVolume, subSeries, cleanedGlobalNum)
+    ? ""
+    : strippedVolume;
   if (volIssue.isUnreadable) {
     nextNotes = mergeUnreadableNote(nextNotes, volIssue.suggestedNote);
   }
@@ -139,12 +184,10 @@ export function normalizeShelfSetVolumeRow<T extends ShelfSetVolumeInput>(
       subSeries,
       setName: context?.setName,
       baseTitle: context?.baseTitle,
-      volume: cleanedVolume || rawVol,
+      volume: cleanedVolume || (volIssue.isUnreadable ? "" : rawVol),
     })
       ? ""
       : rawTitle;
-  const gnRaw = row.set_global_number != null && row.set_global_number !== ("" as any) ? Number(row.set_global_number) : Number.NaN;
-  const cleanedGlobalNum = Number.isFinite(gnRaw) && gnRaw > 0 ? Math.round(gnRaw) : null;
 
   return {
     ...row,
@@ -205,6 +248,7 @@ export function resolveShelfSetBookTitle(params: {
   baseTitle?: unknown;
   subSeries?: unknown;
   volume?: unknown;
+  setGlobalNumber?: unknown;
   coverageRange?: unknown;
   notes?: unknown;
 }): string {
@@ -214,9 +258,12 @@ export function resolveShelfSetBookTitle(params: {
   const subSeries = cleanStr(params.subSeries);
   const rawVolume = cleanStr(params.volume);
   const volIssue = extractUnreadableVolumeNote(rawVolume);
-  const volume = volIssue.isUnreadable
+  const strippedVol = volIssue.isUnreadable
     ? ""
     : stripLeadingSubSeriesFromVolume(rawVolume, subSeries);
+  const volume = isRedundantGlobalVolumeMarker(strippedVol, subSeries, params.setGlobalNumber)
+    ? ""
+    : strippedVol;
   const coverage = cleanStr(params.coverageRange);
   let notes = cleanStr(params.notes);
   if (volIssue.isUnreadable) {
@@ -275,4 +322,29 @@ export function resolveShelfSetBookTitle(params: {
     return `${subSeries} (${volume})`;
   }
   return subSeries || volume || coverage || notes || "";
+}
+
+export function ensureRowScanOrder<T extends { scanOrder?: number }>(rows: T[]): T[] {
+  if (!Array.isArray(rows)) return [];
+  return rows.map((row, idx) =>
+    typeof row.scanOrder === "number" && Number.isFinite(row.scanOrder)
+      ? row
+      : { ...row, scanOrder: idx }
+  );
+}
+
+export function sortRowsByScanOrder<T extends { scanOrder?: number }>(rows: T[]): T[] {
+  if (!Array.isArray(rows)) return [];
+  return ensureRowScanOrder(rows)
+    .map((row, idx) => ({ row, idx }))
+    .sort((a, b) => {
+      const diff = (a.row.scanOrder as number) - (b.row.scanOrder as number);
+      return diff !== 0 ? diff : a.idx - b.idx;
+    })
+    .map(({ row }) => row);
+}
+
+export function reverseShelfSetRows<T extends { scanOrder?: number }>(rows: T[]): T[] {
+  if (!Array.isArray(rows)) return [];
+  return [...rows].reverse().map((row, idx) => ({ ...row, scanOrder: idx }));
 }

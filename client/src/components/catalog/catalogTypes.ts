@@ -51,6 +51,7 @@ export interface RevVolumeRow {
   pub_year?: string;
   copiesCount: number;
   notes?: string;
+  scanOrder?: number;
 }
 
 export async function compressImageToJpeg(

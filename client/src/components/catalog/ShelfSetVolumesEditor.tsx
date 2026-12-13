@@ -16,7 +16,12 @@ import {
   suggestNextVolume,
 } from "../../lib/torahUtils.ts";
 import { useStrings } from "../../lib/stringsContext.tsx";
-import { isShelfSetRowTitleRedundant } from "../../../../shared/torah/shelfSetRows.ts";
+import {
+  ensureRowScanOrder,
+  isShelfSetRowTitleRedundant,
+  reverseShelfSetRows,
+  sortRowsByScanOrder,
+} from "../../../../shared/torah/shelfSetRows.ts";
 import type { RevVolumeRow } from "./catalogTypes.ts";
 
 interface ShelfSetVolumesEditorProps {
@@ -135,10 +140,12 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
     const toIdx = fromIdx + delta;
     if (toIdx < 0 || toIdx >= revVolumes.length) return;
     setRevVolumes((prev) => {
-      const next = [...prev];
+      const next = ensureRowScanOrder(prev);
       const [moved] = next.splice(fromIdx, 1);
       next.splice(toIdx, 0, moved);
-      return next;
+      return shelfScanSortMode === "scan"
+        ? next.map((row, idx) => ({ ...row, scanOrder: idx }))
+        : next;
     });
     setExpandedOverrides({});
   };
@@ -166,7 +173,11 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
           <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[var(--otzar-bg)] border border-[var(--otzar-border-muted)] text-[11px]">
             <button
               type="button"
-              onClick={() => setShelfScanSortMode("scan")}
+              onClick={() => {
+                setShelfScanSortMode("scan");
+                setRevVolumes((prev) => sortRowsByScanOrder(prev));
+                setExpandedOverrides({});
+              }}
               className={`px-2 py-1 rounded cursor-pointer font-semibold ${
                 shelfScanSortMode === "scan"
                   ? "bg-[var(--otzar-accent)] text-white"
@@ -180,7 +191,7 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
               onClick={() => {
                 setShelfScanSortMode("torah");
                 setRevVolumes((prev) =>
-                  [...prev].sort((a, b) =>
+                  ensureRowScanOrder(prev).sort((a, b) =>
                     compareSetBooks(
                       {
                         volume: a.volume,
@@ -198,6 +209,7 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
                     )
                   )
                 );
+                setExpandedOverrides({});
               }}
               className={`px-2 py-1 rounded cursor-pointer font-semibold ${
                 shelfScanSortMode === "torah"
@@ -210,7 +222,10 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => setRevVolumes((prev) => [...prev].reverse())}
+            onClick={() => {
+              setRevVolumes((prev) => reverseShelfSetRows(prev));
+              setExpandedOverrides({});
+            }}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] hover:bg-[var(--otzar-surface)] text-xs font-medium cursor-pointer"
             title="הפוך סדר שורות (ימין-שמאל)"
           >
@@ -221,15 +236,24 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
             type="button"
             onClick={() => {
               const lastVol = revVolumes[revVolumes.length - 1]?.volume || "";
-              const nextVol = uncertainOrder
-                ? ""
-                : suggestNextVolume(lastVol) || `חלק ${revVolumes.length + 1}`;
               const existingMaxGlobal = revVolumes.reduce((max, r) => {
                 const gn = r.set_global_number != null ? Number(r.set_global_number) : 0;
                 return Number.isFinite(gn) && gn > max ? Math.round(gn) : max;
               }, 0);
+              const existingMaxScanOrder = revVolumes.reduce((max, r, idx) => {
+                const so = typeof r.scanOrder === "number" && Number.isFinite(r.scanOrder) ? r.scanOrder : idx;
+                return so > max ? so : max;
+              }, -1);
+              const usesGlobalWithSubSeriesOnly =
+                existingMaxGlobal > 0 &&
+                revVolumes.length > 0 &&
+                revVolumes.every((r) => Boolean(String(r.sub_series || "").trim()) && !String(r.volume || "").trim());
+              const nextVol =
+                uncertainOrder || usesGlobalWithSubSeriesOnly
+                  ? ""
+                  : suggestNextVolume(lastVol) || `חלק ${revVolumes.length + 1}`;
               setRevVolumes((prev) => [
-                ...prev,
+                ...ensureRowScanOrder(prev),
                 {
                   title: "",
                   volume: nextVol,
@@ -237,6 +261,7 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
                   set_global_number: existingMaxGlobal > 0 ? existingMaxGlobal + 1 : null,
                   copiesCount: 1,
                   notes: "",
+                  scanOrder: existingMaxScanOrder + 1,
                 },
               ]);
             }}

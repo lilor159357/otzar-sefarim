@@ -212,7 +212,7 @@ export function useAiReviewQueue({
     setRevVolumes(
       activeReviewItem.is_shelf_set
         ? rawVols.length > 0
-          ? rawVols.map((v) => {
+          ? rawVols.map((v, idx) => {
               const cleaned = normalizeShelfSetVolumeRow(
                 {
                   title: (v as any).title ? String((v as any).title) : "",
@@ -233,13 +233,23 @@ export function useAiReviewQueue({
                 pub_year: (v as any).pub_year ? String((v as any).pub_year) : "",
                 copiesCount: resolveShelfVolumeCopiesCount(v.copiesCount, ex as any),
                 notes: cleaned.notes ? String(cleaned.notes) : "",
+                scanOrder: idx,
               };
             })
-          : [{ title: "", volume: ex?.volume || "", copiesCount: resolveReviewCopiesCount(ex as any), notes: "" }]
+          : [{ title: "", volume: ex?.volume || "", copiesCount: resolveReviewCopiesCount(ex as any), notes: "", scanOrder: 0 }]
         : []
     );
     setUncertainShelfOrder(
-      Boolean(activeReviewItem.is_shelf_set && rawVols.length > 0 && rawVols.every((v: any) => !String(v?.volume || "").trim()))
+      Boolean(
+        activeReviewItem.is_shelf_set &&
+          rawVols.length > 0 &&
+          rawVols.every(
+            (v: any) =>
+              !String(v?.volume || "").trim() &&
+              !String(v?.sub_series || "").trim() &&
+              !(Number(v?.set_global_number) > 0)
+          )
+      )
     );
     setRevPublisher(ex?.publisher || "");
     setRevPubYear(ex?.pub_year || (rawVols.find((v: any) => v?.pub_year) as any)?.pub_year || "");
@@ -466,7 +476,7 @@ export function useAiReviewQueue({
     const isBatchShelfSet = Boolean(activeReviewItem.is_shelf_set);
     const effectiveTitle = (revTitles.length > 0 && revTitles[0].trim()) ? revTitles[0].trim() : (revTitle.trim() || revSetName.trim());
     const normalizedVolumes = isBatchShelfSet
-      ? revVolumes.map((row) =>
+      ? revVolumes.map(({ scanOrder: _scanOrder, ...row }) =>
           normalizeShelfSetVolumeRow(row, {
             setName: revSetName.trim(),
             baseTitle: effectiveTitle,

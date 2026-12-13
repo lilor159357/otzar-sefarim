@@ -1876,6 +1876,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             baseTitle: topBaseTitle,
             subSeries: vSubSeries,
             volume: vName,
+            setGlobalNumber: vGlobalNum,
             coverageRange: vCoverage,
             notes: vRowNotes,
           });
