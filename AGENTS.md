@@ -19,3 +19,10 @@
   2. `npm run build` — runs `vite build && tsc --noEmit` in `C:\OtzarSefarim`.
   3. `npm run check:strings` — ensures Desktop/Mobile strings dictionary parity.
   4. `npx tsc --noEmit` in `C:\OtzarSefarimMobile` whenever `shared/` or Mobile code is touched.
+
+## Release Notes / "What's New" Rule (Mandatory for Releases)
+- **NEVER bump, tag, or push a release without writing real Hebrew release notes first**:
+  1. Prepend a `## מה חדש בגרסה X.Y.Z` section at the top of `RELEASE_NOTES.md` with clear, user-friendly Hebrew bullet points summarizing every new feature, fix, and UI improvement in that version (no generic fallback text).
+  2. Add the matching `"X.Y.Z": [ ... ]` entry at the top of `VERSION_HIGHLIGHTS_FALLBACK` in `server/sync/releaseNotes.ts` so the in-app What's New modal always shows accurate highlights even offline.
+  3. Verify `RELEASE_NOTES.md` extraction locally (`GITHUB_REF_NAME=vX.Y.Z node scripts/extract-release-notes.mjs`) and confirm `npm test` passes `tests/releaseNotes.test.ts` before tagging.
+  4. Keep `C:\OtzarSefarimMobile\RELEASE_NOTES.md` updated before tagging any Mobile release.
