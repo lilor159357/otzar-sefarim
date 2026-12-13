@@ -1083,6 +1083,7 @@ function buildExistingSetConsistencyPrompt(ctx?: ExistingSetContext): string {
     for (const ms of ctx.missingSlots.slice(0, 14)) {
       lines.push(`  • חסר: sub_series="${ms.subSeries}" | volume="${ms.suggestedVolume}"${ms.suggestedGlobalNumber ? ` | set_global_number=${ms.suggestedGlobalNumber}` : ""}`);
     }
+    lines.push("  - חשוב לסריקת מדף: רשימה זו היא להתאמת שמות בלבד — אל תמיין את מערך volumes לפיה או לפי א-ב! החזר את הכרכים בדיוק לפי סדר עמידתם הפיזי על המדף בצילום.");
   }
   if (Array.isArray(ctx.samplePatterns) && ctx.samplePatterns.length > 0) {
     lines.push("- דוגמאות קיימות מתוך הסט במאגר (חובה לשמור על מוסכמת שמות זהה לחלוטין ב-title, sub_series ו-volume):");
@@ -1137,8 +1138,8 @@ export async function analyzeShelfSetImages(
   });
   const baseShelfPrompt =
     titleParts.length === 0 && existingSetContext?.set_name
-      ? `פענח את תמונות השדרות של הסט הקיים "${existingSetContext.set_name}" וחלץ את רשימת כל הכרכים והעותקים שעל המדף בפורמט JSON מדויק.`
-      : "פענח את צילומי השער והפרטים ואת צילומי השדרות של הסט, וחלץ את פרטי הסט ורשימת כל הכרכים שעל המדף בפורמט JSON מדויק.";
+      ? `פענח את תמונות השדרות של הסט הקיים "${existingSetContext.set_name}" וחלץ את רשימת כל הכרכים והעותקים בדיוק לפי סדר עמידתם הפיזי על המדף בצילום (שדרה אחר שדרה, ללא מיון א-ב או סדר עולה) בפורמט JSON מדויק.`
+      : "פענח את צילומי השער והפרטים ואת צילומי השדרות של הסט, וחלץ את פרטי הסט ורשימת כל הכרכים בדיוק לפי סדר עמידתם הפיזי על המדף בצילום (שדרה אחר שדרה, ללא מיון א-ב או סדר עולה) בפורמט JSON מדויק.";
   const userPrompt = options?.customPrompt?.trim()
     ? `${baseShelfPrompt}\nהנחיית עריכה מיוחדת מהמשתמש: ${options.customPrompt.trim()}`
     : baseShelfPrompt;
@@ -1199,7 +1200,7 @@ export async function analyzeShelfSetImages(
                   },
                   required: ["volume"],
                 },
-                description: "רשימת הכרכים שעל המדף לפי סדר הופעתם על המדף",
+                description: "רשימת הכרכים בדיוק לפי סדר עמידתם הפיזי על המדף בצילום (שדרה אחר שדרה כפי שהם עומדים בפועל — חל איסור למיין לפי א-ב, סדר קאנוני או סדר כרכים עולה)",
               },
             },
             required: ["set_name", "authors", "publisher", "category", "volumes"],

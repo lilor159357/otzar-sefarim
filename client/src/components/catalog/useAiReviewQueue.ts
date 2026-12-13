@@ -18,6 +18,7 @@ import {
   parseGlobalNumberInput,
 } from "../../lib/torahUtils.ts";
 import type { CatalogSubTab, RevExistingSetInfo, RevVolumeRow } from "./catalogTypes.ts";
+import { getAdminToken } from "../../lib/adminSession.ts";
 
 const REV_SYNC_STORAGE_KEY = "otzar_review_set_sync_fields_v1";
 
@@ -51,6 +52,7 @@ export function useAiReviewQueue({
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [imgZoom, setImgZoom] = useState(1);
   const [imgRotate, setImgRotate] = useState(0);
+  const [imgCacheBuster, setImgCacheBuster] = useState<number>(() => Date.now());
   const [imgNaturalSize, setImgNaturalSize] = useState<{ w: number; h: number } | null>(null);
   const [imgBoxSize, setImgBoxSize] = useState<{ w: number; h: number }>({ w: 420, h: 410 });
   const [imgFullscreen, setImgFullscreen] = useState(false);
@@ -310,19 +312,83 @@ export function useAiReviewQueue({
   const handleRotateImageOnDisk = async () => {
     if (!activeReviewItem) return;
     setRotatingOnDisk(true);
+    setAiError(null);
     try {
+      const imgUrl = `/api/ai-queue/image/${activeReviewItem.id}?index=${activeImageIndex}&adminToken=${encodeURIComponent(getAdminToken())}&t=${imgCacheBuster}`;
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("לא ניתן לטעון את התמונה לסיבוב"));
+        el.src = imgUrl;
+      });
+      const srcW = img.naturalWidth || img.width || 1;
+      const srcH = img.naturalHeight || img.height || 1;
+      const scale = Math.min(1, 2000 / Math.max(srcW, srcH));
+      const drawW = Math.max(1, Math.round(srcW * scale));
+      const drawH = Math.max(1, Math.round(srcH * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = drawH;
+      canvas.height = drawW;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas context unavailable");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.translate(canvas.width, 0);
+      ctx.rotate(Math.PI / 2);
+      ctx.drawImage(img, 0, 0, drawW, drawH);
+      const rotatedDataUrl = canvas.toDataURL("image/jpeg", 0.9);
+
       const res = await fetch(`/api/ai-queue/${activeReviewItem.id}/rotate-image`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ imageIndex: activeImageIndex, degrees: 90 }),
+        body: JSON.stringify({ imageIndex: activeImageIndex, imageBase64: rotatedDataUrl }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "שגיאה בסיבוב התמונה");
       setImgRotate(0);
+      setImgNaturalSize(null);
+      setImgCacheBuster(Date.now());
       setReviewNotice("התמונה סובבה ב-90° ונשמרה בדיסק (מוכנה לפענוח חוזר)");
       await loadQueue();
     } catch (err: any) {
       setAiError(err?.message || "שגיאה בסיבוב התמונה");
+    } finally {
+      setRotatingOnDisk(false);
+    }
+  };
+
+  const handleSaveCroppedImageOnDisk = async (croppedDataUrl: string, reanalyzeAfter = false) => {
+    if (!activeReviewItem) return;
+    setRotatingOnDisk(true);
+    setAiError(null);
+    setReviewNotice(null);
+    try {
+      const res = await fetch(`/api/ai-queue/${activeReviewItem.id}/rotate-image`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imageIndex: activeImageIndex, imageBase64: croppedDataUrl }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "שגיאה בשמירת החיתוך");
+      setImgRotate(0);
+      setImgZoom(1);
+      setImgNaturalSize(null);
+      setImgCacheBuster(Date.now());
+      if (reanalyzeAfter) {
+        const retryRes = await fetch(`/api/ai-queue/${activeReviewItem.id}/retry`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ customPrompt: "", useStrongModel: false }),
+        });
+        const retryData = await retryRes.json().catch(() => ({}));
+        if (!retryRes.ok) throw new Error(retryData.error || "החיתוך נשמר אך אירעה שגיאה בשליחה לפענוח מחדש");
+        setReviewNotice("התמונה נחתכה, נשמרה בדיסק ונשלחה לפענוח מחדש עם AI");
+      } else {
+        setReviewNotice("התמונה נחתכה ונשמרה בדיסק בהצלחה");
+      }
+      await loadQueue();
+    } catch (err: any) {
+      setAiError(err?.message || "שגיאה בשמירת חיתוך התמונה");
     } finally {
       setRotatingOnDisk(false);
     }
@@ -533,6 +599,7 @@ export function useAiReviewQueue({
     setImgZoom,
     imgRotate,
     setImgRotate,
+    imgCacheBuster,
     imgNaturalSize,
     setImgNaturalSize,
     imgBoxSize,
@@ -610,6 +677,7 @@ export function useAiReviewQueue({
     setRevReprintLabel,
     handleToggleRevSyncField,
     handleRotateImageOnDisk,
+    handleSaveCroppedImageOnDisk,
     handleReanalyzeQueueItem,
     handleApplyBatchDetails,
     handleApproveReview,

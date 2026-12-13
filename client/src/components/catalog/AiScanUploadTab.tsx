@@ -1,10 +1,11 @@
-import React from "react";
-import { AlertTriangle, BookCopy, Camera, CheckCircle2, FolderOpen, ImagePlus, Upload, X } from "lucide-react";
+import React, { useState } from "react";
+import { AlertTriangle, BookCopy, Camera, CheckCircle2, Crop, FolderOpen, ImagePlus, Upload, X } from "lucide-react";
 import type { AiQueueItem, CabinetRow } from "../../types.ts";
 import { AutocompleteInput } from "../AutocompleteInput.tsx";
 import type { CapturedFrame, CatalogSubTab, ShelfExistingSetInfo } from "./catalogTypes.ts";
 import { ShelfSetScanPanel } from "./ShelfSetScanPanel.tsx";
 import { AiQueueMonitorBar } from "./AiQueueMonitorBar.tsx";
+import { ImageCropModal } from "./ImageCropModal.tsx";
 
 interface AiScanUploadTabProps {
   hasApiKey: boolean;
@@ -145,6 +146,8 @@ export const AiScanUploadTab: React.FC<AiScanUploadTabProps> = ({
   reanalyzingQueue,
   onReanalyzeQueueItem,
 }) => {
+  const [cropStageIdx, setCropStageIdx] = useState<number | null>(null);
+
   return (
     <div className="space-y-4">
       {!hasApiKey && (
@@ -388,6 +391,16 @@ export const AiScanUploadTab: React.FC<AiScanUploadTabProps> = ({
                     <span className="absolute top-2 right-2 px-2 py-0.5 rounded bg-black/70 text-white text-[11px] font-medium tabular-nums">
                       דף {stagedFrames.length} ({stagedFrames[stagedFrames.length - 1].compKb} KB)
                     </span>
+                    <button
+                      type="button"
+                      disabled={uploadingAi}
+                      onClick={() => setCropStageIdx(stagedFrames.length - 1)}
+                      className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-900/80 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer"
+                      title="חתוך תמונה לפני שליחה"
+                    >
+                      <Crop className="w-3 h-3" />
+                      חתוך
+                    </button>
                   </div>
                 )}
 
@@ -403,6 +416,14 @@ export const AiScanUploadTab: React.FC<AiScanUploadTabProps> = ({
                         <span className="absolute bottom-0 right-0 px-1 bg-black/70 text-white text-[9px] rounded-tl tabular-nums">
                           {idx + 1}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => setCropStageIdx(idx)}
+                          className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-slate-900 text-white flex items-center justify-center cursor-pointer"
+                          title="חתוך דף"
+                        >
+                          <Crop className="w-2.5 h-2.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -505,6 +526,20 @@ export const AiScanUploadTab: React.FC<AiScanUploadTabProps> = ({
         setReanalyzeStrongModel={setReanalyzeStrongModel}
         reanalyzingQueue={reanalyzingQueue}
         onReanalyzeQueueItem={onReanalyzeQueueItem}
+      />
+
+      <ImageCropModal
+        open={cropStageIdx !== null && Boolean(stagedFrames[cropStageIdx])}
+        imageSrc={cropStageIdx !== null ? stagedFrames[cropStageIdx]?.dataUrl || "" : ""}
+        title={cropStageIdx !== null ? `חיתוך דף ${cropStageIdx + 1}` : "חיתוך תמונה"}
+        confirmLabel="שמור חיתוך"
+        onClose={() => setCropStageIdx(null)}
+        onConfirm={(res) => {
+          if (cropStageIdx === null) return;
+          const updated: CapturedFrame = { dataUrl: res.dataUrl, base64: res.base64, compKb: res.compKb };
+          setStagedFrames((prev) => prev.map((item, i) => (i === cropStageIdx ? updated : item)));
+          setCropStageIdx(null);
+        }}
       />
     </div>
   );

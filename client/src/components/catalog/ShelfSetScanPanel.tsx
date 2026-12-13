@@ -1,10 +1,11 @@
-import React from "react";
-import { BookCopy, CheckCircle2, ImagePlus, Layers, Plus, X } from "lucide-react";
+import React, { useState } from "react";
+import { BookCopy, CheckCircle2, Crop, ImagePlus, Layers, Plus, X } from "lucide-react";
 import type { CabinetRow } from "../../types.ts";
 import { AutocompleteInput } from "../AutocompleteInput.tsx";
 import { SearchableSelect } from "../SearchableSelect.tsx";
 import { resolveContinueSetMetadataOnly } from "../../../../shared/torah/continueSetLocation.ts";
 import type { CapturedFrame, ShelfExistingSetInfo } from "./catalogTypes.ts";
+import { ImageCropModal } from "./ImageCropModal.tsx";
 
 interface ShelfSetScanPanelProps {
   cabinets: CabinetRow[];
@@ -47,6 +48,14 @@ export const ShelfSetScanPanel: React.FC<ShelfSetScanPanelProps> = ({
   onPickShelfSpineFiles,
   onSubmitShelfSet,
 }) => {
+  const [cropTarget, setCropTarget] = useState<{ list: "title" | "spine"; index: number } | null>(null);
+  const cropTargetFrame =
+    cropTarget?.list === "title"
+      ? shelfTitleImages[cropTarget.index]
+      : cropTarget?.list === "spine"
+      ? shelfSpineImages[cropTarget.index]
+      : undefined;
+
   return (
     <div className="rounded-xl border border-[var(--otzar-border)] bg-[var(--otzar-bg)] p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -96,6 +105,14 @@ export const ShelfSetScanPanel: React.FC<ShelfSetScanPanelProps> = ({
                   </span>
                   <button
                     type="button"
+                    onClick={() => setCropTarget({ list: "title", index: idx })}
+                    className="absolute top-1 right-1 p-1 rounded-full bg-slate-900/80 hover:bg-slate-800 text-white cursor-pointer"
+                    title="חתוך תמונה"
+                  >
+                    <Crop className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setShelfTitleImages((prev) => prev.filter((_, i) => i !== idx))}
                     className="absolute top-1 left-1 p-0.5 rounded-full bg-red-600 text-white cursor-pointer"
                     title="הסר"
@@ -143,8 +160,17 @@ export const ShelfSetScanPanel: React.FC<ShelfSetScanPanelProps> = ({
                   <img src={sp.dataUrl} alt={`שדרות ${idx + 1}`} className="w-full h-full object-cover" />
                   <button
                     type="button"
+                    onClick={() => setCropTarget({ list: "spine", index: idx })}
+                    className="absolute top-1 right-1 p-1 rounded-full bg-slate-900/80 hover:bg-slate-800 text-white cursor-pointer"
+                    title="חתוך שדרות (השאר רק את הסט הרצוי)"
+                  >
+                    <Crop className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setShelfSpineImages((prev) => prev.filter((_, i) => i !== idx))}
                     className="absolute top-1 left-1 p-0.5 rounded-full bg-red-600 text-white cursor-pointer"
+                    title="הסר"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -157,6 +183,9 @@ export const ShelfSetScanPanel: React.FC<ShelfSetScanPanelProps> = ({
               העלה תמונה אחת או יותר של שדרות הכרכים על המדף כדי שה-AI ימנה את כל הכרכים והעותקים
             </div>
           )}
+          <p className="text-[11px] text-[var(--otzar-text-muted)]">
+            טיפ: אם בתמונה מופיעים סטים נוספים סמוכים על המדף, לחץ על כפתור החיתוך (<Crop className="w-3 h-3 inline" />) שעל התמונה כדי להשאיר רק את הסט הרצוי.
+          </p>
         </div>
       </div>
 
@@ -257,6 +286,25 @@ export const ShelfSetScanPanel: React.FC<ShelfSetScanPanelProps> = ({
           </div>
         );
       })()}
+
+      <ImageCropModal
+        open={Boolean(cropTarget && cropTargetFrame)}
+        imageSrc={cropTargetFrame?.dataUrl || ""}
+        title={cropTarget?.list === "spine" ? "חיתוך צילום שדרות מהמדף" : "חיתוך תמונת שער"}
+        subtitle="גרור את המסגרת כדי להשאיר רק את הספרים הרלוונטיים לסט זה"
+        confirmLabel="שמור חיתוך"
+        onClose={() => setCropTarget(null)}
+        onConfirm={(res) => {
+          if (!cropTarget) return;
+          const updated: CapturedFrame = { dataUrl: res.dataUrl, base64: res.base64, compKb: res.compKb };
+          if (cropTarget.list === "title") {
+            setShelfTitleImages((prev) => prev.map((item, i) => (i === cropTarget.index ? updated : item)));
+          } else {
+            setShelfSpineImages((prev) => prev.map((item, i) => (i === cropTarget.index ? updated : item)));
+          }
+          setCropTarget(null);
+        }}
+      />
     </div>
   );
 };

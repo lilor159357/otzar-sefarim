@@ -141,8 +141,17 @@ describe("Editable AI prompts with schema protection & smart DB storage", () => 
     assert.ok(shelfSpinesOnlySys.includes("הוראה פרטית סט מהמדף"));
     assert.ok(shelfSpinesOnlySys.includes("הגנת מבנה מערכת"));
     assert.ok(shelfSpinesOnlySys.includes("דוגמאות סט"));
+    assert.ok(shelfSpinesOnlySys.includes("ללא מיון מחדש לפי א-ב"));
 
     saveAiPromptsConfig(db, { singleBookPrompt: null, shelfSetPrompt: null });
+    const defaultShelfSys = buildShelfSetSystemPrompt(db, {
+      totalImages: 2,
+      titleImageCount: 1,
+      spineImageCount: 1,
+    });
+    assert.ok(defaultShelfSys.includes("סדר עמידתם הפיזי על המדף"));
+    assert.ok(defaultShelfSys.includes("חל איסור מוחלט למיין מחדש את רשימת volumes לפי א-ב"));
+    assert.ok(!defaultShelfSys.includes("למיון;"));
   });
 });
 

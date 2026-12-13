@@ -43,6 +43,7 @@ interface AiReviewQueueTabProps {
   setImgZoom: React.Dispatch<React.SetStateAction<number>>;
   imgRotate: number;
   setImgRotate: React.Dispatch<React.SetStateAction<number>>;
+  imgCacheBuster: number;
   imgNaturalSize: { w: number; h: number } | null;
   setImgNaturalSize: React.Dispatch<React.SetStateAction<{ w: number; h: number } | null>>;
   imgBoxSize: { w: number; h: number };
@@ -54,6 +55,7 @@ interface AiReviewQueueTabProps {
   imgDragRef: React.MutableRefObject<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>;
   rotatingOnDisk: boolean;
   onRotateImageOnDisk: () => Promise<void>;
+  onSaveCroppedImageOnDisk: (croppedDataUrl: string, reanalyzeAfter?: boolean) => Promise<void>;
   reanalyzeItemId: number | null;
   setReanalyzeItemId: React.Dispatch<React.SetStateAction<number | null>>;
   reanalyzeHint: string;
@@ -149,6 +151,7 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
   setImgZoom,
   imgRotate,
   setImgRotate,
+  imgCacheBuster,
   imgNaturalSize,
   setImgNaturalSize,
   imgBoxSize,
@@ -160,6 +163,7 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
   imgDragRef,
   rotatingOnDisk,
   onRotateImageOnDisk,
+  onSaveCroppedImageOnDisk,
   reanalyzeItemId,
   setReanalyzeItemId,
   reanalyzeHint,
@@ -285,6 +289,7 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
               setImgZoom={setImgZoom}
               imgRotate={imgRotate}
               setImgRotate={setImgRotate}
+              imgCacheBuster={imgCacheBuster}
               imgNaturalSize={imgNaturalSize}
               setImgNaturalSize={setImgNaturalSize}
               imgBoxSize={imgBoxSize}
@@ -296,6 +301,7 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
               imgDragRef={imgDragRef}
               rotatingOnDisk={rotatingOnDisk}
               onRotateImageOnDisk={onRotateImageOnDisk}
+              onSaveCroppedImageOnDisk={onSaveCroppedImageOnDisk}
             />
 
             {/* Editable Form */}

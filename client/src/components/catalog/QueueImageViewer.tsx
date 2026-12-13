@@ -1,7 +1,8 @@
-import React from "react";
-import { Maximize2, RotateCw, X, ZoomIn, ZoomOut } from "lucide-react";
+import React, { useState } from "react";
+import { Crop, Maximize2, RotateCw, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { AiQueueItem } from "../../types.ts";
 import { getAdminToken } from "../../lib/adminSession.ts";
+import { ImageCropModal } from "./ImageCropModal.tsx";
 
 interface QueueImageViewerProps {
   activeReviewItem: AiQueueItem;
@@ -11,6 +12,7 @@ interface QueueImageViewerProps {
   setImgZoom: React.Dispatch<React.SetStateAction<number>>;
   imgRotate: number;
   setImgRotate: React.Dispatch<React.SetStateAction<number>>;
+  imgCacheBuster: number;
   imgNaturalSize: { w: number; h: number } | null;
   setImgNaturalSize: React.Dispatch<React.SetStateAction<{ w: number; h: number } | null>>;
   imgBoxSize: { w: number; h: number };
@@ -22,6 +24,7 @@ interface QueueImageViewerProps {
   imgDragRef: React.MutableRefObject<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>;
   rotatingOnDisk: boolean;
   onRotateImageOnDisk: () => Promise<void>;
+  onSaveCroppedImageOnDisk: (croppedDataUrl: string, reanalyzeAfter?: boolean) => Promise<void>;
 }
 
 export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
@@ -32,6 +35,7 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
   setImgZoom,
   imgRotate,
   setImgRotate,
+  imgCacheBuster,
   imgNaturalSize,
   setImgNaturalSize,
   imgBoxSize,
@@ -43,7 +47,11 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
   imgDragRef,
   rotatingOnDisk,
   onRotateImageOnDisk,
+  onSaveCroppedImageOnDisk,
 }) => {
+  const [showCropModal, setShowCropModal] = useState(false);
+  const currentImgUrl = `/api/ai-queue/image/${activeReviewItem.id}?index=${activeImageIndex}&adminToken=${encodeURIComponent(getAdminToken())}&t=${imgCacheBuster}`;
+
   return (
     <div className="lg:col-span-5 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3 space-y-2.5">
       <div className="flex items-center justify-between text-xs">
@@ -86,15 +94,27 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
             <RotateCw className="w-3.5 h-3.5" />
           </button>
           {activeReviewItem.has_image && (
-            <button
-              type="button"
-              disabled={rotatingOnDisk}
-              onClick={onRotateImageOnDisk}
-              className="px-2 py-1 rounded border border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer text-[11px] font-bold"
-              title="סובב 90° לצמיתות ושמור בדיסק לקריאת AI ישרה"
-            >
-              {rotatingOnDisk ? "שומר..." : "סובב 90° ושמור"}
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={rotatingOnDisk}
+                onClick={() => setShowCropModal(true)}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--otzar-accent)]/50 bg-[var(--otzar-bg)] text-[var(--otzar-accent)] hover:bg-[var(--otzar-surface)] cursor-pointer text-[11px] font-bold"
+                title="חתוך תמונה ושמור (להסרת ספרים מסטים סמוכים)"
+              >
+                <Crop className="w-3.5 h-3.5" />
+                חתוך
+              </button>
+              <button
+                type="button"
+                disabled={rotatingOnDisk}
+                onClick={onRotateImageOnDisk}
+                className="px-2 py-1 rounded border border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer text-[11px] font-bold"
+                title="סובב 90° לצמיתות ושמור בדיסק לקריאת AI ישרה"
+              >
+                {rotatingOnDisk ? "שומר..." : "סובב 90° ושמור"}
+              </button>
+            </>
           )}
           {activeReviewItem.has_image && (
             <button
@@ -191,7 +211,7 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
                   className="relative shrink-0 flex items-center justify-center"
                 >
                   <img
-                    src={`/api/ai-queue/image/${activeReviewItem.id}?index=${activeImageIndex}&adminToken=${encodeURIComponent(getAdminToken())}`}
+                    src={currentImgUrl}
                     alt="שער הספר"
                     draggable={false}
                     onLoad={(e) => {
@@ -263,6 +283,19 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
               </button>
               <button
                 type="button"
+                disabled={rotatingOnDisk}
+                onClick={() => {
+                  setImgFullscreen(false);
+                  setShowCropModal(true);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer text-xs font-semibold"
+                title="חתוך תמונה"
+              >
+                <Crop className="w-4 h-4" />
+                חתוך
+              </button>
+              <button
+                type="button"
                 onClick={() => setImgRotate((r) => (r + 90) % 360)}
                 className="p-2 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
                 title="סובב 90°"
@@ -285,7 +318,7 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
           >
             <div className="w-fit h-fit min-w-full min-h-full flex items-center justify-center p-6">
               <img
-                src={`/api/ai-queue/image/${activeReviewItem.id}?index=${activeImageIndex}&adminToken=${encodeURIComponent(getAdminToken())}`}
+                src={currentImgUrl}
                 alt="שער הספר בהגדלה"
                 style={{
                   width: imgNaturalSize
@@ -301,6 +334,26 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
           </div>
         </div>
       )}
+
+      <ImageCropModal
+        open={showCropModal && Boolean(activeReviewItem.has_image)}
+        imageSrc={currentImgUrl}
+        initialRotation={imgRotate}
+        title={`חיתוך תמונה (#${activeReviewItem.id} · דף ${activeImageIndex + 1})`}
+        subtitle="השאר בתמונה רק את הספרים הרצויים — תוכל לשמור בלבד או לשמור ולשלוח לפענוח AI מחדש"
+        confirmLabel="שמור חיתוך בלבד"
+        secondaryActionLabel="שמור חיתוך ופענח מחדש עם AI"
+        busy={rotatingOnDisk}
+        onClose={() => setShowCropModal(false)}
+        onConfirm={async (res) => {
+          await onSaveCroppedImageOnDisk(res.dataUrl, false);
+          setShowCropModal(false);
+        }}
+        onSecondaryConfirm={async (res) => {
+          await onSaveCroppedImageOnDisk(res.dataUrl, true);
+          setShowCropModal(false);
+        }}
+      />
     </div>
   );
 };
