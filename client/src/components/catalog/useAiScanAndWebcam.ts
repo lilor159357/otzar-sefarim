@@ -144,7 +144,7 @@ export function useAiScanAndWebcam({
       const compressedItems: Array<{ filename: string; imageBase64: string; mimeType: string }> = [];
 
       for (const file of files) {
-        const res = await compressImageToJpeg(file, 1400, 0.82);
+        const res = await compressImageToJpeg(file, 2000, 0.88);
         totalOrig += res.origKb;
         totalComp += res.compKb;
         compressedItems.push({
@@ -229,7 +229,7 @@ export function useAiScanAndWebcam({
     if (!videoRef.current) return;
     setAiError(null);
     try {
-      const { base64, compKb } = await compressImageToJpeg(videoRef.current, 1400, 0.84);
+      const { base64, compKb } = await compressImageToJpeg(videoRef.current, 1920, 0.88);
       const dataUrl = `data:image/jpeg;base64,${base64}`;
       setStagedFrames((prev) => [...prev, { dataUrl, base64, compKb }]);
       setReviewingShot(true);
@@ -299,7 +299,7 @@ export function useAiScanAndWebcam({
     try {
       const next: CapturedFrame[] = [];
       for (const f of files) {
-        const res = await compressImageToJpeg(f, 1400, 0.82);
+        const res = await compressImageToJpeg(f, 2000, 0.88);
         next.push({ dataUrl: `data:image/jpeg;base64,${res.base64}`, base64: res.base64, compKb: res.compKb });
       }
       setShelfTitleImages((prev) => [...prev, ...next].slice(0, 4));
@@ -320,7 +320,7 @@ export function useAiScanAndWebcam({
     try {
       const next: CapturedFrame[] = [];
       for (const f of files) {
-        const res = await compressImageToJpeg(f, 1400, 0.82);
+        const res = await compressImageToJpeg(f, 2800, 0.90);
         next.push({ dataUrl: `data:image/jpeg;base64,${res.base64}`, base64: res.base64, compKb: res.compKb });
       }
       setShelfSpineImages((prev) => [...prev, ...next]);

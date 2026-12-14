@@ -532,6 +532,8 @@ export const AiScanUploadTab: React.FC<AiScanUploadTabProps> = ({
         open={cropStageIdx !== null && Boolean(stagedFrames[cropStageIdx])}
         imageSrc={cropStageIdx !== null ? stagedFrames[cropStageIdx]?.dataUrl || "" : ""}
         title={cropStageIdx !== null ? `חיתוך דף ${cropStageIdx + 1}` : "חיתוך תמונה"}
+        maxOutputDim={2200}
+        jpegQuality={0.90}
         confirmLabel="שמור חיתוך"
         onClose={() => setCropStageIdx(null)}
         onConfirm={(res) => {

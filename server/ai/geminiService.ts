@@ -1,5 +1,10 @@
 import crypto from "crypto";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
+import {
+  buildImagePartWithResolution,
+  clampResolutionTier,
+  runWithMediaResolutionFallback,
+} from "./mediaResolution.ts";
 import type { DbClient } from "../db/adapter.ts";
 import { parseTagsSafe } from "../../shared/torah/tags.ts";
 import { normalizeShelfSetVolumeRow } from "../../shared/torah/shelfSetRows.ts";
@@ -916,13 +921,6 @@ export async function analyzeBookCoverImage(
     ? `${baseUserPrompt}\nהנחיית עריכה מיוחדת מהמשתמש: ${options.customPrompt.trim()}`
     : baseUserPrompt;
 
-  const imageParts = images.map((img) => ({
-    inlineData: {
-      mimeType: img.mimeType || "image/jpeg",
-      data: img.buffer.toString("base64"),
-    },
-  }));
-
   const preferredCoverModel = options?.useStrongModel ? cfg.aiModel : cfg.coverModel;
   const { result: response } = await executeWithModelAndKeyFallback(
     db,
@@ -930,19 +928,24 @@ export async function analyzeBookCoverImage(
     cfg.autoFallback,
     async (apiKey, activeModel, _entry, signal) => {
       const ai = createClient(apiKey);
-      return ai.models.generateContent({
-        model: activeModel,
-        contents: {
-          parts: [
-            ...imageParts,
-            { text: userPrompt },
-          ],
-        },
-        config: {
-          abortSignal: signal,
-          ...(isFlashLiteModel(activeModel) ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } } : {}),
-          systemInstruction: systemPrompt,
-          responseMimeType: "application/json",
+      const { response: genResp } = await runWithMediaResolutionFallback({
+        modelName: activeModel,
+        maxDesiredTier: "high",
+        execute: async (capTier) => {
+          const imageParts = images.map((img) => buildImagePartWithResolution(img, capTier));
+          return ai.models.generateContent({
+            model: activeModel,
+            contents: {
+              parts: [
+                ...imageParts,
+                { text: userPrompt },
+              ],
+            },
+            config: {
+              abortSignal: signal,
+              ...(isFlashLiteModel(activeModel) ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } } : {}),
+              systemInstruction: systemPrompt,
+              responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,
             properties: {
@@ -983,7 +986,10 @@ export async function analyzeBookCoverImage(
             required: ["title", "authors", "volume", "publisher", "pub_year", "edition", "category", "notes", "tags"],
           },
         },
+          });
+        },
       });
+      return genResp;
     },
     { abortSignal: options?.abortSignal, timeoutMs: options?.timeoutMs ?? cfg.requestTimeoutMs, onKeyPicked: options?.onKeyPicked }
   );
@@ -1112,25 +1118,12 @@ export async function analyzeShelfSetImages(
     : titlePageInput
     ? [titlePageInput]
     : [];
-  const allParts = [
-    ...titleParts.map((p) => ({
-      inlineData: {
-        mimeType: p.mimeType || "image/jpeg",
-        data: p.buffer.toString("base64"),
-      },
-    })),
-    ...spineImageParts.map((p) => ({
-      inlineData: {
-        mimeType: p.mimeType || "image/jpeg",
-        data: p.buffer.toString("base64"),
-      },
-    })),
-  ];
-  if (allParts.length === 0) {
+  const totalImagesCount = titleParts.length + spineImageParts.length;
+  if (totalImagesCount === 0) {
     throw new Error("לא סופקו תמונות לפענוח הסט");
   }
   const systemPrompt = buildShelfSetSystemPrompt(db, {
-    totalImages: allParts.length,
+    totalImages: totalImagesCount,
     titleImageCount: titleParts.length,
     spineImageCount: spineImageParts.length,
     existingSetContext,
@@ -1143,21 +1136,32 @@ export async function analyzeShelfSetImages(
   const userPrompt = options?.customPrompt?.trim()
     ? `${baseShelfPrompt}\nהנחיית עריכה מיוחדת מהמשתמש: ${options.customPrompt.trim()}`
     : baseShelfPrompt;
+  const desiredMaxTier = spineImageParts.length > 0 ? "ultra_high" : "high";
   const { result: response } = await executeWithModelAndKeyFallback(
     db,
     cfg.aiModel,
     cfg.autoFallback,
     async (apiKey, activeModel, _entry, signal) => {
       const ai = createClient(apiKey);
-      return ai.models.generateContent({
-        model: activeModel,
-        contents: {
-          parts: [...allParts, { text: userPrompt }],
-        },
-        config: {
-          abortSignal: signal,
-          systemInstruction: systemPrompt,
-          responseMimeType: "application/json",
+      const { response: genResp } = await runWithMediaResolutionFallback({
+        modelName: activeModel,
+        maxDesiredTier: desiredMaxTier,
+        execute: async (capTier) => {
+          const titleTier = clampResolutionTier("high", capTier);
+          const spineTier = clampResolutionTier("ultra_high", capTier);
+          const allParts = [
+            ...titleParts.map((p) => buildImagePartWithResolution(p, titleTier)),
+            ...spineImageParts.map((p) => buildImagePartWithResolution(p, spineTier)),
+          ];
+          return ai.models.generateContent({
+            model: activeModel,
+            contents: {
+              parts: [...allParts, { text: userPrompt }],
+            },
+            config: {
+              abortSignal: signal,
+              systemInstruction: systemPrompt,
+              responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,
             properties: {
@@ -1206,7 +1210,10 @@ export async function analyzeShelfSetImages(
             required: ["set_name", "authors", "publisher", "category", "volumes"],
           },
         },
+          });
+        },
       });
+      return genResp;
     },
     { abortSignal: options?.abortSignal, timeoutMs: options?.timeoutMs ?? cfg.requestTimeoutMs, onKeyPicked: options?.onKeyPicked }
   );
@@ -1408,28 +1415,26 @@ ${existingSnapshot}
 ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPrompt.trim()}` : "\nבצע בדיקה, דיוק והשלמה של כל שדות הספר (במיוחד כותר, סט, תת-סדרה, טווח סימנים/דפים, שנת הוצאה, מהדורה ותגיות)."}
 החזר את כל השדות המעודכנים בפורמט JSON מלא.`;
 
-  const imageParts = images.map((img) => ({
-    inlineData: {
-      mimeType: img.mimeType || "image/jpeg",
-      data: img.buffer.toString("base64"),
-    },
-  }));
-
   const { result: response } = await executeWithModelAndKeyFallback(
     db,
     cfg.aiModel,
     cfg.autoFallback,
     async (apiKey, activeModel, _entry, signal) => {
       const ai = createClient(apiKey);
-      return ai.models.generateContent({
-        model: activeModel,
-        contents: {
-          parts: [...imageParts, { text: userPrompt }],
-        },
-        config: {
-          abortSignal: signal,
-          systemInstruction: systemPrompt,
-          responseMimeType: "application/json",
+      const { response: genResp } = await runWithMediaResolutionFallback({
+        modelName: activeModel,
+        maxDesiredTier: "high",
+        execute: async (capTier) => {
+          const imageParts = images.map((img) => buildImagePartWithResolution(img, capTier));
+          return ai.models.generateContent({
+            model: activeModel,
+            contents: {
+              parts: [...imageParts, { text: userPrompt }],
+            },
+            config: {
+              abortSignal: signal,
+              systemInstruction: systemPrompt,
+              responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,
             properties: {
@@ -1454,7 +1459,10 @@ ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPromp
             required: ["title", "authors", "volume", "publisher", "pub_year", "edition", "category", "notes", "tags"],
           },
         },
+          });
+        },
       });
+      return genResp;
     },
     { abortSignal: options?.abortSignal, timeoutMs: options?.timeoutMs ?? cfg.requestTimeoutMs, onKeyPicked: options?.onKeyPicked }
   );

@@ -292,6 +292,8 @@ export const ShelfSetScanPanel: React.FC<ShelfSetScanPanelProps> = ({
         imageSrc={cropTargetFrame?.dataUrl || ""}
         title={cropTarget?.list === "spine" ? "חיתוך צילום שדרות מהמדף" : "חיתוך תמונת שער"}
         subtitle="גרור את המסגרת כדי להשאיר רק את הספרים הרלוונטיים לסט זה"
+        maxOutputDim={cropTarget?.list === "spine" ? 2800 : 2200}
+        jpegQuality={0.92}
         confirmLabel="שמור חיתוך"
         onClose={() => setCropTarget(null)}
         onConfirm={(res) => {

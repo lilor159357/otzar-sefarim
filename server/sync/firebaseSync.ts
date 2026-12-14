@@ -32,6 +32,7 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import type { DbClient } from "../db/adapter.ts";
+import { RelayChunkAssembler, type RelayAssemblyCompletion } from "./relayChunkAssembler.ts";
 import { parseTagsSafe } from "../../shared/torah/tags.ts";
 import { applyInitialRelayCopiesCount } from "../../shared/torah/relayCopies.ts";
 import {
@@ -460,7 +461,14 @@ export class OtzarFirebaseSyncService {
   private appSeq = 0;
   private unsubscribers: Unsubscribe[] = [];
   private relayProcessing = new Set<string>();
-  private relayChunkStaging = new Map<string, { parts: Map<number, string>; total: number; meta: Record<string, unknown>; timer: NodeJS.Timeout }>();
+  private relayChunkAssembler = new RelayChunkAssembler({
+    onLegacyTimeoutComplete: (completion) => {
+      void this.finalizeAssembledRelay(completion);
+    },
+    onAbandonedExpired: (groupId, info) => {
+      console.warn(`[Relay] Discarded abandoned incomplete ${info.mode} group ${groupId} after TTL (receivedParts=${info.receivedParts})`);
+    },
+  });
   private syncInFlight: Promise<{ pushed: number; pulled: number }> | null = null;
   private flushTimer: NodeJS.Timeout | null = null;
   private periodicTimer: NodeJS.Timeout | null = null;
@@ -634,6 +642,7 @@ export class OtzarFirebaseSyncService {
       } catch {}
     }
     this.unsubscribers = [];
+    this.relayChunkAssembler.clearAll();
     this.connected = false;
     this.uid = null;
     if (this.periodicTimer) {
@@ -859,7 +868,7 @@ export class OtzarFirebaseSyncService {
     const fsClient = this.firestore;
 
     // 1. Real-time listener on ai_relay_queue (compressed cover photos from Android APK)
-    const relayQuery = query(collection(fsClient, "ai_relay_queue"), orderBy("created_at", "asc"), limit(20));
+    const relayQuery = query(collection(fsClient, "ai_relay_queue"), orderBy("created_at", "asc"), limit(50));
     const unsubRelay = onSnapshot(
       relayQuery,
       (snap) => {
@@ -1072,12 +1081,45 @@ export class OtzarFirebaseSyncService {
     // ISOLATED: NEVER call onRelayArrived() (OCR pipeline) or touch ai_catalog_queue!
   }
 
-  private async finalizeChunkedRelay(groupId: string, staging: { parts: Map<number, string>; total: number; meta: Record<string, unknown> }): Promise<void> {
-    if (!this.firestore) return;
+  private saveRelayBase64ToDisk(rawInput: unknown, mimeInput: unknown): string | null {
+    const raw = String(rawInput || "").trim();
+    if (!raw) return null;
+    const clean = raw.includes(",") ? raw.split(",")[1] : raw;
+    const aiImagesDir = path.join(this.dataDir, "ai_images");
+    fs.mkdirSync(aiImagesDir, { recursive: true });
+    const mime = String(mimeInput || "image/jpeg").toLowerCase();
+    const ext = mime.includes("webp") ? ".webp" : mime.includes("png") ? ".png" : ".jpg";
+    const fileName = `relay_${Date.now()}_${crypto.randomBytes(4).toString("hex")}${ext}`;
+    const dest = path.join(aiImagesDir, fileName);
+    fs.writeFileSync(dest, Buffer.from(clean, "base64"));
+    return dest;
+  }
+
+  private async finalizeChunkedRelay(
+    groupId: string,
+    staging: { parts: Map<number, string>; total: number; meta: Record<string, unknown> }
+  ): Promise<void> {
     const sortedIndices = Array.from(staging.parts.keys()).sort((a, b) => a - b);
     const savedPaths = sortedIndices.map((i) => staging.parts.get(i)!).filter(Boolean);
+    await this.finalizeSavedRelayPaths(groupId, savedPaths, staging.meta);
+  }
+
+  private async finalizeAssembledRelay(completion: RelayAssemblyCompletion): Promise<void> {
+    if (!this.firestore) return;
+    const { groupId, images, meta: data } = completion;
+    const savedPaths = images
+      .map((img) => this.saveRelayBase64ToDisk(img.base64, img.mimeType))
+      .filter((p): p is string => Boolean(p));
+    await this.finalizeSavedRelayPaths(groupId, savedPaths, data);
+  }
+
+  private async finalizeSavedRelayPaths(
+    groupId: string,
+    savedPaths: string[],
+    data: Record<string, unknown>
+  ): Promise<void> {
+    if (!this.firestore) return;
     if (savedPaths.length === 0) return;
-    const data = staging.meta;
     if (String(data.relay_type || "") === "shelf_audit") {
       this.insertShelfAuditFromRelay(groupId, data, savedPaths[0]);
       return;
@@ -1183,58 +1225,16 @@ export class OtzarFirebaseSyncService {
         return;
       }
 
-      const aiImagesDir = path.join(this.dataDir, "ai_images");
-      fs.mkdirSync(aiImagesDir, { recursive: true });
+      const saveB64 = (rawInput: unknown, mimeInput: unknown): string | null =>
+        this.saveRelayBase64ToDisk(rawInput, mimeInput);
 
-      const saveB64 = (rawInput: unknown, mimeInput: unknown): string | null => {
-        const raw = String(rawInput || "").trim();
-        if (!raw) return null;
-        const clean = raw.includes(",") ? raw.split(",")[1] : raw;
-        const mime = String(mimeInput || "image/jpeg").toLowerCase();
-        const ext = mime.includes("webp") ? ".webp" : mime.includes("png") ? ".png" : ".jpg";
-        const fileName = `relay_${Date.now()}_${crypto.randomBytes(4).toString("hex")}${ext}`;
-        const dest = path.join(aiImagesDir, fileName);
-        fs.writeFileSync(dest, Buffer.from(clean, "base64"));
-        return dest;
-      };
-
-            // Multi-part chunked relay handling (<450KB each from mobile)
-      if (typeof data.group_id === "string" && typeof data.total_parts === "number" && (data.total_parts as number) > 1) {
-        const groupId = String(data.group_id).trim();
-        const totalParts = Number(data.total_parts) || 1;
-        const partIndex = Number(data.part_index) || 0;
-        let staging = this.relayChunkStaging.get(groupId);
-        if (!staging) {
-          staging = {
-            parts: new Map(),
-            total: totalParts,
-            meta: { ...data },
-            timer: setTimeout(() => {
-              const currentSt = this.relayChunkStaging.get(groupId);
-              if (currentSt && currentSt.parts.size > 0) {
-                void this.finalizeChunkedRelay(groupId, currentSt);
-              }
-              this.relayChunkStaging.delete(groupId);
-            }, 300000),
-          };
-          this.relayChunkStaging.set(groupId, staging);
-        } else if (
-          partIndex === 0 ||
-          (staging.meta.copies_count == null && data.copies_count != null) ||
-          (staging.meta.shelf_measured_at == null && data.shelf_measured_at != null)
-        ) {
-          staging.meta = { ...staging.meta, ...data };
-        }
-        const savedPartPath = saveB64(data.image_base64, data.mime_type);
-        if (savedPartPath) {
-          staging.parts.set(partIndex, savedPartPath);
-        }
+      // Multi-part & byte-chunked relay handling (supports out-of-order byte chunks + legacy multi-part + 15m TTL cleanup)
+      const chunkOutcome = this.relayChunkAssembler.ingest(data);
+      if (chunkOutcome.handled) {
         await deleteDoc(doc(this.firestore, "ai_relay_queue", relayId));
         this.addSparkUsage({ deletes: 1, relayProcessed: 1 });
-        if (staging.parts.size >= staging.total) {
-          clearTimeout(staging.timer);
-          this.relayChunkStaging.delete(groupId);
-          await this.finalizeChunkedRelay(groupId, staging);
+        if (chunkOutcome.completed) {
+          await this.finalizeAssembledRelay(chunkOutcome.completed);
         }
         return;
       }
