@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Hand, MousePointer, ZoomIn, ZoomOut } from "lucide-react";
+import { useCtrlWheelZoom } from "../../lib/ctrlWheelZoom.ts";
 import type { FourCornersNormalized } from "../../../../shared/torah/perspectiveWarp.ts";
 import {
   getActiveDividerPlacementZone,
@@ -224,6 +225,19 @@ export const CalibrationCanvasViewport: React.FC<CalibrationCanvasViewportProps>
     onCanvasToolClick(coords.xPct, coords.yPct);
   };
 
+  useCtrlWheelZoom({
+    containerRef: scrollBoxRef,
+    contentRef: innerCanvasRef,
+    zoom: zoomPct,
+    setZoom: setZoomPct,
+    min: 100,
+    max: 400,
+    step: 25,
+    minTrackpadStep: 10,
+    precision: 0,
+    enabled: true,
+  });
+
   const stepZoom = (delta: number) => {
     setZoomPct((prev) => Math.max(100, Math.min(400, prev + delta)));
   };
@@ -243,7 +257,7 @@ export const CalibrationCanvasViewport: React.FC<CalibrationCanvasViewportProps>
             onClick={() => stepZoom(-50)}
             disabled={zoomPct <= 100}
             className="p-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] cursor-pointer disabled:opacity-40"
-            title="הקטן תצוגה"
+            title="הקטן תצוגה (או Ctrl + גלגלת)"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
@@ -269,7 +283,7 @@ export const CalibrationCanvasViewport: React.FC<CalibrationCanvasViewportProps>
             onClick={() => stepZoom(50)}
             disabled={zoomPct >= 400}
             className="p-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] cursor-pointer disabled:opacity-40"
-            title="הגדל תצוגה"
+            title="הגדל תצוגה (או Ctrl + גלגלת)"
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>

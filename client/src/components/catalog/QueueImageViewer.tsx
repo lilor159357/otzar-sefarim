@@ -1,7 +1,8 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Crop, Maximize2, RotateCw, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { AiQueueItem } from "../../types.ts";
 import { getAdminToken } from "../../lib/adminSession.ts";
+import { useCtrlWheelZoom } from "../../lib/ctrlWheelZoom.ts";
 import { ImageCropModal } from "./ImageCropModal.tsx";
 
 interface QueueImageViewerProps {
@@ -50,7 +51,38 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
   onSaveCroppedImageOnDisk,
 }) => {
   const [showCropModal, setShowCropModal] = useState(false);
+  const [isDraggingLightbox, setIsDraggingLightbox] = useState(false);
+  const inlineStageRef = useRef<HTMLDivElement>(null);
+  const lightboxDialogRef = useRef<HTMLDivElement>(null);
+  const lightboxViewerRef = useRef<HTMLDivElement>(null);
+  const lightboxImgRef = useRef<HTMLImageElement>(null);
+  const lightboxDragRef = useRef<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(null);
   const currentImgUrl = `/api/ai-queue/image/${activeReviewItem.id}?index=${activeImageIndex}&adminToken=${encodeURIComponent(getAdminToken())}&t=${imgCacheBuster}`;
+
+  useCtrlWheelZoom({
+    containerRef: imgViewerRef,
+    contentRef: inlineStageRef,
+    zoom: imgZoom,
+    setZoom: setImgZoom,
+    min: 0.5,
+    max: 4,
+    step: 0.25,
+    precision: 2,
+    enabled: Boolean(activeReviewItem.has_image) && !showCropModal && !imgFullscreen,
+  });
+
+  useCtrlWheelZoom({
+    containerRef: lightboxViewerRef,
+    contentRef: lightboxImgRef,
+    listenRef: lightboxDialogRef,
+    zoom: imgZoom,
+    setZoom: setImgZoom,
+    min: 0.5,
+    max: 4,
+    step: 0.25,
+    precision: 2,
+    enabled: imgFullscreen && Boolean(activeReviewItem.has_image) && !showCropModal,
+  });
 
   return (
     <div className="lg:col-span-5 lg:sticky lg:top-2 lg:self-start rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3 space-y-2.5">
@@ -65,7 +97,7 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
             type="button"
             onClick={() => setImgZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
             className="p-1.5 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] cursor-pointer"
-            title="הקטן"
+            title="הקטן (או Ctrl + גלגלת)"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
@@ -81,7 +113,7 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
             type="button"
             onClick={() => setImgZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
             className="p-1.5 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] cursor-pointer"
-            title="הגדל"
+            title="הגדל (או Ctrl + גלגלת)"
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
@@ -207,6 +239,7 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
             return (
               <div className="w-fit h-fit min-w-full min-h-full flex items-center justify-center p-2">
                 <div
+                  ref={inlineStageRef}
                   style={{ width: `${stageW}px`, height: `${stageH}px` }}
                   className="relative shrink-0 flex items-center justify-center"
                 >
@@ -241,6 +274,7 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
       </div>
       {imgFullscreen && activeReviewItem.has_image && (
         <div
+          ref={lightboxDialogRef}
           className="fixed inset-0 z-50 bg-black/85 flex flex-col p-4"
           role="dialog"
           aria-modal="true"
@@ -262,7 +296,7 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
                 type="button"
                 onClick={() => setImgZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
                 className="p-2 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
-                title="הקטן"
+                title="הקטן (או Ctrl + גלגלת)"
               >
                 <ZoomOut className="w-4 h-4" />
               </button>
@@ -277,7 +311,7 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
                 type="button"
                 onClick={() => setImgZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
                 className="p-2 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
-                title="הגדל"
+                title="הגדל (או Ctrl + גלגלת)"
               >
                 <ZoomIn className="w-4 h-4" />
               </button>
@@ -313,13 +347,44 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
             </div>
           </div>
           <div
+            ref={lightboxViewerRef}
             dir="ltr"
-            className="relative z-10 flex-1 overflow-auto rounded-xl bg-black/40"
+            onMouseDown={(e) => {
+              if (!lightboxViewerRef.current || imgZoom <= 1) return;
+              setIsDraggingLightbox(true);
+              lightboxDragRef.current = {
+                startX: e.clientX,
+                startY: e.clientY,
+                scrollLeft: lightboxViewerRef.current.scrollLeft,
+                scrollTop: lightboxViewerRef.current.scrollTop,
+              };
+            }}
+            onMouseMove={(e) => {
+              if (!isDraggingLightbox || !lightboxDragRef.current || !lightboxViewerRef.current) return;
+              e.preventDefault();
+              const dx = e.clientX - lightboxDragRef.current.startX;
+              const dy = e.clientY - lightboxDragRef.current.startY;
+              lightboxViewerRef.current.scrollLeft = lightboxDragRef.current.scrollLeft - dx;
+              lightboxViewerRef.current.scrollTop = lightboxDragRef.current.scrollTop - dy;
+            }}
+            onMouseUp={() => {
+              setIsDraggingLightbox(false);
+              lightboxDragRef.current = null;
+            }}
+            onMouseLeave={() => {
+              setIsDraggingLightbox(false);
+              lightboxDragRef.current = null;
+            }}
+            className={`relative z-10 flex-1 overflow-auto rounded-xl bg-black/40 select-none ${
+              imgZoom > 1 ? (isDraggingLightbox ? "cursor-grabbing" : "cursor-grab") : ""
+            }`}
           >
             <div className="w-fit h-fit min-w-full min-h-full flex items-center justify-center p-6">
               <img
+                ref={lightboxImgRef}
                 src={currentImgUrl}
                 alt="שער הספר בהגדלה"
+                draggable={false}
                 style={{
                   width: imgNaturalSize
                     ? `${Math.round(imgNaturalSize.w * Math.min(900 / imgNaturalSize.w, 680 / imgNaturalSize.h) * imgZoom)}px`
