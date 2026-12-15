@@ -246,6 +246,7 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
       sub_series: string;
       volume: string;
       set_global_number: number | null;
+      set_global_end: number | null;
       coverage_range: string;
       category: string;
       categories_json: string;
@@ -261,7 +262,7 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
       created_at: string | null;
       updated_at: string | null;
     }>(
-      "SELECT barcode, title, set_name, sub_series, volume, set_global_number, coverage_range, category, categories_json, cabinet_id, shelf_number, format_size, thickness_mm, thickness_source, placement_orientation, pages_count, status, location_updated_at, created_at, updated_at FROM books WHERE deleted_at IS NULL"
+      "SELECT barcode, title, set_name, sub_series, volume, set_global_number, set_global_end, coverage_range, category, categories_json, cabinet_id, shelf_number, format_size, thickness_mm, thickness_source, placement_orientation, pages_count, status, location_updated_at, created_at, updated_at FROM books WHERE deleted_at IS NULL"
     );
 
     const roomRaw = getJsonSetting<{ width_m?: number; length_m?: number }>(db, "room_dimensions", { width_m: 6, length_m: 5 });

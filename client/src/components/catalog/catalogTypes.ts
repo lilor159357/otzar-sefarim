@@ -46,6 +46,7 @@ export interface RevVolumeRow {
   volume: string;
   sub_series?: string;
   set_global_number?: number | null;
+  set_global_end?: number | null;
   coverage_range?: string;
   format_size?: string;
   pub_year?: string;

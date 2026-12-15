@@ -14,6 +14,7 @@ import {
   normalizeAuthorsList,
   normalizeCategoriesList,
   normalizeCoverageRange,
+  normalizeGlobalNumberRange,
   normalizeTitlesList,
   resolveBookAuthors,
   resolveBookCategories,
@@ -90,12 +91,14 @@ export function registerBookSetRoutes(
         {
           sub_series: String(a.sub_series || ""),
           set_global_number: a.set_global_number != null ? Number(a.set_global_number) : null,
+          set_global_end: a.set_global_end != null ? Number(a.set_global_end) : null,
           volume: String(a.volume || ""),
           title: String(a.title || ""),
         },
         {
           sub_series: String(b.sub_series || ""),
           set_global_number: b.set_global_number != null ? Number(b.set_global_number) : null,
+          set_global_end: b.set_global_end != null ? Number(b.set_global_end) : null,
           volume: String(b.volume || ""),
           title: String(b.title || ""),
         },
@@ -121,6 +124,7 @@ export function registerBookSetRoutes(
         volume: String(r.volume || ""),
         coverage_range: String(r.coverage_range || ""),
         set_global_number: r.set_global_number != null ? Number(r.set_global_number) : null,
+        set_global_end: r.set_global_end != null ? Number(r.set_global_end) : null,
       })),
       setName,
       ignoredKeys
@@ -249,8 +253,9 @@ export function registerBookSetRoutes(
         volume: string;
         coverage_range: string;
         set_global_number: number | null;
+        set_global_end: number | null;
       }>(
-        "SELECT barcode, title, set_name, sub_series, volume, coverage_range, set_global_number FROM books WHERE LOWER(set_name) = LOWER(?) AND deleted_at IS NULL",
+        "SELECT barcode, title, set_name, sub_series, volume, coverage_range, set_global_number, set_global_end FROM books WHERE LOWER(set_name) = LOWER(?) AND deleted_at IS NULL",
         sName
       );
       const slots = computeMissingSetSlots(setBooks, sName, ignoredKeys);
@@ -372,12 +377,15 @@ export function registerBookSetRoutes(
         const nextTitlesJson = serializeTitlesJson(nextTitlesArr.length > 0 ? nextTitlesArr : (nextTitle ? [nextTitle] : []));
         const nextSetName = "set_name" in fields ? String(fields.set_name ?? "").trim() : String(existing.set_name || "");
         const nextSubSeries = "sub_series" in fields ? String(fields.sub_series ?? "").trim() : String(existing.sub_series || "");
-        const nextGlobalNum =
-          "set_global_number" in fields
-            ? (fields.set_global_number !== null && fields.set_global_number !== "" && Number(fields.set_global_number) > 0
-                ? Math.round(Number(fields.set_global_number))
-                : null)
-            : (existing.set_global_number != null ? Number(existing.set_global_number) : null);
+        const nextGlobalRange =
+          "set_global_number" in fields || "set_global_end" in fields
+            ? normalizeGlobalNumberRange(
+                "set_global_number" in fields ? fields.set_global_number : existing.set_global_number,
+                "set_global_end" in fields ? fields.set_global_end : null
+              )
+            : normalizeGlobalNumberRange(existing.set_global_number, existing.set_global_end);
+        const nextGlobalNum = nextGlobalRange?.start ?? null;
+        const nextGlobalEnd = nextGlobalRange?.end ?? null;
         const nextAuthorsArr = "authors" in fields && Array.isArray(fields.authors)
           ? normalizeAuthorsList(fields.authors)
           : "author" in fields
@@ -511,13 +519,14 @@ export function registerBookSetRoutes(
         });
         db.run(
           `UPDATE books
-           SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, ai_csv_status = ?, ai_csv_checked_at = ?, location_updated_at = ?, updated_at = ?
+           SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, set_global_end = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, ai_csv_status = ?, ai_csv_checked_at = ?, location_updated_at = ?, updated_at = ?
            WHERE barcode = ?`,
           nextTitle || String(existing.title || ""),
           nextTitlesJson,
           nextSetName,
           nextSubSeries,
           nextGlobalNum,
+          nextGlobalEnd,
           nextAuthor,
           nextAuthorsJson,
           nextVolume,
@@ -673,6 +682,7 @@ export function registerBookSetRoutes(
             coverage_range: String(b.coverage_range || ""),
             title: String(b.title || ""),
             set_global_number: b.set_global_number != null ? Number(b.set_global_number) : null,
+            set_global_end: b.set_global_end != null ? Number(b.set_global_end) : null,
           },
           rows.map((r) => ({
             sub_series: String(r.sub_series || ""),
@@ -680,6 +690,7 @@ export function registerBookSetRoutes(
             coverage_range: String(r.coverage_range || ""),
             title: String(r.title || ""),
             set_global_number: r.set_global_number != null ? Number(r.set_global_number) : null,
+            set_global_end: r.set_global_end != null ? Number(r.set_global_end) : null,
           }))
         )) {
           continue;

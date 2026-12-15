@@ -14,6 +14,7 @@ import {
   normalizeAuthorsList,
   normalizeCategoriesList,
   normalizeCoverageRange,
+  normalizeGlobalNumberRange,
   normalizeTitlesList,
   stripOverlappingVolumeFromTitle,
   resolveBookAuthors,
@@ -48,6 +49,7 @@ export interface ExtractedBookMetadata {
   set_name?: string;
   sub_series?: string;
   set_global_number?: number | null;
+  set_global_end?: number | null;
   coverage_range?: string;
   format_size?: string;
   author: string;
@@ -70,6 +72,7 @@ export interface ExtractedShelfSetVolume {
   volume: string;
   sub_series?: string;
   set_global_number?: number | null;
+  set_global_end?: number | null;
   coverage_range?: string;
   format_size?: string;
   pub_year?: string;
@@ -957,7 +960,8 @@ export async function analyzeBookCoverImage(
               },
               set_name: { type: Type.STRING, description: "שם הסט או הסדרה הראשית אם הספר שייך לסט רב-כרכי, ריק אם ספר בודד" },
               sub_series: { type: Type.STRING, description: "תת-סדרה, מסכת או חטיבה בתוך הסט (כגון 'מסכת שבת' או 'אורח חיים'), ריק אם אין" },
-              set_global_number: { type: Type.INTEGER, description: "מספר הכרך הכללי בסדרה הגדולה (מספר שלם בלבד, או 0 אם לא ידוע)" },
+              set_global_number: { type: Type.INTEGER, description: "מספר הכרך הכללי בסדרה הגדולה (מספר שלם 1, 2, 3...; ואם כרך אחד מאגד רצף כגון ד–ה, מספר ההתחלה 4; או 0 אם לא ידוע)" },
+              set_global_end: { type: Type.INTEGER, description: "רק אם כרך פיזי יחיד מאגד רצף כרכים ממוספרים יחד (כגון 'כרכים ד–ה' או '4-5'): הזן כאן את מספר הסיום (למשל 5) לצד set_global_number (4). אחרת 0" },
               volume: { type: Type.STRING, description: "סימון הכרך/חלק המדויק כפי שמופיע בספר (*, **, II, חלק א׳, כרך ב׳ וכו׳)" },
               coverage_range: { type: Type.STRING, description: "טווח סימנים, דפים, פרקים או עמודים (כגון 'סימנים א׳–קנ״ב' או 'דפים ב׳–ס״ד'), ריק אם אין" },
               authors: {
@@ -996,7 +1000,7 @@ export async function analyzeBookCoverImage(
 
   const rawText = (response.text || "{}").trim();
   const parsed = JSON.parse(rawText) as Partial<ExtractedBookMetadata>;
-  const rawGlobalNum = Number(parsed.set_global_number);
+  const parsedGlobalRange = normalizeGlobalNumberRange(parsed.set_global_number, parsed.set_global_end);
   const normalizedAuthors = normalizeAuthorsList(
     Array.isArray(parsed.authors) && parsed.authors.length > 0
       ? parsed.authors
@@ -1031,7 +1035,8 @@ export async function analyzeBookCoverImage(
     titles: normalizedTitles.length > 0 ? normalizedTitles : (primaryTitle ? [primaryTitle] : []),
     set_name: parsedSetName,
     sub_series: parsedSubSeries,
-    set_global_number: Number.isFinite(rawGlobalNum) && rawGlobalNum > 0 ? Math.round(rawGlobalNum) : null,
+    set_global_number: parsedGlobalRange?.start ?? null,
+    set_global_end: parsedGlobalRange?.end ?? null,
     coverage_range: normalizeCoverageRange(String(parsed.coverage_range || "").trim(), options?.existingSetContext?.dominantCoverageUnit || "any"),
     author: joinedAuthor,
     authors: normalizedAuthors,
@@ -1067,7 +1072,7 @@ export interface ExistingSetContext {
   cabinet_id?: number | null;
   shelf_number?: number | null;
   dominantCoverageUnit?: CoverageUnit;
-  existingBooksSnapshot?: Array<{ sub_series?: string; volume?: string; coverage_range?: string; set_global_number?: number | null }>;
+  existingBooksSnapshot?: Array<{ sub_series?: string; volume?: string; coverage_range?: string; set_global_number?: number | null; set_global_end?: number | null }>;
   missingSlots?: Array<{ subSeries: string; suggestedVolume: string; suggestedGlobalNumber: number | null; index: number }>;
   samplePatterns?: Array<{ title?: string; sub_series?: string; volume?: string; coverage_range?: string }>;
 }
@@ -1195,7 +1200,8 @@ export async function analyzeShelfSetImages(
                     title: { type: Type.STRING, description: "כותרת ספר פרטנית/נושאית ייחודית בלבד — השאר ריק (\"\") אם הערך כבר מופיע ב-sub_series או ב-set_name (לעולם אל תשכפל את sub_series לתוך title)" },
                     volume: { type: Type.STRING, description: "סימון הכרך או החלק הפנימי בלבד ללא חזרה על שם תת-הסדרה (*, **, II, חלק א׳, או א׳/כרך ג׳ כשאין sub_series). אם יש sub_series (כגון 'משפטים, שופטים' או 'בראשית') ומספר כללי בסט (set_global_number = 7) ללא פיצול פנימי — השאר volume ריק (\"\") ואל תכפיל כאן את 'ז׳'! כשמופיעים גם מספר כללי בסט וגם חלק פנימי בתת-סדרה (כרך ג׳ / מועד חלק א׳), רשום כאן רק את 'חלק א׳' ואת 3 ב-set_global_number. אם השדרה קרועה/חסרה/בלתי קריאה — השאר \"\"." },
                     sub_series: { type: Type.STRING, description: "תת-סדרה, סדר, מסכת או חטיבה בתוך הסט אם קיימת (למשל מועד, נשים נזיקין, מסכת שבת)" },
-                    set_global_number: { type: Type.INTEGER, description: "מספר הכרך הכללי הרציף בסדרה כולה (מספר שלם 1, 2, 3... אם מופיע מספור כללי לצד תת-סדרה או בלעדיה, או 0 אם אין)" },
+                    set_global_number: { type: Type.INTEGER, description: "מספר הכרך הכללי הרציף בסדרה כולה (מספר שלם 1, 2, 3...; ואם שדרה מאגדת רצף כגון ד–ה, מספר ההתחלה 4; או 0 אם אין)" },
+                    set_global_end: { type: Type.INTEGER, description: "רק אם שדרה אחת מאגדת טווח רציף של כרכים ממוספרים יחד (כגון 'ד–ה' או '4-5'): מספר הסיום (5), אחרת 0" },
                     coverage_range: { type: Type.STRING, description: "טווח סימנים, דפים, פרשות או פרקים אם נראה על השדרה" },
                     format_size: { type: Type.STRING, description: "גודל/פורמט הכרך (כיס / רגיל / גדול / מוגדל)" },
                     pub_year: { type: Type.STRING, description: "שנת הוצאה אם מופיעה" },
@@ -1224,13 +1230,14 @@ export async function analyzeShelfSetImages(
   const resolvedSetName = String(parsed.set_name || existingSetContext?.set_name || "").trim();
   const prefUnit: CoverageUnit = existingSetContext?.dominantCoverageUnit || "any";
   const mappedVolumes = rawVolumes.map((v) => {
-    const gn = Number(v.set_global_number);
+    const gnRange = normalizeGlobalNumberRange(v.set_global_number, v.set_global_end);
     const cleaned = normalizeShelfSetVolumeRow(
       {
         title: v.title ? String(v.title).trim() : "",
         volume: String(v.volume || "").trim(),
         sub_series: v.sub_series ? String(v.sub_series).trim() : "",
-        set_global_number: Number.isFinite(gn) && gn > 0 ? Math.round(gn) : null,
+        set_global_number: gnRange?.start ?? null,
+        set_global_end: gnRange?.end ?? null,
         notes: v.notes ? String(v.notes).trim() : "",
       },
       { setName: resolvedSetName }
@@ -1240,6 +1247,7 @@ export async function analyzeShelfSetImages(
       volume: cleaned.volume || "",
       sub_series: cleaned.sub_series || "",
       set_global_number: cleaned.set_global_number ?? null,
+      set_global_end: cleaned.set_global_end ?? null,
       coverage_range: normalizeCoverageRange(v.coverage_range ? String(v.coverage_range).trim() : "", prefUnit),
       format_size: v.format_size ? String(v.format_size).trim() : undefined,
       pub_year: v.pub_year ? String(v.pub_year).trim() : undefined,
@@ -1367,6 +1375,7 @@ export async function reanalyzeApprovedBook(
     set_name?: string;
     sub_series?: string;
     set_global_number?: number | null;
+    set_global_end?: number | null;
     coverage_range?: string;
     author?: string;
     authors?: string[];
@@ -1395,6 +1404,7 @@ export async function reanalyzeApprovedBook(
     set_name: existingBook.set_name || "",
     sub_series: existingBook.sub_series || "",
     set_global_number: existingBook.set_global_number ?? null,
+    set_global_end: existingBook.set_global_end ?? null,
     volume: existingBook.volume || "",
     coverage_range: existingBook.coverage_range || "",
     author: existingBook.author || "",
@@ -1442,7 +1452,8 @@ ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPromp
               titles: { type: Type.ARRAY, items: { type: Type.STRING } },
               set_name: { type: Type.STRING },
               sub_series: { type: Type.STRING },
-              set_global_number: { type: Type.INTEGER },
+              set_global_number: { type: Type.INTEGER, description: "מספר כרך כללי בסט (מספר שלם 1, 2, 3...; בטווח ד–ה זה 4; או 0 אם אין)" },
+              set_global_end: { type: Type.INTEGER, description: "רק אם הכרך מאגד רצף כרכים ממוספרים יחד (כגון 'ד–ה' או '4-5'): מספר הסיום (5), אחרת 0" },
               volume: { type: Type.STRING },
               coverage_range: { type: Type.STRING },
               authors: { type: Type.ARRAY, items: { type: Type.STRING } },
@@ -1469,7 +1480,7 @@ ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPromp
 
   const rawText = (response.text || "{}").trim();
   const parsed = JSON.parse(rawText) as Partial<ExtractedBookMetadata>;
-  const rawGlobalNum = Number(parsed.set_global_number);
+  const reGlobalRange = normalizeGlobalNumberRange(parsed.set_global_number, parsed.set_global_end);
   const reAuthors = normalizeAuthorsList(
     Array.isArray(parsed.authors) && parsed.authors.length > 0
       ? parsed.authors
@@ -1504,7 +1515,8 @@ ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPromp
     titles: reTitles.length > 0 ? reTitles : (rePrimaryTitle ? [rePrimaryTitle] : []),
     set_name: reSetName,
     sub_series: reSubSeries,
-    set_global_number: Number.isFinite(rawGlobalNum) && rawGlobalNum > 0 ? Math.round(rawGlobalNum) : null,
+    set_global_number: reGlobalRange?.start ?? null,
+    set_global_end: reGlobalRange?.end ?? null,
     coverage_range: normalizeCoverageRange(String(parsed.coverage_range || "").trim(), options?.existingSetContext?.dominantCoverageUnit || "any"),
     author: reJoinedAuthor,
     authors: reAuthors,

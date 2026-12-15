@@ -3,7 +3,7 @@ import { AlertTriangle, Copy, Save, Sparkles, Trash2, Wand2 } from "lucide-react
 import type { BookRow, CabinetRow, UnifiedShelfRow } from "../../types.ts";
 import { FORMAT_SIZE_OPTIONS } from "../../types.ts";
 import { MeasuredShelfWarningBanner } from "../MeasuredShelfWarningBanner.tsx";
-import type { CoverageAnomalyWarning } from "../../lib/torahUtils.ts";
+import { formatHebrewGlobalRange, parseGlobalNumberRangeInput, type CoverageAnomalyWarning } from "../../lib/torahUtils.ts";
 import type { PatternTargetField } from "../SetPatternBuilderModal.tsx";
 import { AutocompleteInput } from "../AutocompleteInput.tsx";
 import { AuthorsArrayInput } from "../AuthorsArrayInput.tsx";
@@ -300,13 +300,27 @@ export const LocationEditForm: React.FC<LocationEditFormProps> = ({
           <label htmlFor="loc-set-global-number" className="block text-xs font-medium mb-1">מספר כרך כללי בסדרה (אופציונלי)</label>
           <input
             id="loc-set-global-number"
-            type="number"
-            min={1}
+            type="text"
             value={setGlobalNumber}
             onChange={(e) => onSetGlobalNumberChange(e.target.value)}
-            placeholder="למשל: 3 מתוך 50"
-            className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
+            onBlur={() => {
+              if (!setGlobalNumber.trim()) {
+                onSetGlobalNumberChange("");
+                return;
+              }
+              const parsed = parseGlobalNumberRangeInput(setGlobalNumber);
+              if (parsed) onSetGlobalNumberChange(formatHebrewGlobalRange(parsed.start, parsed.end));
+            }}
+            placeholder="למשל: ג׳, 3 או ד׳–ה׳"
+            className={`w-full px-3 py-2 rounded-lg border bg-[var(--otzar-bg)] ${
+              setGlobalNumber.trim() && !parseGlobalNumberRangeInput(setGlobalNumber)
+                ? "border-red-500"
+                : "border-[var(--otzar-border-muted)]"
+            }`}
           />
+          {setGlobalNumber.trim() && !parseGlobalNumberRangeInput(setGlobalNumber) && (
+            <p className="text-[11px] text-red-600 mt-1">הזן מספר (ג׳) או טווח רציף (ד׳–ה׳)</p>
+          )}
         </div>
         <div>
           <div className="flex items-center justify-between gap-2 mb-1">

@@ -2,6 +2,7 @@ import {
   escapeRegExpCanon,
   extractVolumeNumberIndex,
   normalizeCanonInput,
+  parseGlobalNumberRangeInput,
   torahSubSeriesRank,
 } from "./gematriaAndCanon.ts";
 import {
@@ -45,6 +46,7 @@ export interface CoverageBookInput {
   volume?: string;
   coverage_range?: string;
   set_global_number?: number | null;
+  set_global_end?: number | null;
 }
 
 export interface CoverageVolumeSuggestion {
@@ -660,6 +662,9 @@ export function computeMissingSetSlots(
             const rootVolKey = makeMissingVolumeIgnoreKey(cleanSet, "", "volume", i);
             if (seenKeys.has(rootVolKey)) continue;
           }
+          if (slotType === "volume" && subSeries === "" && globalIndexToBook.has(i)) {
+            continue;
+          }
           const key = makeMissingVolumeIgnoreKey(cleanSet, subSeries, slotType, i);
           if (seenKeys.has(key)) continue;
           seenKeys.add(key);
@@ -684,15 +689,22 @@ export function computeMissingSetSlots(
     }
   };
 
-  // Track global numbers across the set
+  // Track global numbers across the set (covering both single numbers and start..end ranges)
   const globalIndexToBook = new Map<number, BookEntry>();
   let explicitGlobalCount = 0;
   for (const b of books) {
     const gn = b.set_global_number != null ? Number(b.set_global_number) : 0;
     if (Number.isFinite(gn) && gn > 0) {
       explicitGlobalCount += 1;
-      const rounded = Math.round(gn);
-      if (!globalIndexToBook.has(rounded)) globalIndexToBook.set(rounded, b);
+      const start = Math.round(gn);
+      const rawEnd = b.set_global_end != null ? Number(b.set_global_end) : 0;
+      const end =
+        Number.isFinite(rawEnd) && rawEnd > start && rawEnd - start <= 25
+          ? Math.round(rawEnd)
+          : start;
+      for (let k = start; k <= end; k++) {
+        if (!globalIndexToBook.has(k)) globalIndexToBook.set(k, b);
+      }
     }
   }
 
@@ -713,9 +725,24 @@ export function computeMissingSetSlots(
       const inferred = bc ? inferredByBarcode.get(bc) : undefined;
       if (!sampleVol && String(b.volume || "").trim()) sampleVol = String(b.volume || "").trim();
       if (!sampleVol && inferred?.suggestedVolume) sampleVol = inferred.suggestedVolume;
-      const idx = extractVolumeNumberIndex(b.volume, null) ?? inferred?.inferredIndex ?? null;
-      if (idx != null && idx > 0 && !volIndexToBook.has(idx)) {
-        volIndexToBook.set(idx, b);
+      const volRange = parseGlobalNumberRangeInput(b.volume);
+      if (volRange && volRange.end != null && volRange.end > volRange.start) {
+        for (let k = volRange.start; k <= volRange.end; k++) {
+          if (!volIndexToBook.has(k)) volIndexToBook.set(k, b);
+        }
+      } else {
+        const idx = extractVolumeNumberIndex(b.volume, null) ?? inferred?.inferredIndex ?? null;
+        if (idx != null && idx > 0) {
+          const gnStart = b.set_global_number != null ? Math.round(Number(b.set_global_number)) : 0;
+          const gnEnd = b.set_global_end != null ? Math.round(Number(b.set_global_end)) : 0;
+          const end =
+            !subSeries && gnStart === idx && Number.isFinite(gnEnd) && gnEnd > idx && gnEnd - idx <= 25
+              ? gnEnd
+              : idx;
+          for (let k = idx; k <= end; k++) {
+            if (!volIndexToBook.has(k)) volIndexToBook.set(k, b);
+          }
+        }
       }
     }
     if (volIndexToBook.size === 0) continue;
@@ -827,6 +854,7 @@ interface SameSetMetaBook {
   coverage_range?: string;
   title?: string;
   set_global_number?: number | null;
+  set_global_end?: number | null;
 }
 
 interface PrecomputedSetSubSeriesStats {
@@ -918,6 +946,7 @@ export function shouldSuppressSingleVolumeLabel(
     coverage_range?: string;
     title?: string;
     set_global_number?: number | null;
+    set_global_end?: number | null;
   },
   sameSetBooks?: Array<{
     sub_series?: string;
@@ -925,6 +954,7 @@ export function shouldSuppressSingleVolumeLabel(
     coverage_range?: string;
     title?: string;
     set_global_number?: number | null;
+    set_global_end?: number | null;
   }>
 ): boolean {
   const vol = String(book.volume || "").trim();

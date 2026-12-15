@@ -14,6 +14,7 @@ import {
   normalizeAuthorsList,
   normalizeCategoriesList,
   normalizeCoverageRange,
+  normalizeGlobalNumberRange,
   normalizeTitlesList,
   resolveBookAuthors,
   resolveBookCategories,
@@ -150,6 +151,7 @@ export function registerBookRoutes(
       set_name = "",
       sub_series = "",
       set_global_number = null,
+      set_global_end = null,
       author = "",
       authors,
       volume = "",
@@ -174,7 +176,9 @@ export function registerBookRoutes(
       copiesCount = 1,
       barcode: explicitBarcode,
     } = req.body || {};
-    const parsedGlobalNum = set_global_number !== null && set_global_number !== "" && Number(set_global_number) > 0 ? Math.round(Number(set_global_number)) : null;
+    const postGlobalRange = normalizeGlobalNumberRange(set_global_number, set_global_end);
+    const parsedGlobalNum = postGlobalRange?.start ?? null;
+    const parsedGlobalEnd = postGlobalRange?.end ?? null;
 
     const postTitles = Array.isArray(titles)
       ? normalizeTitlesList(titles)
@@ -237,9 +241,9 @@ export function registerBookRoutes(
           nowIso: now,
         });
         db.run(
-          `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, thickness_source, placement_orientation, pages_count, barcode_status, location_updated_at, sync_id, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          code, primaryTitle, postTitlesJson, cleanSetName, cleanSubSeries, parsedGlobalNum, postAuthorDisplay, postAuthorsJson, finalVolume, normalizedCov, String(publisher).trim(),
+          `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, set_global_end, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, thickness_source, placement_orientation, pages_count, barcode_status, location_updated_at, sync_id, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          code, primaryTitle, postTitlesJson, cleanSetName, cleanSubSeries, parsedGlobalNum, parsedGlobalEnd, postAuthorDisplay, postAuthorsJson, finalVolume, normalizedCov, String(publisher).trim(),
           String(pub_year).trim(), String(edition).trim(),
           primaryCategory, postCategoriesJson, JSON.stringify(tagsArr), norm, cabinet_id ? Number(cabinet_id) : null,
           shelf_number ? Number(shelf_number) : null, String(notes).trim(), status, now,
@@ -288,6 +292,7 @@ export function registerBookRoutes(
       set_name = existing.set_name || "",
       sub_series = existing.sub_series || "",
       set_global_number = existing.set_global_number ?? null,
+      set_global_end = "set_global_number" in bodyObj || "set_global_end" in bodyObj ? null : (existing.set_global_end ?? null),
       author,
       authors,
       volume = existing.volume,
@@ -334,7 +339,9 @@ export function registerBookRoutes(
       ? "lying_top"
       : "standing";
     const parsedPages = pages_count !== null && pages_count !== "" && Number(pages_count) > 0 ? Math.round(Number(pages_count)) : null;
-    const parsedGlobalNum = set_global_number !== null && set_global_number !== "" && Number(set_global_number) > 0 ? Math.round(Number(set_global_number)) : null;
+    const putGlobalRange = normalizeGlobalNumberRange(set_global_number, set_global_end);
+    const parsedGlobalNum = putGlobalRange?.start ?? null;
+    const parsedGlobalEnd = putGlobalRange?.end ?? null;
     const cleanSetName = String(set_name || "").trim();
     const cleanSubSeries = String(sub_series || "").trim();
     const preferredCovUnit = cleanSetName ? resolvePreferredCoverageUnitForSet(db, cleanSetName) : "any";
@@ -428,13 +435,14 @@ export function registerBookRoutes(
     db.transaction(() => {
       db.run(
         `UPDATE books
-         SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, barcode_status = ?, ai_csv_status = ?, ai_csv_checked_at = ?, location_updated_at = ?, updated_at = ?
+         SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, set_global_end = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, barcode_status = ?, ai_csv_status = ?, ai_csv_checked_at = ?, location_updated_at = ?, updated_at = ?
          WHERE barcode = ?`,
         putPrimaryTitle,
         putTitlesJson,
         cleanSetName,
         cleanSubSeries,
         parsedGlobalNum,
+        parsedGlobalEnd,
         putAuthorDisplay,
         putAuthorsJson,
         finalVolume,

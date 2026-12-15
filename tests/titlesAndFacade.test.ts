@@ -1,5 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import * as facade from "../shared/torah/volumeAndCoverage.ts";
 import * as gematriaAndCanon from "../shared/torah/gematriaAndCanon.ts";
 import * as setSorting from "../shared/torah/setSorting.ts";
@@ -341,5 +344,39 @@ describe("Facade volumeAndCoverage.ts 100% export parity", () => {
       if (!(k in facadeRecord)) missingFromFacade.push(k);
     }
     assert.deepEqual(missingFromFacade, []);
+  });
+
+  it("matches Mobile shared/torah range parsing, sorting, missing slots, and display layout parity when sibling repo exists", async () => {
+    const mobileVolPath = path.resolve(process.cwd(), "..", "OtzarSefarimMobile", "shared", "torah", "volumeAndCoverage.ts");
+    const mobileLayoutPath = path.resolve(process.cwd(), "..", "OtzarSefarimMobile", "shared", "torah", "bookDisplayLayout.ts");
+    if (!fs.existsSync(mobileVolPath) || !fs.existsSync(mobileLayoutPath)) {
+      return;
+    }
+    const mobileVol = await import(pathToFileURL(mobileVolPath).href);
+    const mobileLayout = await import(pathToFileURL(mobileLayoutPath).href);
+
+    assert.deepEqual(mobileVol.parseGlobalNumberRangeInput("ד-ה"), { start: 4, end: 5 });
+    assert.equal(mobileVol.parseGlobalNumberRangeInput("א, ג"), null);
+    assert.equal(mobileVol.formatHebrewGlobalRange(4, 5), "ד׳–ה׳");
+
+    const sampleSet = [
+      { barcode: "1", title: "סט", set_name: "סט", set_global_number: 1, set_global_end: null },
+      { barcode: "2", title: "סט", set_name: "סט", set_global_number: 2, set_global_end: null },
+      { barcode: "3", title: "סט", set_name: "סט", set_global_number: 3, set_global_end: null },
+      { barcode: "45", title: "סט", set_name: "סט", set_global_number: 4, set_global_end: 5 },
+      { barcode: "6", title: "סט", set_name: "סט", set_global_number: 6, set_global_end: null },
+    ];
+    assert.deepEqual(mobileVol.computeMissingSetSlots(sampleSet, "סט"), []);
+
+    const mobileParts = mobileLayout.formatBookDisplayParts({
+      title: "משנה תורה",
+      set_name: "משנה תורה",
+      sub_series: "מועד",
+      volume: "חלק א׳",
+      set_global_number: 4,
+      set_global_end: 5,
+    });
+    assert.deepEqual(mobileParts.prefixParts, ["ד׳–ה׳"]);
+    assert.deepEqual(mobileParts.headerParts, ["מועד (חלק א׳)"]);
   });
 });

@@ -10,12 +10,12 @@ import {
   resolveShelfVolumeCopiesCount,
 } from "../../../../shared/torah/relayCopies.ts";
 import {
-  formatHebrewGlobalNumber,
+  formatHebrewGlobalRange,
   joinAuthorsDisplay,
   normalizeAuthorsList,
   normalizeCategoriesList,
   normalizeTitlesList,
-  parseGlobalNumberInput,
+  parseGlobalNumberRangeInput,
 } from "../../lib/torahUtils.ts";
 import type { CatalogSubTab, RevExistingSetInfo, RevVolumeRow } from "./catalogTypes.ts";
 import { getAdminToken } from "../../lib/adminSession.ts";
@@ -200,7 +200,7 @@ export function useAiReviewQueue({
     }
     setRevVolume(ex?.volume || "");
     setRevSubSeries(ex?.sub_series || "");
-    setRevSetGlobalNumber(formatHebrewGlobalNumber(ex?.set_global_number));
+    setRevSetGlobalNumber(formatHebrewGlobalRange(ex?.set_global_number, ex?.set_global_end));
     setRevCoverageRange(ex?.coverage_range || "");
     setShelfScanSortMode("scan");
     const rawVols =
@@ -219,6 +219,7 @@ export function useAiReviewQueue({
                   volume: String(v.volume || ""),
                   sub_series: v.sub_series ? String(v.sub_series) : "",
                   set_global_number: v.set_global_number ?? null,
+                  set_global_end: v.set_global_end ?? null,
                   notes: v.notes ? String(v.notes) : "",
                 },
                 { setName: ex?.set_name, baseTitle: exTitles[0] || ex?.title || "" }
@@ -228,6 +229,7 @@ export function useAiReviewQueue({
                 volume: cleaned.volume || "",
                 sub_series: cleaned.sub_series || "",
                 set_global_number: cleaned.set_global_number ?? null,
+                set_global_end: cleaned.set_global_end ?? null,
                 coverage_range: v.coverage_range ? String(v.coverage_range) : "",
                 format_size: (v as any).format_size ? String((v as any).format_size) : "",
                 pub_year: (v as any).pub_year ? String((v as any).pub_year) : "",
@@ -491,6 +493,13 @@ export function useAiReviewQueue({
       setAiError(t("catalog.shelfSetMissingRowContent"));
       return;
     }
+    const parsedGlobalRange = !isBatchShelfSet && revSetGlobalNumber.trim()
+      ? parseGlobalNumberRangeInput(revSetGlobalNumber)
+      : null;
+    if (!isBatchShelfSet && revSetGlobalNumber.trim() && !parsedGlobalRange) {
+      setAiError("טווח מספר כללי בסט אינו תקין (למשל: ג׳ או ד׳–ה׳)");
+      return;
+    }
     setApproving(true);
     setReviewNotice(null);
     setAiError(null);
@@ -503,7 +512,8 @@ export function useAiReviewQueue({
           titles: normalizeTitlesList(revTitles.length > 0 && revTitles[0].trim() ? revTitles : [effectiveTitle]),
           set_name: revSetName.trim(),
           sub_series: revSubSeries.trim() || null,
-          set_global_number: isBatchShelfSet ? null : parseGlobalNumberInput(revSetGlobalNumber),
+          set_global_number: isBatchShelfSet ? null : (parsedGlobalRange ? parsedGlobalRange.start : null),
+          set_global_end: isBatchShelfSet ? null : (parsedGlobalRange ? parsedGlobalRange.end : null),
           coverage_range: revCoverageRange.trim() || null,
           authors: normalizeAuthorsList(revAuthors),
           author: joinAuthorsDisplay(revAuthors),

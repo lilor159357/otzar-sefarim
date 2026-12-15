@@ -1,5 +1,6 @@
 import {
   formatHebrewGlobalNumber,
+  formatHebrewGlobalRange,
   normalizeCanonInput,
   numberToHebrewGematriya,
   extractVolumeNumberIndex,
@@ -216,6 +217,7 @@ export interface DisplayFormatBookInput {
   volume?: string;
   coverage_range?: string;
   set_global_number?: number | null;
+  set_global_end?: number | null;
   category?: string;
   categories?: unknown;
   categories_json?: unknown;
@@ -227,9 +229,13 @@ export interface DisplayFormatBookInput {
 
 export function formatSetGlobalNumberLabel(
   gnRaw: unknown,
-  format: GlobalNumberDisplayFormat = "letter"
+  format: GlobalNumberDisplayFormat = "letter",
+  gnEndRaw?: unknown
 ): string {
-  const heb = formatHebrewGlobalNumber(gnRaw as number | null | undefined);
+  const heb =
+    gnEndRaw != null
+      ? formatHebrewGlobalRange(gnRaw as number | null | undefined, gnEndRaw as number | null | undefined)
+      : formatHebrewGlobalNumber(gnRaw as number | null | undefined);
   if (!heb) return "";
   if (format === "chelek") return `חלק ${heb}`;
   if (format === "kerech") return `כרך ${heb}`;
@@ -249,7 +255,7 @@ export function formatDisplayFieldValue(
     case "coverage_range":
       return String(book.coverage_range || "").trim();
     case "set_global_number":
-      return formatSetGlobalNumberLabel(book.set_global_number, globalNumberFormat);
+      return formatSetGlobalNumberLabel(book.set_global_number, globalNumberFormat, book.set_global_end);
     case "category":
       return joinCategoriesDisplay(resolveBookCategories(book), book.category);
     case "edition": {
@@ -379,7 +385,7 @@ function resolveRuleFieldGroup(
     }
     if (key === "set_global_number") {
       if (!hideGlobalNum) {
-        const val = formatSetGlobalNumberLabel(book.set_global_number, numberFormat);
+        const val = formatSetGlobalNumberLabel(book.set_global_number, numberFormat, book.set_global_end);
         if (val) out.push(val);
       }
       continue;
@@ -404,6 +410,7 @@ export function formatBookDisplayParts(
     coverage_range?: string;
     title?: string;
     set_global_number?: number | null;
+    set_global_end?: number | null;
   }>,
   layout?: BookDisplayLayoutConfig | null,
   options?: { mode?: "desktop" | "mobile_list" | "mobile_detail" }
@@ -463,7 +470,9 @@ export function formatBookDisplayParts(
   }
 
   const numberFormat = sanitizeGlobalNumberFormat(layout?.global?.globalNumberFormat);
-  const globalAutoLabel = !hideGlobalNum ? formatSetGlobalNumberLabel(book.set_global_number, numberFormat) : "";
+  const globalAutoLabel = !hideGlobalNum
+    ? formatSetGlobalNumberLabel(book.set_global_number, numberFormat, book.set_global_end)
+    : "";
   const prefixParts = globalAutoLabel ? [globalAutoLabel] : [];
   const headerParts = buildAutoHeaderParts(showSub, subTrim, showVol, volTrim);
 

@@ -55,7 +55,7 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
   const inlineStageRef = useRef<HTMLDivElement>(null);
   const lightboxDialogRef = useRef<HTMLDivElement>(null);
   const lightboxViewerRef = useRef<HTMLDivElement>(null);
-  const lightboxImgRef = useRef<HTMLImageElement>(null);
+  const lightboxStageRef = useRef<HTMLDivElement>(null);
   const lightboxDragRef = useRef<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(null);
   const currentImgUrl = `/api/ai-queue/image/${activeReviewItem.id}?index=${activeImageIndex}&adminToken=${encodeURIComponent(getAdminToken())}&t=${imgCacheBuster}`;
 
@@ -73,7 +73,7 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
 
   useCtrlWheelZoom({
     containerRef: lightboxViewerRef,
-    contentRef: lightboxImgRef,
+    contentRef: lightboxStageRef,
     listenRef: lightboxDialogRef,
     zoom: imgZoom,
     setZoom: setImgZoom,
@@ -258,7 +258,7 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
                       maxWidth: "none",
                       maxHeight: "none",
                       transform: `rotate(${imgRotate}deg)`,
-                      transition: "width 120ms ease, height 120ms ease, transform 150ms ease",
+                      transition: "transform 150ms ease",
                     }}
                     className="shrink-0 object-contain select-none"
                   />
@@ -380,21 +380,40 @@ export const QueueImageViewer: React.FC<QueueImageViewerProps> = ({
             }`}
           >
             <div className="w-fit h-fit min-w-full min-h-full flex items-center justify-center p-6">
-              <img
-                ref={lightboxImgRef}
-                src={currentImgUrl}
-                alt="שער הספר בהגדלה"
-                draggable={false}
-                style={{
-                  width: imgNaturalSize
-                    ? `${Math.round(imgNaturalSize.w * Math.min(900 / imgNaturalSize.w, 680 / imgNaturalSize.h) * imgZoom)}px`
-                    : undefined,
-                  maxWidth: imgNaturalSize ? "none" : "90vw",
-                  maxHeight: imgNaturalSize ? "none" : "80vh",
-                  transform: `rotate(${imgRotate}deg)`,
-                }}
-                className="object-contain select-none"
-              />
+              {(() => {
+                const natW = imgNaturalSize?.w || 0;
+                const natH = imgNaturalSize?.h || 0;
+                const rotated = imgRotate % 180 !== 0;
+                const fitScale =
+                  natW > 0 && natH > 0
+                    ? Math.min(900 / (rotated ? natH : natW), 680 / (rotated ? natW : natH))
+                    : 1;
+                const drawW = natW > 0 ? Math.max(40, Math.round(natW * fitScale * imgZoom)) : 0;
+                const drawH = natH > 0 ? Math.max(40, Math.round(natH * fitScale * imgZoom)) : 0;
+                const stageW = rotated ? drawH : drawW;
+                const stageH = rotated ? drawW : drawH;
+                return (
+                  <div
+                    ref={lightboxStageRef}
+                    style={drawW > 0 && drawH > 0 ? { width: `${stageW}px`, height: `${stageH}px` } : undefined}
+                    className="relative shrink-0 flex items-center justify-center"
+                  >
+                    <img
+                      src={currentImgUrl}
+                      alt="שער הספר בהגדלה"
+                      draggable={false}
+                      style={{
+                        width: drawW > 0 ? `${drawW}px` : undefined,
+                        height: drawH > 0 ? `${drawH}px` : undefined,
+                        maxWidth: drawW > 0 ? "none" : "90vw",
+                        maxHeight: drawH > 0 ? "none" : "80vh",
+                        transform: `rotate(${imgRotate}deg)`,
+                      }}
+                      className="shrink-0 object-contain select-none"
+                    />
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>

@@ -212,9 +212,9 @@ export const LocationSetSection: React.FC<LocationSetSectionProps> = ({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-bold text-sm text-[var(--otzar-text)]">
                           {grp.volumeLabel}
-                          {grp.minGlobalNumber != null ? (
+                          {grp.globalRangeLabel ? (
                             <span className="text-xs font-normal text-[var(--otzar-text-muted)] mr-1">
-                              (#{grp.minGlobalNumber})
+                              ({grp.globalRangeLabel})
                             </span>
                           ) : null}
                         </span>

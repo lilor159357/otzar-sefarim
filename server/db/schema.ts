@@ -111,6 +111,7 @@ export function initSchemaAndSeed(db: DbClient): void {
       set_name TEXT NOT NULL DEFAULT '',
       sub_series TEXT NOT NULL DEFAULT '',
       set_global_number INTEGER,
+      set_global_end INTEGER,
       coverage_range TEXT NOT NULL DEFAULT '',
       author TEXT NOT NULL DEFAULT '',
       authors_json TEXT NOT NULL DEFAULT '[]',
@@ -300,6 +301,7 @@ export function initSchemaAndSeed(db: DbClient): void {
   ensureColumn(db, "cabinets", "shelf_widths_json", "TEXT NOT NULL DEFAULT '{}'");
   ensureColumn(db, "cabinets", "left_wall_mode", "TEXT NOT NULL DEFAULT 'full'");
   ensureColumn(db, "cabinets", "right_wall_mode", "TEXT NOT NULL DEFAULT 'full'");
+  ensureColumn(db, "books", "set_global_end", "INTEGER");
   ensureColumn(db, "books", "thickness_source", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "books", "placement_orientation", "TEXT NOT NULL DEFAULT 'standing'");
   ensureColumn(db, "cabinets", "lock_position", "INTEGER NOT NULL DEFAULT 0");

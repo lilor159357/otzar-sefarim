@@ -13,6 +13,8 @@ import {
   resolveBookCategories,
   normalizeCategoriesList,
   joinCategoriesDisplay,
+  formatHebrewGlobalRange,
+  parseGlobalNumberRangeInput,
 } from "../../lib/torahUtils.ts";
 
 interface BulkEditModalProps {
@@ -43,6 +45,7 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
   const [bulkSetName, setBulkSetName] = useState(() => firstSelectedBook?.set_name || "");
   const [bulkSubSeries, setBulkSubSeries] = useState(() => firstSelectedBook?.sub_series || "");
   const [bulkSetGlobalNum, setBulkSetGlobalNum] = useState("");
+  const [bulkFormError, setBulkFormError] = useState<string | null>(null);
   const [bulkVolume, setBulkVolume] = useState("");
   const [bulkCoverage, setBulkCoverage] = useState("");
   const [bulkAuthors, setBulkAuthors] = useState<string[]>(() => {
@@ -85,8 +88,20 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
     if (bulkEnabled.title && bulkTitle.trim()) fields.title = bulkTitle.trim();
     if (bulkEnabled.set_name) fields.set_name = bulkSetName.trim();
     if (bulkEnabled.sub_series) fields.sub_series = bulkSubSeries.trim();
+    setBulkFormError(null);
     if (bulkEnabled.set_global_number) {
-      fields.set_global_number = bulkSetGlobalNum.trim() ? Number(bulkSetGlobalNum) : null;
+      if (!bulkSetGlobalNum.trim()) {
+        fields.set_global_number = null;
+        fields.set_global_end = null;
+      } else {
+        const parsedRange = parseGlobalNumberRangeInput(bulkSetGlobalNum);
+        if (!parsedRange) {
+          setBulkFormError("טווח מספר כללי אינו תקין (למשל: ג׳ או ד׳–ה׳)");
+          return;
+        }
+        fields.set_global_number = parsedRange.start;
+        fields.set_global_end = parsedRange.end;
+      }
     }
     if (bulkEnabled.volume) fields.volume = bulkVolume.trim();
     if (bulkEnabled.coverage_range) fields.coverage_range = bulkCoverage.trim();
@@ -162,6 +177,11 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4 text-xs">
+          {bulkFormError && (
+            <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/40 text-red-700 dark:text-red-300 text-xs font-medium">
+              {bulkFormError}
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {/* title */}
             <div className={`p-2.5 rounded-lg border ${bulkEnabled.title ? "border-[var(--otzar-accent)] bg-[var(--otzar-surface)]/40" : "border-[var(--otzar-border-muted)] opacity-75"}`}>
@@ -257,13 +277,24 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                   <span>מספר כללי</span>
                 </label>
                 <input
-                  type="number"
-                  min={1}
+                  type="text"
                   disabled={!bulkEnabled.set_global_number}
                   value={bulkSetGlobalNum}
-                  onChange={(e) => setBulkSetGlobalNum(e.target.value)}
-                  placeholder="1..N"
-                  className="w-full px-2 py-1.5 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums disabled:opacity-50"
+                  onChange={(e) => {
+                    setBulkSetGlobalNum(e.target.value);
+                    if (bulkFormError) setBulkFormError(null);
+                  }}
+                  onBlur={() => {
+                    if (!bulkSetGlobalNum.trim()) return;
+                    const parsed = parseGlobalNumberRangeInput(bulkSetGlobalNum);
+                    if (parsed) setBulkSetGlobalNum(formatHebrewGlobalRange(parsed.start, parsed.end));
+                  }}
+                  placeholder="ג׳, 3 או ד׳–ה׳"
+                  className={`w-full px-2 py-1.5 rounded border bg-[var(--otzar-bg)] disabled:opacity-50 ${
+                    bulkEnabled.set_global_number && bulkSetGlobalNum.trim() && !parseGlobalNumberRangeInput(bulkSetGlobalNum)
+                      ? "border-red-500"
+                      : "border-[var(--otzar-border-muted)]"
+                  }`}
                 />
               </div>
             </div>

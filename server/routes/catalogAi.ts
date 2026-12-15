@@ -45,6 +45,7 @@ import {
   normalizeAuthorsList,
   normalizeCategoriesList,
   normalizeCoverageRange,
+  normalizeGlobalNumberRange,
   normalizeTitlesList,
   resolveBookAuthors,
   resolveBookCategories,
@@ -209,7 +210,7 @@ function parseExtraImages(raw: unknown): string[] {
 
 function parseSpineVolumes(
   raw: unknown
-): Array<{ volume: string; sub_series?: string; set_global_number?: number | null; coverage_range?: string; copiesCount: number; notes?: string }> {
+): Array<{ volume: string; sub_series?: string; set_global_number?: number | null; set_global_end?: number | null; coverage_range?: string; copiesCount: number; notes?: string }> {
   if (typeof raw !== "string" || !raw) return [];
   try {
     const p = JSON.parse(raw);
@@ -342,9 +343,10 @@ function lookupExistingSetContext(
     volume: string;
     coverage_range: string;
     set_global_number: number | null;
+    set_global_end: number | null;
     tags: string;
   }>(
-    "SELECT title, sub_series, volume, coverage_range, set_global_number, tags FROM books WHERE LOWER(set_name) = LOWER(?) AND deleted_at IS NULL ORDER BY updated_at DESC",
+    "SELECT title, sub_series, volume, coverage_range, set_global_number, set_global_end, tags FROM books WHERE LOWER(set_name) = LOWER(?) AND deleted_at IS NULL ORDER BY updated_at DESC",
     canonicalSetName
   );
   const seen = new Set<string>();
@@ -371,6 +373,7 @@ function lookupExistingSetContext(
       volume: String(r.volume || ""),
       coverage_range: String(r.coverage_range || ""),
       set_global_number: r.set_global_number != null ? Number(r.set_global_number) : null,
+      set_global_end: r.set_global_end != null ? Number(r.set_global_end) : null,
     })),
     canonicalSetName,
     ignoredKeys
@@ -403,6 +406,7 @@ function lookupExistingSetContext(
       volume: String(r.volume || ""),
       coverage_range: String(r.coverage_range || ""),
       set_global_number: r.set_global_number != null ? Number(r.set_global_number) : null,
+      set_global_end: r.set_global_end != null ? Number(r.set_global_end) : null,
     })),
     missingSlots,
     samplePatterns,
@@ -745,6 +749,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
                   coverage_range: String(v.coverage_range || ""),
                   title: String((v as any).title || (setExtracted as any).title || setExtracted.set_name || ""),
                   set_global_number: (v as any).set_global_number != null ? Number((v as any).set_global_number) : null,
+                  set_global_end: (v as any).set_global_end != null ? Number((v as any).set_global_end) : null,
                 })),
               ];
               setExtracted.volumes = setExtracted.volumes.map((v) => {
@@ -755,12 +760,13 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
                     sub_series: v.sub_series ? String(v.sub_series) : "",
                     volume: String(v.volume || ""),
                     set_global_number: (v as any).set_global_number ?? null,
+                    set_global_end: (v as any).set_global_end ?? null,
                     notes: (v as any).notes ? String((v as any).notes) : "",
                   },
                   { setName: setExtracted.set_name, baseTitle: (setExtracted as any).title }
                 );
                 let volLabel = String(cleaned.volume || "").trim();
-                if (volLabel && shouldSuppressSingleVolumeLabel({ set_name: setExtracted.set_name, sub_series: cleaned.sub_series || "", volume: volLabel, coverage_range: cov, title: String(cleaned.title || (setExtracted as any).title || setExtracted.set_name || ""), set_global_number: cleaned.set_global_number ?? null }, allSiblingRows)) {
+                if (volLabel && shouldSuppressSingleVolumeLabel({ set_name: setExtracted.set_name, sub_series: cleaned.sub_series || "", volume: volLabel, coverage_range: cov, title: String(cleaned.title || (setExtracted as any).title || setExtracted.set_name || ""), set_global_number: cleaned.set_global_number ?? null, set_global_end: cleaned.set_global_end ?? null }, allSiblingRows)) {
                   volLabel = "";
                 }
                 return {
@@ -768,6 +774,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
                   title: cleaned.title || undefined,
                   sub_series: cleaned.sub_series || "",
                   set_global_number: cleaned.set_global_number ?? null,
+                  set_global_end: cleaned.set_global_end ?? null,
                   volume: volLabel,
                   coverage_range: cov,
                   notes: cleaned.notes ? String(cleaned.notes) : undefined,
@@ -804,6 +811,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
                     set_name: String(sourceBookRow.set_name || preMeta.set_name || ""),
                     sub_series: String(sourceBookRow.sub_series || preMeta.sub_series || ""),
                     set_global_number: sourceBookRow.set_global_number != null ? Number(sourceBookRow.set_global_number) : null,
+                    set_global_end: sourceBookRow.set_global_end != null ? Number(sourceBookRow.set_global_end) : null,
                     coverage_range: String(sourceBookRow.coverage_range || preMeta.coverage_range || ""),
                     author: String(sourceBookRow.author || preMeta.author || ""),
                     authors_json: String(sourceBookRow.authors_json || "[]"),
@@ -1628,6 +1636,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       set_name = "",
       sub_series = "",
       set_global_number = null,
+      set_global_end = null,
       author = "",
       authors,
       volume = "",
@@ -1685,10 +1694,9 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       thickness_mm !== null && thickness_mm !== "" && Number(thickness_mm) > 0 ? Number(thickness_mm) : null;
     const parsedPages =
       pages_count !== null && pages_count !== "" && Number(pages_count) > 0 ? Math.round(Number(pages_count)) : null;
-    const parsedTopGlobalNum =
-      set_global_number !== null && set_global_number !== "" && Number(set_global_number) > 0
-        ? Math.round(Number(set_global_number))
-        : null;
+    const parsedTopGlobalRange = normalizeGlobalNumberRange(set_global_number, set_global_end);
+    const parsedTopGlobalNum = parsedTopGlobalRange?.start ?? null;
+    const parsedTopGlobalEnd = parsedTopGlobalRange?.end ?? null;
 
     const cleanTopSetName = String(set_name || "").trim();
     const prefUnit: CoverageUnit = cleanTopSetName ? resolveSetPreferredCoverageUnit(db, cleanTopSetName) : "any";
@@ -1708,6 +1716,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       let effSub = sub_series;
       let effVol = volume;
       let effGlobalNum = parsedTopGlobalNum;
+      let effGlobalEnd = parsedTopGlobalEnd;
       let effCov = coverage_range;
       let effPubYear = pub_year;
       let effFormatSize = format_size;
@@ -1723,7 +1732,11 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           if (matchedVol.volume) effVol = String(matchedVol.volume).trim();
           if (matchedVol.sub_series) effSub = String(matchedVol.sub_series).trim();
           if (matchedVol.coverage_range) effCov = String(matchedVol.coverage_range).trim();
-          if (matchedVol.set_global_number != null) effGlobalNum = Math.round(Number(matchedVol.set_global_number));
+          if (matchedVol.set_global_number != null || matchedVol.set_global_end != null) {
+            const matchedRange = normalizeGlobalNumberRange(matchedVol.set_global_number, matchedVol.set_global_end);
+            effGlobalNum = matchedRange?.start ?? null;
+            effGlobalEnd = matchedRange?.end ?? null;
+          }
           if (matchedVol.pub_year) effPubYear = String(matchedVol.pub_year).trim();
           if (matchedVol.format_size) effFormatSize = String(matchedVol.format_size).trim();
           if (matchedVol.notes) effNotes = matchedVol.notes ? (notes ? notes + " | " + matchedVol.notes : matchedVol.notes) : notes;
@@ -1790,12 +1803,13 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           sessionMeasuredTarget: approveSessionMeasuredTarget,
         });
         db.run(
-          "UPDATE books SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, location_updated_at = ?, updated_at = ? WHERE barcode = ?",
+          "UPDATE books SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, set_global_end = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, location_updated_at = ?, updated_at = ? WHERE barcode = ?",
           effTitlesList[0] || effCleanTitle,
           effTitlesJson,
           cleanTopSetName,
           cleanSubSeries,
           effGlobalNum,
+          effGlobalEnd,
           resolvedApproveAuthors.authorDisplay,
           resolvedApproveAuthors.authorsJson,
           finalVolume,
@@ -1851,12 +1865,18 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       }
       db.transaction(() => {
         for (const volItem of approvableVolumes) {
+          const hasRowGlobal = volItem?.set_global_number != null && volItem?.set_global_number !== "";
+          const rowGlobalRange = normalizeGlobalNumberRange(
+            hasRowGlobal ? volItem.set_global_number : parsedTopGlobalNum,
+            hasRowGlobal ? volItem?.set_global_end : parsedTopGlobalEnd
+          );
           const cleanedRow = normalizeShelfSetVolumeRow(
             {
               title: volItem?.title ? String(volItem.title) : "",
               sub_series: volItem?.sub_series ?? sub_series ?? "",
               volume: volItem?.volume ? String(volItem.volume) : "",
-              set_global_number: volItem?.set_global_number != null && volItem?.set_global_number !== "" ? Number(volItem.set_global_number) : parsedTopGlobalNum,
+              set_global_number: rowGlobalRange?.start ?? null,
+              set_global_end: rowGlobalRange?.end ?? null,
               notes: volItem?.notes ? String(volItem.notes) : "",
             },
             { setName: cleanTopSetName, baseTitle: topBaseTitle }
@@ -1865,6 +1885,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           const vRowTitle = String(cleanedRow.title || "").trim();
           const vSubSeries = String(cleanedRow.sub_series || "").trim();
           const vGlobalNum = cleanedRow.set_global_number ?? null;
+          const vGlobalEnd = cleanedRow.set_global_end ?? null;
           const vCoverage = normalizeCoverageRange(String(volItem?.coverage_range ?? coverage_range ?? "").trim(), batchUnit);
           const vPubYear = String(volItem?.pub_year ?? pub_year ?? "").trim();
           const vFormatSize = String(volItem?.format_size ?? format_size ?? "").trim();
@@ -1922,14 +1943,15 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               sessionMeasuredTarget: approveSessionMeasuredTarget,
             });
             db.run(
-              `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, location_updated_at, sync_id, updated_at) 
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?, ?)`,
+              `INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, set_global_end, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, location_updated_at, sync_id, updated_at) 
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?, ?)`,
               code,
               vTitles[0] || vTitle,
               vTitlesJson,
               String(set_name || "").trim(),
               vSubSeries,
               vGlobalNum,
+              vGlobalEnd,
               resolvedApproveAuthors.authorDisplay,
               resolvedApproveAuthors.authorsJson,
               vName,
@@ -2029,12 +2051,13 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             sessionMeasuredTarget: approveSessionMeasuredTarget,
           });
           db.run(
-            "UPDATE books SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, location_updated_at = ?, updated_at = ? WHERE barcode = ?",
+            "UPDATE books SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, set_global_end = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, location_updated_at = ?, updated_at = ? WHERE barcode = ?",
             resolvedApproveTitles.primaryTitle,
             resolvedApproveTitles.titlesJson,
             cleanTopSetName,
             cleanSubSeries,
             parsedTopGlobalNum,
+            parsedTopGlobalEnd,
             resolvedApproveAuthors.authorDisplay,
             resolvedApproveAuthors.authorsJson,
             finalVolume,
@@ -2117,13 +2140,14 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             sessionMeasuredTarget: approveSessionMeasuredTarget,
           });
           db.run(
-            "INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, location_updated_at, sync_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?, ?)",
+            "INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, set_global_end, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, location_updated_at, sync_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?, ?)",
             code,
             resolvedApproveTitles.primaryTitle,
             resolvedApproveTitles.titlesJson,
             cleanTopSetName,
             cleanSubSeries,
             parsedTopGlobalNum,
+            parsedTopGlobalEnd,
             resolvedApproveAuthors.authorDisplay,
             resolvedApproveAuthors.authorsJson,
             finalVolume,
@@ -2374,6 +2398,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           set_name: String(book.set_name || ""),
           sub_series: String(book.sub_series || ""),
           set_global_number: book.set_global_number != null ? Number(book.set_global_number) : null,
+          set_global_end: book.set_global_end != null ? Number(book.set_global_end) : null,
           coverage_range: String(book.coverage_range || ""),
           author: String(book.author || ""),
           authors_json: String(book.authors_json || "[]"),
@@ -2591,8 +2616,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
     if (!setName) {
       return res.json({ booksCount: 0, queueCount: 0, items: [] });
     }
-    const allBooks = db.all<{ barcode: string; title: string; volume: string; sub_series: string; set_global_number: number | null }>(
-      "SELECT barcode, title, volume, sub_series, set_global_number FROM books WHERE set_name = ? AND deleted_at IS NULL",
+    const allBooks = db.all<{ barcode: string; title: string; volume: string; sub_series: string; set_global_number: number | null; set_global_end: number | null }>(
+      "SELECT barcode, title, volume, sub_series, set_global_number, set_global_end FROM books WHERE set_name = ? AND deleted_at IS NULL",
       setName
     );
     allBooks.sort((a, b) => compareSetBooks(a, b));
@@ -3013,7 +3038,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
     const nowIso = new Date(nowMs).toISOString();
 
     const deletedBooks = db.all<Record<string, unknown>>(
-      `SELECT b.barcode, b.title, b.set_name, b.sub_series, b.set_global_number, b.author, b.volume, b.coverage_range,
+      `SELECT b.barcode, b.title, b.set_name, b.sub_series, b.set_global_number, b.set_global_end, b.author, b.volume, b.coverage_range,
               b.publisher, b.pub_year, b.edition, b.category, b.tags, b.cabinet_id, b.shelf_number, b.notes, b.deleted_at,
               c.code AS cabinet_code
        FROM books b
@@ -3036,6 +3061,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         set_name: String(b.set_name || ""),
         sub_series: String(b.sub_series || ""),
         set_global_number: b.set_global_number != null ? Number(b.set_global_number) : null,
+        set_global_end: b.set_global_end != null ? Number(b.set_global_end) : null,
         author: String(b.author || ""),
         volume: String(b.volume || ""),
         coverage_range: String(b.coverage_range || ""),

@@ -10,10 +10,10 @@ import { CategoriesArrayInput } from "../CategoriesArrayInput.tsx";
 import type { PatternTargetField } from "../SetPatternBuilderModal.tsx";
 import {
   deriveTitleFromSetTemplate,
-  formatHebrewGlobalNumber,
+  formatHebrewGlobalRange,
   normalizeAuthorsList,
   normalizeCategoriesList,
-  parseGlobalNumberInput,
+  parseGlobalNumberRangeInput,
 } from "../../lib/torahUtils.ts";
 import type { CatalogSubTab, RevExistingSetInfo, RevVolumeRow } from "./catalogTypes.ts";
 import { SetSyncFieldCheckbox } from "./SetSyncFieldCheckbox.tsx";
@@ -483,23 +483,33 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
                     placeholder="למשל: אורח חיים"
                   />
                 </div>
-                {!activeReviewItem.is_shelf_set && (
-                  <div>
-                    <label htmlFor="cat-rev-set-global-number" className="block text-xs font-medium mb-1">מספר כרך כללי בסט (אופציונלי)</label>
-                    <input
-                      id="cat-rev-set-global-number"
-                      type="text"
-                      value={revSetGlobalNumber}
-                      onChange={(e) => setRevSetGlobalNumber(e.target.value)}
-                      onBlur={() => {
-                        const parsed = parseGlobalNumberInput(revSetGlobalNumber);
-                        setRevSetGlobalNumber(parsed ? formatHebrewGlobalNumber(parsed) : "");
-                      }}
-                      placeholder="למשל: ג׳ או 3"
-                      className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-                    />
-                  </div>
-                )}
+                {!activeReviewItem.is_shelf_set && (() => {
+                  const invalidGlobalRange = Boolean(revSetGlobalNumber.trim() && !parseGlobalNumberRangeInput(revSetGlobalNumber));
+                  return (
+                    <div>
+                      <label htmlFor="cat-rev-set-global-number" className="block text-xs font-medium mb-1">מספר כרך כללי בסט (אופציונלי)</label>
+                      <input
+                        id="cat-rev-set-global-number"
+                        type="text"
+                        value={revSetGlobalNumber}
+                        onChange={(e) => setRevSetGlobalNumber(e.target.value)}
+                        onBlur={() => {
+                          if (!revSetGlobalNumber.trim()) {
+                            setRevSetGlobalNumber("");
+                            return;
+                          }
+                          const parsed = parseGlobalNumberRangeInput(revSetGlobalNumber);
+                          if (parsed) setRevSetGlobalNumber(formatHebrewGlobalRange(parsed.start, parsed.end));
+                        }}
+                        placeholder="למשל: ג׳, 3 או ד׳–ה׳"
+                        className={`w-full px-3 py-2 rounded-lg border bg-[var(--otzar-bg)] ${invalidGlobalRange ? "border-red-500" : "border-[var(--otzar-border-muted)]"}`}
+                      />
+                      {invalidGlobalRange && (
+                        <p className="text-[11px] text-red-600 mt-1">הזן מספר בודד (ג׳ / 3) או טווח רציף (ד׳–ה׳ / 4-5)</p>
+                      )}
+                    </div>
+                  );
+                })()}
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <label htmlFor="cat-rev-coverage" className="block text-xs font-medium">טווח סימנים / דפים / פרקים</label>

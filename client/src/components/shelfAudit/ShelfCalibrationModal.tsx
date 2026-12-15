@@ -76,6 +76,7 @@ interface LiveShelfBook {
   author: string;
   set_name: string;
   set_global_number: number | null;
+  set_global_end?: number | null;
   format_size: string;
   thickness_mm: number | null;
   thickness_source: string;

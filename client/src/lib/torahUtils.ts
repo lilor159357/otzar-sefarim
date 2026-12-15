@@ -4,7 +4,11 @@ import {
   hebrewGematriya,
   numberToHebrewGematriya,
   formatHebrewGlobalNumber,
+  formatHebrewGlobalRange,
   parseGlobalNumberInput,
+  parseGlobalNumberRangeInput,
+  normalizeGlobalNumberRange,
+  type GlobalNumberRange,
   torahNaturalVolumeRank,
   torahNaturalVolumeSort,
   torahSubSeriesRank,
@@ -108,7 +112,11 @@ export {
   hebrewGematriya,
   numberToHebrewGematriya,
   formatHebrewGlobalNumber,
+  formatHebrewGlobalRange,
   parseGlobalNumberInput,
+  parseGlobalNumberRangeInput,
+  normalizeGlobalNumberRange,
+  type GlobalNumberRange,
   torahNaturalVolumeRank,
   torahNaturalVolumeSort,
   torahSubSeriesRank,
@@ -252,6 +260,8 @@ export interface SetVolumeGroup {
   volumeLabel: string;
   subSeriesLabel: string;
   minGlobalNumber: number | null;
+  minGlobalEnd: number | null;
+  globalRangeLabel: string;
   coverageSummary: string;
   books: BookRow[];
   totalCopies: number;
@@ -291,10 +301,14 @@ export function groupSetVolumes(
       ? (String(rep.sub_series || "").trim() || String(rep.title || "").trim() || "ספר יחיד")
       : (String(rep.volume || "").trim() || "ללא ציון כרך");
     const subSeriesLabel = String(rep.sub_series || "").trim();
-    const globalNums = sortedList
-      .map((x) => (x.set_global_number != null && Number.isFinite(Number(x.set_global_number)) ? Number(x.set_global_number) : null))
-      .filter((n): n is number => n != null);
-    const minGlobalNumber = globalNums.length > 0 ? Math.min(...globalNums) : null;
+    const globalRanges = sortedList
+      .map((x) => normalizeGlobalNumberRange(x.set_global_number, x.set_global_end))
+      .filter((r): r is GlobalNumberRange => r != null);
+    globalRanges.sort((a, b) => a.start - b.start || (a.end ?? a.start) - (b.end ?? b.start));
+    const firstRange = globalRanges[0] ?? null;
+    const minGlobalNumber = firstRange ? firstRange.start : null;
+    const minGlobalEnd = firstRange ? firstRange.end : null;
+    const globalRangeLabel = formatHebrewGlobalRange(minGlobalNumber, minGlobalEnd);
     const covs = Array.from(new Set(sortedList.map((x) => String(x.coverage_range || "").trim()).filter(Boolean)));
     const availableCount = sortedList.filter((x) => x.status === "available").length;
     const borrowedCount = sortedList.filter((x) => x.status === "borrowed").length;
@@ -310,6 +324,8 @@ export function groupSetVolumes(
       volumeLabel,
       subSeriesLabel,
       minGlobalNumber,
+      minGlobalEnd,
+      globalRangeLabel,
       coverageSummary: covs.join(" · "),
       books: sortedList,
       totalCopies: sortedList.length,
@@ -326,6 +342,7 @@ export function groupSetVolumes(
         volume: a.volumeLabel,
         sub_series: a.subSeriesLabel,
         set_global_number: a.minGlobalNumber,
+        set_global_end: a.minGlobalEnd,
         title: a.books[0]?.title,
         barcode: a.books[0]?.barcode,
       },
@@ -333,6 +350,7 @@ export function groupSetVolumes(
         volume: b.volumeLabel,
         sub_series: b.subSeriesLabel,
         set_global_number: b.minGlobalNumber,
+        set_global_end: b.minGlobalEnd,
         title: b.books[0]?.title,
         barcode: b.books[0]?.barcode,
       },
@@ -373,7 +391,12 @@ export function groupSetBySubSeries(
     if (ra !== rb) return ra - rb;
     const ga = a.volumes[0]?.minGlobalNumber ?? null;
     const gb = b.volumes[0]?.minGlobalNumber ?? null;
-    if (ga != null && gb != null && ga !== gb) return ga - gb;
+    if (ga != null && gb != null) {
+      if (ga !== gb) return ga - gb;
+      const ea = a.volumes[0]?.minGlobalEnd ?? ga;
+      const eb = b.volumes[0]?.minGlobalEnd ?? gb;
+      if (ea !== eb) return ea - eb;
+    }
     if (!a.subSeriesLabel && b.subSeriesLabel) return 1;
     if (a.subSeriesLabel && !b.subSeriesLabel) return -1;
     const subVolCmp = torahNaturalVolumeRank(a.subSeriesLabel, customRules) - torahNaturalVolumeRank(b.subSeriesLabel, customRules);

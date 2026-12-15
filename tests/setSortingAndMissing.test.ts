@@ -9,8 +9,11 @@ import {
   formatBookDisplayParts,
   formatDisplayFieldValue,
   formatHebrewGlobalNumber,
+  formatHebrewGlobalRange,
   makeMissingVolumeIgnoreKey,
+  normalizeGlobalNumberRange,
   parseGlobalNumberInput,
+  parseGlobalNumberRangeInput,
 } from "../shared/torah/volumeAndCoverage.ts";
 
 describe("Torah set sorting (canonical sub-series & volume)", () => {
@@ -203,5 +206,102 @@ describe("Hebrew global number gematria formatting & parsing", () => {
     assert.deepEqual(autoParts.prefixParts, ["ג׳"]);
     assert.deepEqual(autoParts.headerParts, ["מועד (חלק א׳)"]);
     assert.equal(autoParts.subtitleParts.some((s) => s.includes("בסט")), false);
+  });
+});
+
+describe("Global number ranges (ד-ה) parsing, sorting, missing slots & display", () => {
+  it("parses single numbers, dash ranges, reversed ranges, and contiguous commas while rejecting gaps", () => {
+    assert.deepEqual(parseGlobalNumberRangeInput("ג"), { start: 3, end: null });
+    assert.deepEqual(parseGlobalNumberRangeInput("ד-ה"), { start: 4, end: 5 });
+    assert.deepEqual(parseGlobalNumberRangeInput("ד׳–ה׳"), { start: 4, end: 5 });
+    assert.deepEqual(parseGlobalNumberRangeInput("4-5"), { start: 4, end: 5 });
+    assert.deepEqual(parseGlobalNumberRangeInput("ה-ד"), { start: 4, end: 5 });
+    assert.deepEqual(parseGlobalNumberRangeInput("ד, ה"), { start: 4, end: 5 });
+    assert.deepEqual(parseGlobalNumberRangeInput("א, ב, ג"), { start: 1, end: 3 });
+
+    // Non-contiguous commas and mixed-script tokens must be rejected
+    assert.equal(parseGlobalNumberRangeInput("א, ג"), null);
+    assert.equal(parseGlobalNumberRangeInput("א-2"), null);
+    assert.equal(parseGlobalNumberRangeInput("1-30"), null);
+
+    assert.equal(formatHebrewGlobalRange(4, 5), "ד׳–ה׳");
+    assert.equal(formatHebrewGlobalRange(3, null), "ג׳");
+    assert.deepEqual(normalizeGlobalNumberRange("ד-ה"), { start: 4, end: 5 });
+  });
+
+  it("sorts א׳, ב׳, ג׳, ד׳–ה׳, ו׳ in exact order with set_global_end tie-breaker", () => {
+    const books = [
+      { title: "ספר", set_global_number: 6, set_global_end: null, barcode: "6" },
+      { title: "ספר", set_global_number: 4, set_global_end: 5, barcode: "4-5" },
+      { title: "ספר", set_global_number: 4, set_global_end: null, barcode: "4" },
+      { title: "ספר", set_global_number: 1, set_global_end: null, barcode: "1" },
+      { title: "ספר", set_global_number: 3, set_global_end: null, barcode: "3" },
+      { title: "ספר", set_global_number: 2, set_global_end: null, barcode: "2" },
+    ];
+    const sorted = [...books].sort((a, b) => compareSetBooks(a, b));
+    assert.deepEqual(
+      sorted.map((b) => b.barcode),
+      ["1", "2", "3", "4", "4-5", "6"]
+    );
+  });
+
+  it("marks both ד׳ and ה׳ as covered by ד׳–ה׳ in computeMissingSetSlots without false missing warning", () => {
+    const fullSet = [
+      { barcode: "1", title: "סט", set_name: "סט", set_global_number: 1, set_global_end: null },
+      { barcode: "2", title: "סט", set_name: "סט", set_global_number: 2, set_global_end: null },
+      { barcode: "3", title: "סט", set_name: "סט", set_global_number: 3, set_global_end: null },
+      { barcode: "45", title: "סט", set_name: "סט", set_global_number: 4, set_global_end: 5 },
+      { barcode: "6", title: "סט", set_name: "סט", set_global_number: 6, set_global_end: null },
+    ];
+    assert.deepEqual(computeMissingSetSlots(fullSet, "סט"), []);
+
+    // Missing 3 must still be flagged, while 5 (inside 4-5) must NOT be flagged
+    const gappedSet = fullSet.filter((b) => b.barcode !== "3");
+    const missing = computeMissingSetSlots(gappedSet, "סט");
+    assert.deepEqual(
+      missing.map((s) => s.index),
+      [3]
+    );
+
+    // Combined sub_series volume range ("חלק ד׳–ה׳") also covers both 4 and 5
+    const subSeriesCombined = [
+      { barcode: "s1", title: "סט", set_name: "סט", sub_series: "מועד", volume: "חלק א׳", set_global_number: 1 },
+      { barcode: "s2", title: "סט", set_name: "סט", sub_series: "מועד", volume: "חלק ב׳", set_global_number: 2 },
+      { barcode: "s3", title: "סט", set_name: "סט", sub_series: "מועד", volume: "חלק ג׳", set_global_number: 3 },
+      { barcode: "s45", title: "סט", set_name: "סט", sub_series: "מועד", volume: "חלק ד׳–ה׳", set_global_number: 4, set_global_end: 5 },
+      { barcode: "s6", title: "סט", set_name: "סט", sub_series: "מועד", volume: "חלק ו׳", set_global_number: 6 },
+    ];
+    assert.deepEqual(computeMissingSetSlots(subSeriesCombined, "סט"), []);
+  });
+
+  it("displays range prefixParts (ד׳–ה׳) in bookDisplayLayout while keeping combined Tashbetz clean", () => {
+    const rangedSub = formatBookDisplayParts({
+      title: "משנה תורה",
+      set_name: "משנה תורה",
+      sub_series: "זרעים",
+      volume: "חלק א׳",
+      set_global_number: 4,
+      set_global_end: 5,
+    });
+    assert.deepEqual(rangedSub.prefixParts, ["ד׳–ה׳"]);
+    assert.deepEqual(rangedSub.headerParts, ["זרעים (חלק א׳)"]);
+
+    const bareRanged = formatBookDisplayParts({
+      title: "אגרות משה",
+      set_name: "אגרות משה",
+      set_global_number: 4,
+      set_global_end: 5,
+    });
+    assert.deepEqual(bareRanged.prefixParts, ["ד׳–ה׳"]);
+
+    const tashbetzRange = formatBookDisplayParts({
+      title: "ספר התשב״ץ",
+      set_name: "ספר התשב״ץ",
+      volume: "חלק ג׳–ד׳",
+      set_global_number: 2,
+      set_global_end: 3,
+    });
+    assert.deepEqual(tashbetzRange.prefixParts, []);
+    assert.deepEqual(tashbetzRange.headerParts, ["חלק ג׳–ד׳"]);
   });
 });

@@ -38,6 +38,7 @@ export interface OrganizerBookInput {
   sub_series: string;
   volume: string;
   set_global_number: number | null;
+  set_global_end?: number | null;
   coverage_range: string;
   category: string;
   categories_json?: string;
@@ -222,10 +223,15 @@ function getCanonicalVolumeKey(book: OrganizerBookInput, setName: string): strin
   const sub = String(book.sub_series || "").trim().toLowerCase();
   const vol = String(book.volume || "").trim().toLowerCase();
   const cov = String(book.coverage_range || "").trim().toLowerCase();
-  const gNum =
+  const gStart =
     book.set_global_number != null && Number.isFinite(Number(book.set_global_number))
       ? String(Number(book.set_global_number))
       : "";
+  const gEnd =
+    book.set_global_end != null && Number.isFinite(Number(book.set_global_end))
+      ? String(Number(book.set_global_end))
+      : "";
+  const gNum = gStart ? (gEnd ? `${gStart}-${gEnd}` : gStart) : "";
   if (!sub && !vol && !gNum && !cov) {
     return `title:${getBookShortLabel(book, setName).toLowerCase()}`;
   }
@@ -253,6 +259,7 @@ function compareBooksCanonicalOnly(
         sub_series: a.sub_series,
         volume: a.volume,
         set_global_number: a.set_global_number,
+        set_global_end: a.set_global_end ?? null,
         title: "",
         barcode: "",
       },
@@ -260,6 +267,7 @@ function compareBooksCanonicalOnly(
         sub_series: b.sub_series,
         volume: b.volume,
         set_global_number: b.set_global_number,
+        set_global_end: b.set_global_end ?? null,
         title: "",
         barcode: "",
       },
@@ -271,6 +279,7 @@ function compareBooksCanonicalOnly(
       sub_series: a.sub_series,
       volume: a.volume,
       set_global_number: a.set_global_number,
+      set_global_end: a.set_global_end ?? null,
       title: a.title,
       barcode: "",
     },
@@ -278,6 +287,7 @@ function compareBooksCanonicalOnly(
       sub_series: b.sub_series,
       volume: b.volume,
       set_global_number: b.set_global_number,
+      set_global_end: b.set_global_end ?? null,
       title: b.title,
       barcode: "",
     },
@@ -601,6 +611,7 @@ export function analyzeMultiShelfSets(params: {
         volume: b.volume,
         coverage_range: b.coverage_range,
         set_global_number: b.set_global_number,
+        set_global_end: b.set_global_end ?? null,
       })),
       displaySetName,
       ignoredMissingKeys

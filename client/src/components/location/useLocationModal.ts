@@ -11,7 +11,9 @@ import type { PatternTargetField } from "../SetPatternBuilderModal.tsx";
 import {
   deriveTitleFromSetTemplate,
   detectBookCoverageTypoWarnings,
+  formatHebrewGlobalRange,
   joinAuthorsDisplay,
+  parseGlobalNumberRangeInput,
   joinCategoriesDisplay,
   joinTitlesDisplay,
   normalizeAuthorsList,
@@ -73,7 +75,7 @@ export function useLocationModal({
   const [setName, setSetName] = useState(book.set_name || "");
   const [subSeries, setSubSeries] = useState(book.sub_series || "");
   const [setGlobalNumber, setSetGlobalNumber] = useState(
-    book.set_global_number != null ? String(book.set_global_number) : ""
+    formatHebrewGlobalRange(book.set_global_number, book.set_global_end)
   );
   const [coverageRange, setCoverageRange] = useState(book.coverage_range || "");
   const [authors, setAuthors] = useState<string[]>(() => {
@@ -183,7 +185,7 @@ export function useLocationModal({
     setTitles(initTitles.length > 0 ? initTitles : [""]);
     setSetName(book.set_name || "");
     setSubSeries(book.sub_series || "");
-    setSetGlobalNumber(book.set_global_number != null ? String(book.set_global_number) : "");
+    setSetGlobalNumber(formatHebrewGlobalRange(book.set_global_number, book.set_global_end));
     setCoverageRange(book.coverage_range || "");
     const initAuthors = resolveBookAuthors(book);
     setAuthors(initAuthors.length > 0 ? initAuthors : [""]);
@@ -280,7 +282,7 @@ export function useLocationModal({
 
   const coverageTypoWarnings: CoverageAnomalyWarning[] = useMemo(() => {
     if (!editing) return [];
-    const parsedGn = setGlobalNumber.trim() ? Number(setGlobalNumber) : null;
+    const parsedGnRange = setGlobalNumber.trim() ? parseGlobalNumberRangeInput(setGlobalNumber) : null;
     return detectBookCoverageTypoWarnings(
       {
         barcode: book.barcode,
@@ -289,7 +291,8 @@ export function useLocationModal({
         sub_series: subSeries.trim(),
         volume: volume.trim(),
         coverage_range: coverageRange.trim(),
-        set_global_number: parsedGn != null && Number.isFinite(parsedGn) ? parsedGn : null,
+        set_global_number: parsedGnRange ? parsedGnRange.start : null,
+        set_global_end: parsedGnRange ? parsedGnRange.end : null,
       },
       setBooks,
       ignoredAnomalyKeys
@@ -320,7 +323,7 @@ export function useLocationModal({
     setTitles(initTitles.length > 0 ? initTitles : [""]);
     setSetName(book.set_name || "");
     setSubSeries(book.sub_series || "");
-    setSetGlobalNumber(book.set_global_number != null ? String(book.set_global_number) : "");
+    setSetGlobalNumber(formatHebrewGlobalRange(book.set_global_number, book.set_global_end));
     setCoverageRange(book.coverage_range || "");
     const initAuthors = resolveBookAuthors(book);
     setAuthors(initAuthors.length > 0 ? initAuthors : [""]);
@@ -569,6 +572,11 @@ export function useLocationModal({
       return;
     }
     const cleanCategories = normalizeCategoriesList(categories);
+    const parsedGnRange = setGlobalNumber.trim() ? parseGlobalNumberRangeInput(setGlobalNumber) : null;
+    if (setGlobalNumber.trim() && !parsedGnRange) {
+      setErrMsg("טווח מספר כללי בסט אינו תקין (למשל: ג׳ או ד׳–ה׳)");
+      return;
+    }
     setSaving(true);
     setErrMsg(null);
     setSavedNotice(null);
@@ -578,7 +586,8 @@ export function useLocationModal({
         titles: cleanTitles,
         set_name: setName.trim(),
         sub_series: subSeries.trim() || null,
-        set_global_number: setGlobalNumber.trim() ? Number(setGlobalNumber) : null,
+        set_global_number: parsedGnRange ? parsedGnRange.start : null,
+        set_global_end: parsedGnRange ? parsedGnRange.end : null,
         coverage_range: coverageRange.trim() || null,
         authors: normalizeAuthorsList(authors),
         author: joinAuthorsDisplay(authors),
@@ -778,8 +787,11 @@ export function useLocationModal({
         {
           field: "set_global_number",
           label: "מספר כרך כללי בסט",
-          cur: setGlobalNumber,
-          propVal: prop.set_global_number != null ? String(prop.set_global_number) : "",
+          cur: (() => {
+            const p = setGlobalNumber.trim() ? parseGlobalNumberRangeInput(setGlobalNumber) : null;
+            return p ? formatHebrewGlobalRange(p.start, p.end) : setGlobalNumber.trim();
+          })(),
+          propVal: formatHebrewGlobalRange(prop.set_global_number, prop.set_global_end),
         },
         { field: "coverage_range", label: "טווח סימנים / דפים", cur: coverageRange, propVal: prop.coverage_range },
         { field: "author", label: "מחבר", cur: joinAuthorsDisplay(authors), propVal: joinAuthorsDisplay(propAuthorsList, prop.author), propAuthors: propAuthorsList },

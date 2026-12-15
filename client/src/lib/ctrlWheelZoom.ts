@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 export interface WheelZoomOptions {
   min: number;
@@ -6,6 +6,13 @@ export interface WheelZoomOptions {
   step: number;
   minTrackpadStep?: number;
   precision?: number;
+}
+
+export interface CursorZoomAnchor {
+  u: number;
+  v: number;
+  clientX: number;
+  clientY: number;
 }
 
 /**
@@ -43,6 +50,45 @@ export function computeNextWheelZoom(
   return Math.round(clamped * factor) / factor;
 }
 
+/**
+ * Normalizes a cursor coordinate inside a bounding box edge [origin, origin + size] into [0, 1].
+ */
+export function computeNormalizedCursorPoint(
+  contentOrigin: number,
+  contentSize: number,
+  clientCoord: number
+): number {
+  if (!Number.isFinite(contentSize) || contentSize <= 0) return 0.5;
+  const raw = (clientCoord - contentOrigin) / contentSize;
+  if (!Number.isFinite(raw)) return 0.5;
+  return Math.max(0, Math.min(1, raw));
+}
+
+/**
+ * Computes the exact scrollLeft / scrollTop delta required after DOM layout update
+ * so that the normalized content point (u, v) stays pinned at (clientX, clientY).
+ * Works identically in both LTR and CSSOM RTL scroll containers.
+ */
+export function computeCursorAnchoredScrollOffset(
+  anchor: CursorZoomAnchor,
+  newRect: { left: number; top: number; width: number; height: number }
+): { dx: number; dy: number } {
+  if (
+    !Number.isFinite(newRect.width) ||
+    !Number.isFinite(newRect.height) ||
+    newRect.width <= 0 ||
+    newRect.height <= 0
+  ) {
+    return { dx: 0, dy: 0 };
+  }
+  const newPointX = newRect.left + anchor.u * newRect.width;
+  const newPointY = newRect.top + anchor.v * newRect.height;
+  return {
+    dx: newPointX - anchor.clientX,
+    dy: newPointY - anchor.clientY,
+  };
+}
+
 export function computeRelativeScrollDelta(
   prevContentOrigin: number,
   prevContentSize: number,
@@ -51,7 +97,7 @@ export function computeRelativeScrollDelta(
   clientCoord: number
 ): number {
   if (prevContentSize <= 0 || newContentSize <= 0) return 0;
-  const rel = (clientCoord - prevContentOrigin) / prevContentSize;
+  const rel = computeNormalizedCursorPoint(prevContentOrigin, prevContentSize, clientCoord);
   const targetScreenCoord = newContentOrigin + rel * newContentSize;
   return targetScreenCoord - clientCoord;
 }
@@ -71,8 +117,9 @@ export interface UseCtrlWheelZoomParams<TContainer extends HTMLElement, TContent
 }
 
 /**
- * Enables Ctrl+Wheel (or Cmd+Wheel) zoom inside an image viewport without
- * triggering browser/Electron page zoom, keeping the point under the cursor anchored.
+ * Enables Ctrl+Wheel (or Cmd+Wheel) zoom inside an image/canvas viewport without
+ * triggering browser/Electron page zoom, keeping the point under the cursor anchored
+ * synchronously in useLayoutEffect right after React commits the zoomed dimensions.
  */
 export function useCtrlWheelZoom<
   TContainer extends HTMLElement,
@@ -100,12 +147,15 @@ export function useCtrlWheelZoom<
   const optsRef = useRef<WheelZoomOptions>({ min, max, step, minTrackpadStep, precision });
   optsRef.current = { min, max, step, minTrackpadStep, precision };
 
+  const pendingAnchorRef = useRef<CursorZoomAnchor | null>(null);
+
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      pendingAnchorRef.current = null;
+      return;
+    }
     const listenEl = (listenRef?.current ?? containerRef.current) as HTMLElement | null;
     if (!listenEl) return;
-
-    let rafId = 0;
 
     const handleWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return;
@@ -116,47 +166,51 @@ export function useCtrlWheelZoom<
       const nextZoom = computeNextWheelZoom(prevZoom, e.deltaY, optsRef.current);
       if (nextZoom === prevZoom) return;
 
-      const containerEl = containerRef.current;
-      const contentEl = contentRef?.current ?? containerEl;
-      const prevRect = contentEl ? contentEl.getBoundingClientRect() : null;
-      const clientX = e.clientX;
-      const clientY = e.clientY;
+      // Preserve the original (u, v) pre-DOM-update anchor if rapid wheel events fire
+      // before React commits useLayoutEffect.
+      if (pendingAnchorRef.current === null) {
+        const containerEl = containerRef.current;
+        const contentEl = contentRef?.current ?? containerEl;
+        if (containerEl && contentEl) {
+          const prevRect = contentEl.getBoundingClientRect();
+          if (prevRect.width > 0 && prevRect.height > 0) {
+            pendingAnchorRef.current = {
+              u: computeNormalizedCursorPoint(prevRect.left, prevRect.width, e.clientX),
+              v: computeNormalizedCursorPoint(prevRect.top, prevRect.height, e.clientY),
+              clientX: e.clientX,
+              clientY: e.clientY,
+            };
+          }
+        }
+      }
 
       zoomRef.current = nextZoom;
       setZoomRef.current(nextZoom);
-
-      if (containerEl && contentEl && prevRect && prevRect.width > 0 && prevRect.height > 0) {
-        if (rafId) cancelAnimationFrame(rafId);
-        rafId = requestAnimationFrame(() => {
-          rafId = 0;
-          const el = containerRef.current;
-          const cEl = contentRef?.current ?? el;
-          if (!el || !cEl) return;
-          const newRect = cEl.getBoundingClientRect();
-          const dx = computeRelativeScrollDelta(
-            prevRect.left,
-            prevRect.width,
-            newRect.left,
-            newRect.width,
-            clientX
-          );
-          const dy = computeRelativeScrollDelta(
-            prevRect.top,
-            prevRect.height,
-            newRect.top,
-            newRect.height,
-            clientY
-          );
-          if (Math.abs(dx) >= 0.5) el.scrollLeft += dx;
-          if (Math.abs(dy) >= 0.5) el.scrollTop += dy;
-        });
-      }
     };
 
     listenEl.addEventListener("wheel", handleWheel, { passive: false });
     return () => {
       listenEl.removeEventListener("wheel", handleWheel);
-      if (rafId) cancelAnimationFrame(rafId);
+      pendingAnchorRef.current = null;
     };
   }, [enabled, containerRef, contentRef, listenRef]);
+
+  useLayoutEffect(() => {
+    if (!enabled) {
+      pendingAnchorRef.current = null;
+      return;
+    }
+    const anchor = pendingAnchorRef.current;
+    if (!anchor) return;
+    pendingAnchorRef.current = null;
+
+    const containerEl = containerRef.current;
+    const contentEl = contentRef?.current ?? containerEl;
+    if (!containerEl || !contentEl) return;
+
+    const newRect = contentEl.getBoundingClientRect();
+    const { dx, dy } = computeCursorAnchoredScrollOffset(anchor, newRect);
+    if (Math.abs(dx) >= 0.5) containerEl.scrollLeft += dx;
+    if (Math.abs(dy) >= 0.5) containerEl.scrollTop += dy;
+  }, [zoom, enabled, containerRef, contentRef]);
 }

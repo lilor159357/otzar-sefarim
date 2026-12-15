@@ -102,6 +102,7 @@ export interface BookRow {
   set_name?: string;
   sub_series?: string;
   set_global_number?: number | null;
+  set_global_end?: number | null;
   coverage_range?: string;
   publisher: string;
   pub_year?: string;
@@ -201,6 +202,7 @@ export interface AiQueueItem {
     volume: string;
     sub_series?: string;
     set_global_number?: number | null;
+    set_global_end?: number | null;
     coverage_range?: string;
     copiesCount: number;
     notes?: string;
@@ -215,6 +217,7 @@ export interface AiQueueItem {
     volume?: string;
     sub_series?: string;
     set_global_number?: number | null;
+    set_global_end?: number | null;
     coverage_range?: string;
     publisher?: string;
     pub_year?: string;
@@ -231,6 +234,7 @@ export interface AiQueueItem {
       volume: string;
       sub_series?: string;
       set_global_number?: number | null;
+      set_global_end?: number | null;
       coverage_range?: string;
       copiesCount: number;
       notes?: string;
@@ -262,6 +266,7 @@ export interface RecycleBinBookItem {
   set_name?: string;
   sub_series?: string;
   set_global_number?: number | null;
+  set_global_end?: number | null;
   coverage_range?: string;
   publisher?: string;
   pub_year?: string;

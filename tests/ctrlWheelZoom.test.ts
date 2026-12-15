@@ -1,7 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  computeCursorAnchoredScrollOffset,
   computeNextWheelZoom,
+  computeNormalizedCursorPoint,
   computeRelativeScrollDelta,
   computeWheelZoomStep,
 } from "../client/src/lib/ctrlWheelZoom.ts";
@@ -38,5 +40,38 @@ describe("Ctrl + Wheel zoom helpers", () => {
     // ScrollLeft must advance by +300 so screenX=700 shifts back under cursor at 400.
     const dx = computeRelativeScrollDelta(100, 400, 100, 800, 400);
     assert.equal(dx, 300);
+  });
+
+  it("normalizes cursor ratios to [0, 1] and handles edge/non-positive dimensions safely", () => {
+    assert.equal(computeNormalizedCursorPoint(100, 400, 300), 0.5);
+    assert.equal(computeNormalizedCursorPoint(100, 400, 50), 0);
+    assert.equal(computeNormalizedCursorPoint(100, 400, 700), 1);
+    assert.equal(computeNormalizedCursorPoint(100, 0, 200), 0.5);
+  });
+
+  it("computes cursor-anchored scroll offsets for Zoom In, Zoom Out, and RTL layouts", () => {
+    // Zoom In in LTR (content grows from 400x300 to 800x600 at origin (100, 50))
+    const inOffset = computeCursorAnchoredScrollOffset(
+      { u: 0.25, v: 0.5, clientX: 200, clientY: 200 },
+      { left: 100, top: 50, width: 800, height: 600 }
+    );
+    // Target point is (100 + 0.25*800 = 300, 50 + 0.5*600 = 350) -> dx=+100, dy=+150
+    assert.deepEqual(inOffset, { dx: 100, dy: 150 });
+
+    // Zoom Out in LTR (content shrinks from 800x600 back to 400x300 while scrolled)
+    const outOffset = computeCursorAnchoredScrollOffset(
+      { u: 0.75, v: 0.5, clientX: 400, clientY: 200 },
+      { left: 0, top: -100, width: 400, height: 300 }
+    );
+    // Target point is (0 + 0.75*400 = 300, -100 + 0.5*300 = 50) -> dx=-100, dy=-150
+    assert.deepEqual(outOffset, { dx: -100, dy: -150 });
+
+    // RTL container where content overflows toward the left (newRect.left is negative)
+    const rtlOffset = computeCursorAnchoredScrollOffset(
+      { u: 0.2, v: 0.4, clientX: 250, clientY: 180 },
+      { left: -300, top: 20, width: 1000, height: 500 }
+    );
+    // Target point is (-300 + 200 = -100, 20 + 200 = 220) -> dx=-350, dy=+40
+    assert.deepEqual(rtlOffset, { dx: -350, dy: 40 });
   });
 });

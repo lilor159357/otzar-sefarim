@@ -7,6 +7,7 @@ import { AuthorsArrayInput } from "../AuthorsArrayInput.tsx";
 import { TitlesArrayInput } from "../TitlesArrayInput.tsx";
 import { CategoriesArrayInput } from "../CategoriesArrayInput.tsx";
 import { SearchableSelect } from "../SearchableSelect.tsx";
+import { formatHebrewGlobalRange, parseGlobalNumberRangeInput } from "../../lib/torahUtils.ts";
 
 interface ManualCatalogTabProps {
   cabinets: CabinetRow[];
@@ -244,13 +245,27 @@ export const ManualCatalogTab: React.FC<ManualCatalogTabProps> = ({
           <label htmlFor="cat-manual-set-global-number" className="block text-xs font-medium mb-1">מספר כרך כללי בסט</label>
           <input
             id="cat-manual-set-global-number"
-            type="number"
-            min={1}
+            type="text"
             value={setGlobalNumber}
             onChange={(e) => setSetGlobalNumber(e.target.value)}
-            placeholder="למשל: 3 מתוך 50"
-            className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
+            onBlur={() => {
+              if (!setGlobalNumber.trim()) {
+                setSetGlobalNumber("");
+                return;
+              }
+              const parsed = parseGlobalNumberRangeInput(setGlobalNumber);
+              if (parsed) setSetGlobalNumber(formatHebrewGlobalRange(parsed.start, parsed.end));
+            }}
+            placeholder="למשל: ג׳, 3 או ד׳–ה׳"
+            className={`w-full px-3 py-2 rounded-lg border bg-[var(--otzar-bg)] ${
+              setGlobalNumber.trim() && !parseGlobalNumberRangeInput(setGlobalNumber)
+                ? "border-red-500"
+                : "border-[var(--otzar-border-muted)]"
+            }`}
           />
+          {setGlobalNumber.trim() && !parseGlobalNumberRangeInput(setGlobalNumber) && (
+            <p className="text-[11px] text-red-600 mt-1">הזן מספר (ג׳) או טווח רציף (ד׳–ה׳)</p>
+          )}
         </div>
 
         <div className="md:col-span-5">

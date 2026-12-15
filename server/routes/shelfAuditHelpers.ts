@@ -32,6 +32,7 @@ export interface MergedLiveShelfBook {
   author: string;
   set_name: string;
   set_global_number: number | null;
+  set_global_end: number | null;
   format_size: string;
   thickness_mm: number | null;
   thickness_source: string;
@@ -88,11 +89,11 @@ export function buildMergedLiveShelfBooks(
 ): MergedLiveShelfBook[] {
   const baseRows = cabinetId
     ? db.all<Record<string, any>>(
-        `SELECT sync_id, barcode, title, volume, publisher, author, set_name, set_global_number,
+        `SELECT sync_id, barcode, title, volume, publisher, author, set_name, set_global_number, set_global_end,
                 format_size, thickness_mm, thickness_source, placement_orientation, status
          FROM books
          WHERE cabinet_id = ? AND shelf_number = ? AND deleted_at IS NULL
-         ORDER BY set_name ASC, COALESCE(set_global_number, 999999) ASC, title ASC, barcode ASC`,
+         ORDER BY set_name ASC, COALESCE(set_global_number, 999999) ASC, COALESCE(set_global_end, 999999) ASC, title ASC, barcode ASC`,
         cabinetId,
         shelfNum
       )
@@ -107,6 +108,7 @@ export function buildMergedLiveShelfBooks(
     author: String(b.author || ""),
     set_name: String(b.set_name || ""),
     set_global_number: b.set_global_number != null ? Number(b.set_global_number) : null,
+    set_global_end: b.set_global_end != null ? Number(b.set_global_end) : null,
     format_size: String(b.format_size || ""),
     thickness_mm: b.thickness_mm != null ? Number(b.thickness_mm) : null,
     thickness_source: String(b.thickness_source || ""),
@@ -171,6 +173,8 @@ export function buildMergedLiveShelfBooks(
         set_name: String(matchedBook.set_name || ""),
         set_global_number:
           matchedBook.set_global_number != null ? Number(matchedBook.set_global_number) : null,
+        set_global_end:
+          matchedBook.set_global_end != null ? Number(matchedBook.set_global_end) : null,
         format_size: String(matchedBook.format_size || ""),
         thickness_mm: matchedBook.thickness_mm != null ? Number(matchedBook.thickness_mm) : null,
         thickness_source: String(matchedBook.thickness_source || ""),
@@ -203,6 +207,7 @@ export function buildMergedLiveShelfBooks(
       author: "",
       set_name: "",
       set_global_number: null,
+      set_global_end: null,
       format_size: "",
       thickness_mm: null,
       thickness_source: "",
@@ -302,12 +307,12 @@ export function applyAuditItemsAndPendingCreationsTx(params: {
         });
         db.run(
           `INSERT INTO books (
-             barcode, title, titles_json, set_name, sub_series, set_global_number,
+             barcode, title, titles_json, set_name, sub_series, set_global_number, set_global_end,
              author, authors_json, volume, coverage_range, publisher, pub_year, edition,
              category, categories_json, tags, normalized_search, cabinet_id, shelf_number,
              notes, status, label_printed, created_at, format_size, thickness_mm,
              thickness_source, placement_orientation, pages_count, barcode_status, location_updated_at, sync_id, updated_at
-           ) VALUES (?, ?, ?, '', '', NULL, '', '[]', ?, '', ?, '', '', '', '[]', '[]', ?, ?, ?, '', 'available', 0, ?, '', NULL, '', ?, NULL, 'assigned', ?, ?, ?)`,
+           ) VALUES (?, ?, ?, '', '', NULL, NULL, '', '[]', ?, '', ?, '', '', '', '[]', '[]', ?, ?, ?, '', 'available', 0, ?, '', NULL, '', ?, NULL, 'assigned', ?, ?, ?)`,
           code,
           title,
           JSON.stringify([title]),

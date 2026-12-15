@@ -11,8 +11,8 @@ import {
 import type { VolumeNotationRule } from "../../types.ts";
 import {
   compareSetBooks,
-  formatHebrewGlobalNumber,
-  parseGlobalNumberInput,
+  formatHebrewGlobalRange,
+  parseGlobalNumberRangeInput,
   suggestNextVolume,
 } from "../../lib/torahUtils.ts";
 import { useStrings } from "../../lib/stringsContext.tsx";
@@ -38,22 +38,25 @@ interface ShelfSetVolumesEditorProps {
 }
 
 const SHELF_ROW_GRID_COLS =
-  "grid grid-cols-[40px_48px_minmax(0,1.05fr)_minmax(0,1.15fr)_46px_minmax(0,1.05fr)_54px] gap-1 items-center";
+  "grid grid-cols-[40px_56px_minmax(0,1.05fr)_minmax(0,1.15fr)_46px_minmax(0,1.05fr)_54px] gap-1 items-center";
 
 interface GlobalNumberCellInputProps {
   value: number | null | undefined;
-  onCommit: (next: number | null) => void;
+  endValue?: number | null | undefined;
+  onCommit: (nextStart: number | null, nextEnd: number | null) => void;
   title: string;
 }
 
 const GlobalNumberCellInput: React.FC<GlobalNumberCellInputProps> = ({
   value,
+  endValue,
   onCommit,
   title,
 }) => {
   const [draft, setDraft] = React.useState<string | null>(null);
-  const formatted = formatHebrewGlobalNumber(value);
+  const formatted = formatHebrewGlobalRange(value, endValue);
   const displayValue = draft !== null ? draft : formatted;
+  const isInvalid = Boolean(draft !== null && draft.trim() && !parseGlobalNumberRangeInput(draft));
 
   return (
     <input
@@ -64,19 +67,26 @@ const GlobalNumberCellInput: React.FC<GlobalNumberCellInputProps> = ({
         const nextDraft = e.target.value;
         setDraft(nextDraft);
         if (!nextDraft.trim()) {
-          onCommit(null);
+          onCommit(null, null);
           return;
         }
-        const parsed = parseGlobalNumberInput(nextDraft);
+        const parsed = parseGlobalNumberRangeInput(nextDraft);
         if (parsed != null) {
-          onCommit(parsed);
+          onCommit(parsed.start, parsed.end);
         }
       }}
       onBlur={() => {
         if (draft !== null) {
-          const parsed = parseGlobalNumberInput(draft);
-          onCommit(parsed);
-          setDraft(null);
+          if (!draft.trim()) {
+            onCommit(null, null);
+            setDraft(null);
+            return;
+          }
+          const parsed = parseGlobalNumberRangeInput(draft);
+          if (parsed != null) {
+            onCommit(parsed.start, parsed.end);
+            setDraft(null);
+          }
         }
       }}
       onKeyDown={(e) => {
@@ -86,8 +96,11 @@ const GlobalNumberCellInput: React.FC<GlobalNumberCellInputProps> = ({
         }
       }}
       placeholder="—"
-      title={title}
-      className="w-full min-w-0 px-1 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs text-center font-medium"
+      title={isInvalid ? "טווח לא תקין — הזן מספר (ג׳) או טווח רציף (ד׳–ה׳)" : title}
+      className={[
+        "w-full min-w-0 px-1 py-1 rounded border bg-[var(--otzar-bg)] text-xs text-center font-medium",
+        isInvalid ? "border-red-500 text-red-600" : "border-[var(--otzar-border-muted)]",
+      ].join(" ")}
     />
   );
 };
@@ -197,12 +210,14 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
                         volume: a.volume,
                         sub_series: a.sub_series || revSubSeries,
                         set_global_number: a.set_global_number,
+                        set_global_end: a.set_global_end,
                         title: a.title || a.sub_series || a.volume,
                       },
                       {
                         volume: b.volume,
                         sub_series: b.sub_series || revSubSeries,
                         set_global_number: b.set_global_number,
+                        set_global_end: b.set_global_end,
                         title: b.title || b.sub_series || b.volume,
                       },
                       volumeNotationRules
@@ -238,7 +253,9 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
               const lastVol = revVolumes[revVolumes.length - 1]?.volume || "";
               const existingMaxGlobal = revVolumes.reduce((max, r) => {
                 const gn = r.set_global_number != null ? Number(r.set_global_number) : 0;
-                return Number.isFinite(gn) && gn > max ? Math.round(gn) : max;
+                const gnEnd = r.set_global_end != null ? Number(r.set_global_end) : gn;
+                const rowMax = Math.max(Number.isFinite(gn) ? Math.round(gn) : 0, Number.isFinite(gnEnd) ? Math.round(gnEnd) : 0);
+                return rowMax > max ? rowMax : max;
               }, 0);
               const existingMaxScanOrder = revVolumes.reduce((max, r, idx) => {
                 const so = typeof r.scanOrder === "number" && Number.isFinite(r.scanOrder) ? r.scanOrder : idx;
@@ -259,6 +276,7 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
                   volume: nextVol,
                   sub_series: revSubSeries,
                   set_global_number: existingMaxGlobal > 0 ? existingMaxGlobal + 1 : null,
+                  set_global_end: null,
                   copiesCount: 1,
                   notes: "",
                   scanOrder: existingMaxScanOrder + 1,
@@ -317,10 +335,11 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
 
                     <GlobalNumberCellInput
                       value={row.set_global_number}
+                      endValue={row.set_global_end}
                       title={t("catalog.setGlobalNumberLabel")}
-                      onCommit={(nextGn) =>
+                      onCommit={(nextStart, nextEnd) =>
                         setRevVolumes((prev) =>
-                          prev.map((r, i) => (i === idx ? { ...r, set_global_number: nextGn } : r))
+                          prev.map((r, i) => (i === idx ? { ...r, set_global_number: nextStart, set_global_end: nextEnd } : r))
                         )
                       }
                     />

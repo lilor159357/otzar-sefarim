@@ -9,6 +9,7 @@ export interface ShelfSetVolumeInput {
   volume?: string | null;
   sub_series?: string | null;
   set_global_number?: number | null;
+  set_global_end?: number | null;
   coverage_range?: string | null;
   format_size?: string | null;
   pub_year?: string | null;
@@ -163,6 +164,14 @@ export function normalizeShelfSetVolumeRow<T extends ShelfSetVolumeInput>(
   let nextNotes = cleanStr(row.notes);
   const gnRaw = row.set_global_number != null && row.set_global_number !== ("" as any) ? Number(row.set_global_number) : Number.NaN;
   const cleanedGlobalNum = Number.isFinite(gnRaw) && gnRaw > 0 ? Math.round(gnRaw) : null;
+  const gnEndRaw = row.set_global_end != null && row.set_global_end !== ("" as any) ? Number(row.set_global_end) : Number.NaN;
+  const cleanedGlobalEnd =
+    cleanedGlobalNum != null &&
+    Number.isFinite(gnEndRaw) &&
+    Math.round(gnEndRaw) > cleanedGlobalNum &&
+    Math.round(gnEndRaw) - cleanedGlobalNum <= 25
+      ? Math.round(gnEndRaw)
+      : null;
   const volIssue = extractUnreadableVolumeNote(rawVol);
   const strippedVolume = volIssue.isUnreadable
     ? ""
@@ -195,6 +204,7 @@ export function normalizeShelfSetVolumeRow<T extends ShelfSetVolumeInput>(
     sub_series: subSeries,
     volume: cleanedVolume,
     set_global_number: cleanedGlobalNum,
+    set_global_end: cleanedGlobalEnd,
     notes: nextNotes,
   };
 }

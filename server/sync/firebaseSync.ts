@@ -45,6 +45,7 @@ import {
   joinAuthorsDisplay,
   normalizeAuthorsList,
   normalizeCategoriesList,
+  normalizeGlobalNumberRange,
   normalizeTitlesList,
   parseSideWallMode,
   resolveBookAuthors,
@@ -1841,6 +1842,7 @@ export class OtzarFirebaseSyncService {
               set_name: String(bk.set_name || ""),
               sub_series: String(bk.sub_series || ""),
               set_global_number: bk.set_global_number != null ? Number(bk.set_global_number) : null,
+              set_global_end: bk.set_global_end != null ? Number(bk.set_global_end) : null,
               author: String(bk.author || ""),
               authors_json: serializeAuthorsJson(resolveBookAuthors({ author: String(bk.author || ""), authors_json: String(bk.authors_json || "[]") })),
               volume: String(bk.volume || ""),
@@ -2387,9 +2389,10 @@ export class OtzarFirebaseSyncService {
                 nextShelfNumber: nextShelfNumRemote,
                 nowIso: remoteUpdated,
               });
+        const remoteGlobalRange = normalizeGlobalNumberRange(data.set_global_number, data.set_global_end);
         this.db.run(
           `UPDATE books
-           SET barcode = ?, title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?,
+           SET barcode = ?, title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, set_global_end = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?,
                tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?,
                format_size = ?, thickness_mm = ?, thickness_source = ?, placement_orientation = ?, pages_count = ?, barcode_status = ?, ai_csv_status = ?, ai_csv_checked_at = ?, location_updated_at = ?, updated_at = ?, deleted_at = NULL
                ${embBlob !== undefined ? ", embedding = ?" : ""}
@@ -2399,7 +2402,8 @@ export class OtzarFirebaseSyncService {
           rTitlesJson,
           String(data.set_name || ""),
           String(data.sub_series || ""),
-          data.set_global_number != null && Number(data.set_global_number) > 0 ? Math.round(Number(data.set_global_number)) : null,
+          remoteGlobalRange?.start ?? null,
+          remoteGlobalRange?.end ?? null,
           rAuthorDisplay,
           rAuthorsJson,
           String(data.volume || ""),
@@ -2438,18 +2442,20 @@ export class OtzarFirebaseSyncService {
         const insertLocMs = parseIsoTimestampMs(data.location_updated_at);
         const insertLocationUpdatedAt =
           insertLocMs !== null ? String(data.location_updated_at).trim() : String(data.created_at || remoteUpdated);
+        const insertGlobalRange = normalizeGlobalNumberRange(data.set_global_number, data.set_global_end);
         this.db.run(
           `INSERT INTO books
-           (barcode, title, titles_json, set_name, sub_series, set_global_number, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, embedding,
+           (barcode, title, titles_json, set_name, sub_series, set_global_number, set_global_end, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, embedding,
             cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, thickness_source, placement_orientation, pages_count,
             barcode_status, ai_csv_status, ai_csv_checked_at, location_updated_at, sync_id, updated_at, deleted_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
           targetBarcode,
           rTitlePrimary,
           rTitlesJson,
           String(data.set_name || ""),
           String(data.sub_series || ""),
-          data.set_global_number != null && Number(data.set_global_number) > 0 ? Math.round(Number(data.set_global_number)) : null,
+          insertGlobalRange?.start ?? null,
+          insertGlobalRange?.end ?? null,
           rAuthorDisplay,
           rAuthorsJson,
           String(data.volume || ""),

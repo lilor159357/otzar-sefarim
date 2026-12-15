@@ -13,7 +13,9 @@ import {
   normalizeAuthorsList,
   normalizeCategoriesList,
   normalizeCoverageRange,
+  normalizeGlobalNumberRange,
   normalizeTitlesList,
+  parseGlobalNumberRangeInput,
   normalizeSetOverrideKey,
   resolveBookAuthors,
   resolveBookCategories,
@@ -372,6 +374,9 @@ export function planSmartExportRows(
       const ga = a.set_global_number != null && Number(a.set_global_number) > 0 ? Number(a.set_global_number) : Number.MAX_SAFE_INTEGER;
       const gb = b.set_global_number != null && Number(b.set_global_number) > 0 ? Number(b.set_global_number) : Number.MAX_SAFE_INTEGER;
       if (ga !== gb) return ga - gb;
+      const ea = a.set_global_end != null && Number(a.set_global_end) > ga ? Number(a.set_global_end) : ga;
+      const eb = b.set_global_end != null && Number(b.set_global_end) > gb ? Number(b.set_global_end) : gb;
+      if (ea !== eb) return ea - eb;
       return compareBarcodesNatural(a.barcode, b.barcode);
     });
     let minBc = String(booksInSet[0]?.barcode || "").trim();
@@ -491,8 +496,13 @@ export function buildSmartExportCsv(
           return joinTagsDisplay(r.tags);
         case "format_size":
           return normalizeFormatSize(r.format_size);
-        case "set_global_number":
-          return r.set_global_number != null ? String(r.set_global_number) : "";
+        case "set_global_number": {
+          const normR = normalizeGlobalNumberRange(r.set_global_number, r.set_global_end);
+          if (!normR) return "";
+          return normR.end != null
+            ? `${normR.start}-${normR.end}`
+            : String(normR.start);
+        }
         case "thickness_mm":
           return r.thickness_mm != null ? String(r.thickness_mm) : "";
         case "pages_count":
@@ -597,8 +607,13 @@ function getBookCurrentDisplayValue(
       return normalizeFormatSize(book.format_size);
     case "cabinet_code":
       return book.cabinet_id != null ? (cabinetCodeById.get(Number(book.cabinet_id)) || "") : "";
-    case "set_global_number":
-      return book.set_global_number != null ? String(book.set_global_number) : "";
+    case "set_global_number": {
+      const normB = normalizeGlobalNumberRange(book.set_global_number, book.set_global_end);
+      if (!normB) return "";
+      return normB.end != null
+        ? `${normB.start}-${normB.end}`
+        : String(normB.start);
+    }
     case "thickness_mm":
       return book.thickness_mm != null ? String(book.thickness_mm) : "";
     case "pages_count":
@@ -646,9 +661,16 @@ function normalizeIncomingCell(
     case "coverage_range":
       return { display: normalizeCoverageRange(trimmed, prefCoverageUnit) };
     case "set_global_number": {
-      const n = Number(trimmed);
-      if (!Number.isFinite(n) || n <= 0) return { display: trimmed, invalidMsg: "מספר כרך בסט חייב להיות מספר חיובי" };
-      return { display: String(Math.round(n)) };
+      const parsed = parseGlobalNumberRangeInput(trimmed);
+      if (!parsed) {
+        return { display: trimmed, invalidMsg: "מספר כרך בסט חייב להיות מספר חיובי או טווח רציף (למשל ג׳, 4, ד-ה, 4-5)" };
+      }
+      return {
+        display:
+          parsed.end != null
+            ? `${parsed.start}-${parsed.end}`
+            : String(parsed.start),
+      };
     }
     case "thickness_mm": {
       const n = Number(trimmed);
@@ -1258,9 +1280,11 @@ export function applyPreviewWithSelections(
 
         const nextSetName = "set_name" in p ? p.set_name : String(existing.set_name || "");
         const nextSubSeries = "sub_series" in p ? p.sub_series : String(existing.sub_series || "");
-        const nextSetGlobalNum = "set_global_number" in p
-          ? (p.set_global_number ? Math.round(Number(p.set_global_number)) : null)
-          : (existing.set_global_number != null ? Number(existing.set_global_number) : null);
+        const nextGlobalRange = "set_global_number" in p
+          ? (p.set_global_number ? parseGlobalNumberRangeInput(p.set_global_number) : null)
+          : normalizeGlobalNumberRange(existing.set_global_number, existing.set_global_end);
+        const nextSetGlobalNum = nextGlobalRange?.start ?? null;
+        const nextSetGlobalEnd = nextGlobalRange?.end ?? null;
         const nextVolume = "volume" in p ? p.volume : String(existing.volume || "");
         const nextCoverage = "coverage_range" in p ? p.coverage_range : String(existing.coverage_range || "");
 
@@ -1336,7 +1360,7 @@ export function applyPreviewWithSelections(
         });
         db.run(
           `UPDATE books SET
-            title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?,
+            title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, set_global_end = ?,
             volume = ?, coverage_range = ?, author = ?, authors_json = ?,
             publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?,
             tags = ?, format_size = ?, notes = ?,
@@ -1349,6 +1373,7 @@ export function applyPreviewWithSelections(
           nextSetName,
           nextSubSeries,
           nextSetGlobalNum,
+          nextSetGlobalEnd,
           nextVolume,
           nextCoverage,
           nextAuthor,
@@ -1620,7 +1645,7 @@ export async function undoLastCsvPatch(
       });
       db.run(
         `UPDATE books SET
-          title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?,
+          title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, set_global_end = ?,
           volume = ?, coverage_range = ?, author = ?, authors_json = ?,
           publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?,
           tags = ?, format_size = ?, thickness_mm = ?, pages_count = ?,
@@ -1632,6 +1657,7 @@ export async function undoLastCsvPatch(
         String(prev.set_name || ""),
         String(prev.sub_series || ""),
         prev.set_global_number ?? null,
+        prev.set_global_end ?? null,
         String(prev.volume || ""),
         String(prev.coverage_range || ""),
         String(prev.author || ""),

@@ -8,6 +8,7 @@ import {
   normalizeAuthorsList,
   normalizeCategoriesList,
   normalizeTitlesList,
+  parseGlobalNumberRangeInput,
   suggestNextVolume,
 } from "../../lib/torahUtils.ts";
 
@@ -137,6 +138,11 @@ export function useManualCatalog({
       setManualError(t("errors.bookTitleRequired"));
       return;
     }
+    const parsedGlobalRange = setGlobalNumber.trim() ? parseGlobalNumberRangeInput(setGlobalNumber) : null;
+    if (setGlobalNumber.trim() && !parsedGlobalRange) {
+      setManualError("טווח מספר כללי בסט אינו תקין (למשל: ג׳ או ד׳–ה׳)");
+      return;
+    }
     setSavingManual(true);
     setManualError(null);
     setManualNotice(null);
@@ -150,7 +156,8 @@ export function useManualCatalog({
           titles: normalizeTitlesList(titles.length > 0 && titles[0].trim() ? titles : [effManualTitle]),
           set_name: setName.trim(),
           sub_series: subSeries.trim() || null,
-          set_global_number: setGlobalNumber.trim() ? Number(setGlobalNumber) : null,
+          set_global_number: parsedGlobalRange ? parsedGlobalRange.start : null,
+          set_global_end: parsedGlobalRange ? parsedGlobalRange.end : null,
           coverage_range: coverageRange.trim() || null,
           authors: normalizeAuthorsList(authors),
           author: joinAuthorsDisplay(authors),

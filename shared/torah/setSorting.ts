@@ -11,6 +11,7 @@ export interface SetSortableBook {
   volume?: string;
   sub_series?: string;
   set_global_number?: number | null;
+  set_global_end?: number | null;
   barcode?: string;
 }
 
@@ -33,7 +34,12 @@ export function compareSetBooks(
 
   if (ga != null && gb == null) return -1;
   if (ga == null && gb != null) return 1;
-  if (ga != null && gb != null && ga !== gb) return ga - gb;
+  if (ga != null && gb != null) {
+    if (ga !== gb) return ga - gb;
+    const ea = normalizePositiveGlobalNumber(a.set_global_end) ?? ga;
+    const eb = normalizePositiveGlobalNumber(b.set_global_end) ?? gb;
+    if (ea !== eb) return ea - eb;
+  }
 
   const sa = String(a.sub_series || "").trim();
   const sb = String(b.sub_series || "").trim();
@@ -74,8 +80,11 @@ export function compareSetBooksByVolume(
   // 1. Entries with explicit set_global_number > 0 come first, ordered by set_global_number
   if (ga != null && gb == null) return -1;
   if (ga == null && gb != null) return 1;
-  if (ga != null && gb != null && ga !== gb) {
-    return ga - gb;
+  if (ga != null && gb != null) {
+    if (ga !== gb) return ga - gb;
+    const ea = normalizePositiveGlobalNumber(a.set_global_end) ?? ga;
+    const eb = normalizePositiveGlobalNumber(b.set_global_end) ?? gb;
+    if (ea !== eb) return ea - eb;
   }
 
   // 2. Natural Torah/numeric volume ranking (חלק א', חלק ב', ..., 1, 2, א-1)
