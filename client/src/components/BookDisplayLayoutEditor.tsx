@@ -15,17 +15,19 @@ import type { BookRow } from "../types.ts";
 import {
   DEFAULT_DISPLAY_LAYOUT_RULE,
   DISPLAY_FIELD_OPTIONS,
+  GLOBAL_NUMBER_FORMAT_OPTIONS,
   findSetDisplayOverride,
   formatBookDisplayParts,
   formatDisplayFieldValue,
   normalizeSetOverrideKey,
   sanitizeBookDisplayLayoutConfig,
+  sanitizeGlobalNumberFormat,
   type BookDisplayLayoutConfig,
   type DisplayFieldKey,
   type DisplayLayoutRule,
 } from "../lib/torahUtils.ts";
 
-type FieldPlacement = "header" | "subtitle" | "hidden";
+type FieldPlacement = "prefix" | "header" | "subtitle" | "hidden";
 
 const FALLBACK_SAMPLE_BOOK: BookRow = {
   barcode: "100316",
@@ -56,6 +58,7 @@ const FALLBACK_SAMPLE_BOOK: BookRow = {
 };
 
 function getFieldPlacement(rule: DisplayLayoutRule, key: DisplayFieldKey): FieldPlacement {
+  if ((rule.prefixFields || []).includes(key)) return "prefix";
   if (rule.headerFields.includes(key)) return "header";
   if (rule.subtitleFields.includes(key)) return "subtitle";
   return "hidden";
@@ -66,11 +69,18 @@ function moveFieldToPlacement(
   key: DisplayFieldKey,
   placement: FieldPlacement
 ): DisplayLayoutRule {
+  const prefixFields = (rule.prefixFields || []).filter((k) => k !== key);
   const headerFields = rule.headerFields.filter((k) => k !== key);
   const subtitleFields = rule.subtitleFields.filter((k) => k !== key);
-  if (placement === "header") headerFields.push(key);
+  if (placement === "prefix") prefixFields.push(key);
+  else if (placement === "header") headerFields.push(key);
   else if (placement === "subtitle") subtitleFields.push(key);
-  return { headerFields, subtitleFields };
+  return {
+    ...rule,
+    prefixFields,
+    headerFields,
+    subtitleFields,
+  };
 }
 
 function reorderFieldWithinPlacement(
@@ -78,14 +88,16 @@ function reorderFieldWithinPlacement(
   key: DisplayFieldKey,
   direction: -1 | 1
 ): DisplayLayoutRule {
+  const inPrefix = (rule.prefixFields || []).includes(key);
   const inHeader = rule.headerFields.includes(key);
   const inSub = rule.subtitleFields.includes(key);
-  if (!inHeader && !inSub) return rule;
-  const list = inHeader ? [...rule.headerFields] : [...rule.subtitleFields];
+  if (!inPrefix && !inHeader && !inSub) return rule;
+  const list = inPrefix ? [...(rule.prefixFields || [])] : inHeader ? [...rule.headerFields] : [...rule.subtitleFields];
   const idx = list.indexOf(key);
   const target = idx + direction;
   if (idx < 0 || target < 0 || target >= list.length) return rule;
   [list[idx], list[target]] = [list[target], list[idx]];
+  if (inPrefix) return { ...rule, prefixFields: list };
   return inHeader
     ? { ...rule, headerFields: list }
     : { ...rule, subtitleFields: list };
@@ -116,16 +128,17 @@ const RuleEditorPanel: React.FC<RuleEditorPanelProps> = ({
   const orderedFields = useMemo(() => {
     const metaMap = new Map(DISPLAY_FIELD_OPTIONS.map((o) => [o.key, o]));
     const result: typeof DISPLAY_FIELD_OPTIONS = [];
-    for (const k of rule.headerFields) {
+    const seen = new Set<DisplayFieldKey>();
+    for (const k of [...(rule.prefixFields || []), ...rule.headerFields, ...rule.subtitleFields]) {
+      if (seen.has(k)) continue;
       const m = metaMap.get(k);
-      if (m) result.push(m);
-    }
-    for (const k of rule.subtitleFields) {
-      const m = metaMap.get(k);
-      if (m && !rule.headerFields.includes(k)) result.push(m);
+      if (m) {
+        seen.add(k);
+        result.push(m);
+      }
     }
     for (const o of DISPLAY_FIELD_OPTIONS) {
-      if (!rule.headerFields.includes(o.key) && !rule.subtitleFields.includes(o.key)) {
+      if (!seen.has(o.key)) {
         result.push(o);
       }
     }
@@ -146,6 +159,11 @@ const RuleEditorPanel: React.FC<RuleEditorPanelProps> = ({
         </div>
         <div className="p-3 rounded-lg bg-[var(--otzar-bg)] border border-[var(--otzar-border-muted)]">
           <div className="font-semibold text-sm flex flex-wrap items-baseline gap-x-1">
+            {preview.prefixParts.length > 0 && (
+              <span className="text-[var(--otzar-text-muted)] font-normal tabular-nums">
+                {preview.prefixParts.join(" · ")} ·
+              </span>
+            )}
             <span>{sampleBook.title}</span>
             {preview.headerParts.length > 0 && (
               <span className="text-[var(--otzar-text-muted)] font-normal">
@@ -163,37 +181,82 @@ const RuleEditorPanel: React.FC<RuleEditorPanelProps> = ({
       <div className="rounded-xl border border-[var(--otzar-border-muted)] divide-y divide-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] overflow-hidden">
         {orderedFields.map((opt) => {
           const placement = getFieldPlacement(rule, opt.key);
-          const list = placement === "header" ? rule.headerFields : placement === "subtitle" ? rule.subtitleFields : [];
+          const activeNumFmt = sanitizeGlobalNumberFormat(rule.globalNumberFormat);
+          const list =
+            placement === "prefix"
+              ? rule.prefixFields || []
+              : placement === "header"
+              ? rule.headerFields
+              : placement === "subtitle"
+              ? rule.subtitleFields
+              : [];
           const idxInGroup = list.indexOf(opt.key);
           const canMoveUp = !disabled && placement !== "hidden" && idxInGroup > 0;
           const canMoveDown = !disabled && placement !== "hidden" && idxInGroup >= 0 && idxInGroup < list.length - 1;
-          const sampleVal = formatDisplayFieldValue(sampleBook, opt.key);
+          const sampleVal = formatDisplayFieldValue(sampleBook, opt.key, activeNumFmt);
 
           return (
             <div
               key={opt.key}
               className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
             >
-              <div className="min-w-[150px] flex-1">
+              <div className="min-w-[170px] flex-1 space-y-1">
                 <div className="font-semibold text-[var(--otzar-text)]">{opt.label}</div>
                 <div className="text-[11px] text-[var(--otzar-text-muted)] truncate">
                   {sampleVal ? `בספר לדוגמה: ${sampleVal}` : `לדוגמה: ${opt.example}`}
                 </div>
+                {opt.key === "set_global_number" && (
+                  <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                    <span className="text-[11px] text-[var(--otzar-text-muted)]">פורמט תצוגה:</span>
+                    {GLOBAL_NUMBER_FORMAT_OPTIONS.map((fmtOpt) => (
+                      <button
+                        key={fmtOpt.value}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() =>
+                          onChangeRule({
+                            ...rule,
+                            globalNumberFormat: fmtOpt.value,
+                          })
+                        }
+                        className={`px-2 py-0.5 rounded border text-[11px] font-medium cursor-pointer disabled:opacity-50 ${
+                          activeNumFmt === fmtOpt.value
+                            ? "border-[var(--otzar-accent)] bg-[var(--otzar-accent)]/15 text-[var(--otzar-accent)] font-bold"
+                            : "border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] text-[var(--otzar-text-muted)] hover:text-[var(--otzar-text)]"
+                        }`}
+                      >
+                        {fmtOpt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                <div className="inline-flex rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-0.5">
+                <div className="inline-flex flex-wrap rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-0.5">
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => onChangeRule(moveFieldToPlacement(rule, opt.key, "prefix"))}
+                    className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
+                      placement === "prefix"
+                        ? "bg-[var(--otzar-accent)] text-white"
+                        : "text-[var(--otzar-text-muted)] hover:text-[var(--otzar-text)]"
+                    }`}
+                  >
+                    לפני הכותרת (באפור)
+                  </button>
                   <button
                     type="button"
                     disabled={disabled}
                     onClick={() => onChangeRule(moveFieldToPlacement(rule, opt.key, "header"))}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
+                    className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
                       placement === "header"
                         ? "bg-[var(--otzar-accent)] text-white"
                         : "text-[var(--otzar-text-muted)] hover:text-[var(--otzar-text)]"
                     }`}
                   >
-                    בכותרת באפור
+                    אחרי הכותרת (באפור)
                   </button>
                   <button
                     type="button"
@@ -309,8 +372,10 @@ export const GlobalDisplayLayoutSection: React.FC<GlobalDisplayLayoutSectionProp
   const activeRule: DisplayLayoutRule = isEditingGlobal
     ? draftConfig.global
     : currentOverride || {
+        prefixFields: [...(draftConfig.global.prefixFields || [])],
         headerFields: [...draftConfig.global.headerFields],
         subtitleFields: [...draftConfig.global.subtitleFields],
+        globalNumberFormat: draftConfig.global.globalNumberFormat,
       };
 
   const handleRuleChange = (nextRule: DisplayLayoutRule) => {
@@ -321,8 +386,10 @@ export const GlobalDisplayLayoutSection: React.FC<GlobalDisplayLayoutSectionProp
         ...prev,
         global: {
           customized: true,
+          prefixFields: nextRule.prefixFields,
           headerFields: nextRule.headerFields,
           subtitleFields: nextRule.subtitleFields,
+          globalNumberFormat: nextRule.globalNumberFormat,
         },
       }));
     } else {
@@ -333,8 +400,10 @@ export const GlobalDisplayLayoutSection: React.FC<GlobalDisplayLayoutSectionProp
           ...prev.setOverrides,
           [key]: {
             setName: selectedSetToEdit,
+            prefixFields: nextRule.prefixFields,
             headerFields: nextRule.headerFields,
             subtitleFields: nextRule.subtitleFields,
+            globalNumberFormat: nextRule.globalNumberFormat,
           },
         },
       }));
@@ -423,8 +492,10 @@ export const GlobalDisplayLayoutSection: React.FC<GlobalDisplayLayoutSectionProp
                     ...prev,
                     global: {
                       customized: false,
+                      prefixFields: [...DEFAULT_DISPLAY_LAYOUT_RULE.prefixFields],
                       headerFields: [...DEFAULT_DISPLAY_LAYOUT_RULE.headerFields],
                       subtitleFields: [...DEFAULT_DISPLAY_LAYOUT_RULE.subtitleFields],
+                      globalNumberFormat: DEFAULT_DISPLAY_LAYOUT_RULE.globalNumberFormat,
                     },
                   }));
                   setSaveMsg(null);
@@ -565,8 +636,18 @@ export const SetDisplayLayoutModal: React.FC<SetDisplayLayoutModalProps> = ({
   const [useCustomForSet, setUseCustomForSet] = useState<boolean>(Boolean(existingOverride));
   const [rule, setRule] = useState<DisplayLayoutRule>(() =>
     existingOverride
-      ? { headerFields: [...existingOverride.headerFields], subtitleFields: [...existingOverride.subtitleFields] }
-      : { headerFields: [...baseConfig.global.headerFields], subtitleFields: [...baseConfig.global.subtitleFields] }
+      ? {
+          prefixFields: [...(existingOverride.prefixFields || [])],
+          headerFields: [...existingOverride.headerFields],
+          subtitleFields: [...existingOverride.subtitleFields],
+          globalNumberFormat: existingOverride.globalNumberFormat,
+        }
+      : {
+          prefixFields: [...(baseConfig.global.prefixFields || [])],
+          headerFields: [...baseConfig.global.headerFields],
+          subtitleFields: [...baseConfig.global.subtitleFields],
+          globalNumberFormat: baseConfig.global.globalNumberFormat,
+        }
   );
   const [saving, setSaving] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
@@ -583,8 +664,10 @@ export const SetDisplayLayoutModal: React.FC<SetDisplayLayoutModalProps> = ({
         ...baseConfig.setOverrides,
         [normKey]: {
           setName,
+          prefixFields: rule.prefixFields,
           headerFields: rule.headerFields,
           subtitleFields: rule.subtitleFields,
+          globalNumberFormat: rule.globalNumberFormat,
         },
       },
     };
@@ -676,8 +759,10 @@ export const SetDisplayLayoutModal: React.FC<SetDisplayLayoutModalProps> = ({
               type="button"
               onClick={() =>
                 setRule({
+                  prefixFields: [...DEFAULT_DISPLAY_LAYOUT_RULE.prefixFields],
                   headerFields: [...DEFAULT_DISPLAY_LAYOUT_RULE.headerFields],
                   subtitleFields: [...DEFAULT_DISPLAY_LAYOUT_RULE.subtitleFields],
+                  globalNumberFormat: DEFAULT_DISPLAY_LAYOUT_RULE.globalNumberFormat,
                 })
               }
               className="inline-flex items-center gap-1 mr-auto px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] hover:bg-[var(--otzar-surface)] cursor-pointer font-medium"

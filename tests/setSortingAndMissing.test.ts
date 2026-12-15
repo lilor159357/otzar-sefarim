@@ -188,16 +188,20 @@ describe("Hebrew global number gematria formatting & parsing", () => {
     assert.equal(parseGlobalNumberInput("0"), null);
   });
 
-  it("renders set_global_number in Hebrew letters in both explicit field and auto display", () => {
-    assert.equal(formatDisplayFieldValue({ set_global_number: 3 }, "set_global_number"), "כרך ג׳ בסט");
-    assert.equal(formatDisplayFieldValue({ set_global_number: 15 }, "set_global_number"), "כרך ט״ו בסט");
+  it("renders set_global_number in Hebrew letters in prefixParts and supports custom number formats", () => {
+    assert.equal(formatDisplayFieldValue({ set_global_number: 3 }, "set_global_number"), "ג׳");
+    assert.equal(formatDisplayFieldValue({ set_global_number: 15 }, "set_global_number"), "ט״ו");
+    assert.equal(formatDisplayFieldValue({ set_global_number: 3 }, "set_global_number", "chelek"), "חלק ג׳");
+    assert.equal(formatDisplayFieldValue({ set_global_number: 3 }, "set_global_number", "kerech"), "כרך ג׳");
     const autoParts = formatBookDisplayParts({
-      title: "משנה תורה",
-      set_name: "משנה תורה",
+      title: "ש״ס משניות",
+      set_name: "ש״ס משניות",
       sub_series: "מועד",
       volume: "חלק א׳",
       set_global_number: 3,
     });
-    assert.ok(autoParts.subtitleParts.includes("כרך ג׳ בסט"));
+    assert.deepEqual(autoParts.prefixParts, ["ג׳"]);
+    assert.deepEqual(autoParts.headerParts, ["מועד (חלק א׳)"]);
+    assert.equal(autoParts.subtitleParts.some((s) => s.includes("בסט")), false);
   });
 });

@@ -237,6 +237,11 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                   </td>
                   <td className="py-3 px-4">
                     <div className="font-semibold flex flex-wrap items-baseline gap-x-1">
+                      {displayParts.prefixParts.length > 0 ? (
+                        <span className="text-[var(--otzar-text-muted)] font-normal tabular-nums">
+                          {displayParts.prefixParts.join(" · ")} ·
+                        </span>
+                      ) : null}
                       <span>{b.title}</span>
                       {resolveBookTitles(b).length > 1 && (
                         <span className="text-[var(--otzar-text-muted)] font-normal">

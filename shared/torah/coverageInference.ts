@@ -805,7 +805,7 @@ export function isVolumeAlreadyInTitle(title: string | undefined | null, volume:
   let sepEndRe = sepEndReCache.get(rawVol);
   if (sepEndRe === undefined) {
     try {
-      sepEndRe = new RegExp("(?:[\\-–—·/(]|^)\\s*" + escapeRegExpCanon(rawVol) + "\\)?\\s*$");
+      sepEndRe = new RegExp("(?:[\\-–—·/(]|^|(?:^|\\s)(?:חלק|כרך|ספר)\\s+)\\s*" + escapeRegExpCanon(rawVol) + "\\)?\\s*$");
     } catch {
       sepEndRe = null;
     }

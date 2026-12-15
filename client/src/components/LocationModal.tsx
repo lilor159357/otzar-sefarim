@@ -6,7 +6,6 @@ import { STATUS_LABELS } from "../types.ts";
 import { BookAiCsvStatusBadge } from "./BookAiCsvStatusBadge.tsx";
 import {
   formatBookDisplayParts,
-  formatHebrewGlobalNumber,
   joinCategoriesDisplay,
   resolveBookAuthors,
   resolveBookCategories,
@@ -114,6 +113,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
               )}
             </div>
             <h2 className="text-xl font-bold flex flex-wrap items-baseline gap-x-1.5">
+              {headerDisplay.prefixParts.length > 0 ? (
+                <span className="text-[var(--otzar-text-muted)] font-normal tabular-nums">
+                  {headerDisplay.prefixParts.join(" · ")} ·
+                </span>
+              ) : null}
               <span>{book.title}</span>
               {extraTitles.length > 1 && (
                 <span className="text-base font-medium text-[var(--otzar-text-muted)]">
@@ -122,32 +126,19 @@ export const LocationModal: React.FC<LocationModalProps> = ({
               )}
               {headerDisplay.headerParts.length > 0 ? (
                 <span className="text-[var(--otzar-text-muted)] font-normal">
-                  {headerDisplay.isCustomRule ? `· ${headerDisplay.headerParts.join(" · ")}` : `— ${headerDisplay.headerParts.join(" · ")}`}
+                  · {headerDisplay.headerParts.join(" · ")}
                 </span>
               ) : null}
             </h2>
-            {headerDisplay.isCustomRule ? (
-              <p className="text-sm text-[var(--otzar-text-muted)]">
-                {[
-                  ...headerDisplay.subtitleParts,
-                  viewAuthors.length >= 2 ? `מחברים (${viewAuthors.length}): ${viewAuthors.join(", ")}` : viewAuthors.length === 1 ? `מאת: ${viewAuthors[0]}` : "מחבר לא צוין",
-                  book.publisher ? `הוצאה: ${book.publisher}` : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-            ) : (
-              <p className="text-sm text-[var(--otzar-text-muted)]">
-                {book.set_name ? `סט: ${book.set_name} · ` : ""}
-                {book.sub_series ? `תת-סדרה: ${book.sub_series} · ` : ""}
-                {book.coverage_range ? `כיסוי: ${book.coverage_range} · ` : ""}
-                {book.set_global_number != null && Number(book.set_global_number) > 0 ? `כרך כללי: ${formatHebrewGlobalNumber(book.set_global_number)} · ` : ""}
-                {viewAuthors.length >= 2 ? `מחברים (${viewAuthors.length}): ${viewAuthors.join(", ")}` : viewAuthors.length === 1 ? `מאת: ${viewAuthors[0]}` : "מחבר לא צוין"}
-                {book.publisher ? ` · הוצאה: ${book.publisher}` : ""}
-                {book.edition ? ` · מהדורה: ${book.edition}` : ""}
-                {book.pub_year ? ` · שנת הוצאה: ${book.pub_year}` : ""}
-              </p>
-            )}
+            <p className="text-sm text-[var(--otzar-text-muted)] tabular-nums">
+              {[
+                ...headerDisplay.subtitleParts,
+                viewAuthors.length >= 2 ? `מחברים (${viewAuthors.length}): ${viewAuthors.join(", ")}` : viewAuthors.length === 1 ? `מאת: ${viewAuthors[0]}` : "מחבר לא צוין",
+                book.publisher ? `הוצאה: ${book.publisher}` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">

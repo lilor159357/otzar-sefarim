@@ -68,13 +68,18 @@ export {
 
 export {
   DISPLAY_FIELD_OPTIONS,
+  GLOBAL_NUMBER_FORMAT_OPTIONS,
   DEFAULT_DISPLAY_LAYOUT_RULE,
   DEFAULT_BOOK_DISPLAY_LAYOUT,
+  sanitizeGlobalNumberFormat,
   normalizeSetOverrideKey,
   sanitizeBookDisplayLayoutConfig,
   findSetDisplayOverride,
+  formatSetGlobalNumberLabel,
   formatDisplayFieldValue,
+  isSetGlobalNumberRedundantInAutoDisplay,
   formatBookDisplayParts,
+  type GlobalNumberDisplayFormat,
   type DisplayFieldKey,
   type DisplayFieldOption,
   type DisplayLayoutRule,

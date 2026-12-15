@@ -102,23 +102,29 @@ describe("Multi-value fields, title deduplication & display layout", () => {
 
     const desk = bookDisplayLayout.formatBookDisplayParts(book, [book]);
     assert.equal(desk.source, "auto");
-    assert.deepEqual(desk.headerParts, ["חלק א'"]);
+    assert.deepEqual(desk.prefixParts, []);
+    assert.deepEqual(desk.headerParts, ["אורח חיים (חלק א')"]);
+    assert.equal(desk.subtitleParts.includes("אורח חיים"), false);
     assert.ok(desk.subtitleParts.includes("סט: משנה ברורה"));
     assert.ok(desk.subtitleParts.includes("מהדורה: מבוארת"));
 
     const mobList = bookDisplayLayout.formatBookDisplayParts(book, [book], null, { mode: "mobile_list" });
-    assert.deepEqual(mobList.headerParts, ["חלק א'"]);
+    assert.deepEqual(mobList.prefixParts, []);
+    assert.deepEqual(mobList.headerParts, ["אורח חיים (חלק א')"]);
     assert.equal(mobList.subtitleParts.some((s) => s.startsWith("סט:")), false);
 
     const layout = bookDisplayLayout.sanitizeBookDisplayLayoutConfig({
       global: {
         customized: true,
+        prefixFields: ["set_global_number"],
         headerFields: ["volume", "sub_series"],
         subtitleFields: ["coverage_range", "edition"],
+        globalNumberFormat: "chelek",
       },
       setOverrides: {
         "משנה ברורה": {
           setName: "משנה ברורה",
+          prefixFields: [],
           headerFields: ["coverage_range"],
           subtitleFields: ["volume"],
         },
@@ -126,11 +132,12 @@ describe("Multi-value fields, title deduplication & display layout", () => {
     });
     const overridden = bookDisplayLayout.formatBookDisplayParts(book, [book], layout);
     assert.equal(overridden.source, "set_override");
+    assert.deepEqual(overridden.prefixParts, []);
     assert.deepEqual(overridden.headerParts, [`סימנים א'-קכ"ז`]);
     assert.deepEqual(overridden.subtitleParts, ["חלק א'"]);
   });
 
-  it("shows global volume label in auto mode without duplicating explicit volume or title === sub_series", () => {
+  it("places short global number in prefixParts, pairs sub_series+volume, and handles edge cases cleanly", () => {
     const moedPart1 = {
       title: "ש״ס משניות",
       set_name: "ש״ס משניות",
@@ -154,35 +161,81 @@ describe("Multi-value fields, title deduplication & display layout", () => {
     const sameSet = [moedPart1, moedPart2];
 
     const deskMoed = bookDisplayLayout.formatBookDisplayParts(moedPart1, sameSet, null, { mode: "desktop" });
-    assert.deepEqual(deskMoed.headerParts, ["חלק א׳"]);
-    assert.ok(deskMoed.subtitleParts.includes("מועד"));
-    assert.ok(deskMoed.subtitleParts.includes("כרך ג׳ בסט"));
+    assert.deepEqual(deskMoed.prefixParts, ["ג׳"]);
+    assert.deepEqual(deskMoed.headerParts, ["מועד (חלק א׳)"]);
+    assert.equal(deskMoed.subtitleParts.includes("מועד"), false);
 
     const deskMoedInTitle = bookDisplayLayout.formatBookDisplayParts(moedPart1InTitle, [moedPart1InTitle, moedPart2], null, { mode: "desktop" });
-    assert.deepEqual(deskMoedInTitle.headerParts, []);
-    assert.ok(deskMoedInTitle.subtitleParts.includes("כרך ג׳ בסט"));
+    assert.deepEqual(deskMoedInTitle.prefixParts, ["ג׳"]);
+    assert.deepEqual(deskMoedInTitle.headerParts, ["מועד"]);
 
     const mobMoed = bookDisplayLayout.formatBookDisplayParts(moedPart1, sameSet, null, { mode: "mobile_list" });
-    assert.deepEqual(mobMoed.headerParts, ["חלק א׳"]);
-    assert.ok(mobMoed.subtitleParts.includes("כרך ג׳ בסט"));
+    assert.deepEqual(mobMoed.prefixParts, ["ג׳"]);
+    assert.deepEqual(mobMoed.headerParts, ["מועד (חלק א׳)"]);
 
-    // Do NOT duplicate "כרך ג׳ בסט" when volume is already "כרך ג׳"
-    const directVol3 = {
+    const mobDetailMoed = bookDisplayLayout.formatBookDisplayParts(moedPart1, sameSet, null, { mode: "mobile_detail" });
+    assert.deepEqual(mobDetailMoed.prefixParts, ["ג׳"]);
+    assert.deepEqual(mobDetailMoed.headerParts, ["מועד (חלק א׳)"]);
+
+    // Combined range volumes without sub_series (e.g. Tashbetz חלק א׳–ב׳ / חלק ג׳–ד׳ with set_global_number=2) hide prefixParts
+    const tashbetz = {
+      title: "ספר התשב״ץ",
+      set_name: "ספר התשב״ץ",
+      sub_series: "",
+      volume: "חלק ג׳–ד׳",
+      set_global_number: 2,
+      category: "שו״ת",
+    };
+    const deskTashbetz = bookDisplayLayout.formatBookDisplayParts(tashbetz, [tashbetz], null, { mode: "desktop" });
+    assert.deepEqual(deskTashbetz.prefixParts, []);
+    assert.deepEqual(deskTashbetz.headerParts, ["חלק ג׳–ד׳"]);
+    assert.deepEqual(
+      bookDisplayLayout.formatBookDisplayParts(tashbetz, [tashbetz], null, { mode: "mobile_list" }).prefixParts,
+      []
+    );
+
+    // Same volume without sub_series (e.g. Igrot Moshe חלק א׳ + set_global_number=1) hides prefixParts
+    const directVol1 = {
       title: "אגרות משה",
       set_name: "אגרות משה",
       sub_series: "",
-      volume: "כרך ג׳",
-      set_global_number: 3,
+      volume: "חלק א׳",
+      set_global_number: 1,
       category: "שו״ת",
     };
-    const deskDirect = bookDisplayLayout.formatBookDisplayParts(directVol3, [directVol3], null, { mode: "desktop" });
-    assert.deepEqual(deskDirect.headerParts, ["כרך ג׳"]);
-    assert.equal(deskDirect.subtitleParts.includes("כרך ג׳ בסט"), false);
+    assert.deepEqual(
+      bookDisplayLayout.formatBookDisplayParts(directVol1, [directVol1], null, { mode: "desktop" }).prefixParts,
+      []
+    );
 
-    const mobDirect = bookDisplayLayout.formatBookDisplayParts(directVol3, [directVol3], null, { mode: "mobile_list" });
-    assert.equal(mobDirect.subtitleParts.includes("כרך ג׳ בסט"), false);
+    // Book with set_global_number ONLY (no volume, no sub_series) displays prefixParts clearly
+    const globalOnly = {
+      title: "אגרות משה",
+      set_name: "אגרות משה",
+      sub_series: "",
+      volume: "",
+      set_global_number: 4,
+      category: "שו״ת",
+    };
+    const deskGlobalOnly = bookDisplayLayout.formatBookDisplayParts(globalOnly, [globalOnly], null, { mode: "desktop" });
+    assert.deepEqual(deskGlobalOnly.prefixParts, ["ד׳"]);
+    assert.deepEqual(deskGlobalOnly.headerParts, []);
 
-    // Do NOT duplicate sub_series in subtitle if legacy book.title already equals sub_series
+    // sub_series + bare Hebrew letter volume="א׳" + set_global_number=1 still shows prefixParts & pairs header
+    const zeraimBare = {
+      title: "ש״ס משניות",
+      set_name: "ש״ס משניות",
+      sub_series: "זרעים",
+      volume: "א׳",
+      set_global_number: 1,
+      category: "משנה",
+    };
+    const zeraim2 = { ...zeraimBare, volume: "ב׳", set_global_number: 2 };
+    const deskZeraim = bookDisplayLayout.formatBookDisplayParts(zeraimBare, [zeraimBare, zeraim2], null, { mode: "desktop" });
+    assert.deepEqual(deskZeraim.prefixParts, ["א׳"]);
+    assert.deepEqual(deskZeraim.headerParts, ["זרעים (א׳)"]);
+
+    // Do NOT duplicate sub_series in header/subtitle if legacy book.title already equals sub_series
     const dupLegacy = {
       title: "נשים נזיקין",
       set_name: "משנה",
@@ -192,8 +245,58 @@ describe("Multi-value fields, title deduplication & display layout", () => {
       category: "משנה",
     };
     const deskDup = bookDisplayLayout.formatBookDisplayParts(dupLegacy, [dupLegacy], null, { mode: "desktop" });
+    assert.deepEqual(deskDup.prefixParts, ["ה׳"]);
+    assert.deepEqual(deskDup.headerParts, []);
     assert.equal(deskDup.subtitleParts.includes("נשים נזיקין"), false);
-    assert.ok(deskDup.subtitleParts.includes("כרך ה׳ בסט"));
+
+    // isVolumeAlreadyInTitle handles space before keyword + short volume ("משנה ברורה חלק א'")
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("משנה ברורה חלק א'", "א'"), true);
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("משנה ברורה חלק א'", "חלק א'"), true);
+    const titleAlreadyHasPart1 = {
+      title: "משנה ברורה חלק א'",
+      set_name: "משנה ברורה",
+      sub_series: "",
+      volume: "",
+      set_global_number: 1,
+      category: "הלכה",
+    };
+    assert.deepEqual(
+      bookDisplayLayout.formatBookDisplayParts(titleAlreadyHasPart1, [titleAlreadyHasPart1], null, { mode: "desktop" }).prefixParts,
+      []
+    );
+
+    // Custom global & per-set rules support chelek/kerech formats AND clean redundancy dedupe
+    const customConfig = bookDisplayLayout.sanitizeBookDisplayLayoutConfig({
+      global: {
+        customized: true,
+        prefixFields: ["set_global_number"],
+        headerFields: ["sub_series", "volume"],
+        subtitleFields: ["set_name", "category"],
+        globalNumberFormat: "chelek",
+      },
+      setOverrides: {
+        "משנה": {
+          setName: "משנה",
+          prefixFields: ["set_global_number"],
+          headerFields: ["sub_series"],
+          subtitleFields: ["set_name"],
+          globalNumberFormat: "kerech",
+        },
+      },
+    });
+    const customMoed = bookDisplayLayout.formatBookDisplayParts(moedPart1, sameSet, customConfig, { mode: "desktop" });
+    assert.deepEqual(customMoed.prefixParts, ["חלק ג׳"]);
+    assert.deepEqual(customMoed.headerParts, ["מועד (חלק א׳)"]);
+
+    // Custom global still filters redundant prefix on Tashbetz
+    const customTashbetz = bookDisplayLayout.formatBookDisplayParts(tashbetz, [tashbetz], customConfig, { mode: "desktop" });
+    assert.deepEqual(customTashbetz.prefixParts, []);
+    assert.deepEqual(customTashbetz.headerParts, ["חלק ג׳–ד׳"]);
+
+    // Per-set override respects kerech format & suppresses duplicate sub_series === title
+    const customDup = bookDisplayLayout.formatBookDisplayParts(dupLegacy, [dupLegacy], customConfig, { mode: "desktop" });
+    assert.deepEqual(customDup.prefixParts, ["כרך ה׳"]);
+    assert.deepEqual(customDup.headerParts, []);
   });
 });
 
