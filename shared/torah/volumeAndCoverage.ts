@@ -81,6 +81,7 @@ export {
   findSetDisplayOverride,
   formatSetGlobalNumberLabel,
   formatDisplayFieldValue,
+  isSubSeriesAlreadyInTitle,
   isSetGlobalNumberRedundantInAutoDisplay,
   formatBookDisplayParts,
   type GlobalNumberDisplayFormat,
@@ -125,6 +126,8 @@ export {
   stripOverlappingVolumeFromTitle,
   detectRedundantTitleOverlap,
   dedupeRedundantTitles,
+  splitTrailingVolumeFromSubSeries,
+  stripOverlappingSubSeriesFromTitle,
 } from "./multiFieldNormalizers.ts";
 
 export {

@@ -1,4 +1,5 @@
 import {
+  escapeRegExpCanon,
   formatHebrewGlobalNumber,
   formatHebrewGlobalRange,
   normalizeCanonInput,
@@ -11,6 +12,7 @@ import {
   shouldSuppressSingleVolumeLabel,
 } from "./coverageInference.ts";
 import {
+  extractPartOrVolumeIndex,
   joinCategoriesDisplay,
   resolveBookCategories,
 } from "./multiFieldNormalizers.ts";
@@ -291,6 +293,54 @@ function hasSelfExpressingVolumeNumber(vol: string): boolean {
   return false;
 }
 
+export function isSubSeriesAlreadyInTitle(
+  title: string | undefined | null,
+  subSeries: string | undefined | null
+): boolean {
+  const rawTitle = String(title || "").replace(/\s+/g, " ").trim();
+  const rawSub = String(subSeries || "").replace(/\s+/g, " ").trim();
+  if (!rawTitle || !rawSub) return false;
+
+  const normTitle = normalizeCanonInput(rawTitle);
+  const normSub = normalizeCanonInput(rawSub);
+  if (!normTitle || !normSub) return false;
+  if (normTitle === normSub) return true;
+  if (normSub.length < 2) return false;
+
+  const normQuotesTitle = rawTitle.replace(/["״]/g, '"').replace(/['׳]/g, "'");
+  const normQuotesSub = rawSub.replace(/["״]/g, '"').replace(/['׳]/g, "'");
+  const escSub = escapeRegExpCanon(normQuotesSub);
+  if (escSub) {
+    try {
+      const sepOrEndRe = new RegExp(
+        "(?:(?:^|[\\-–—·:/(])\\s*" +
+          escSub +
+          "(?=$|\\s|\\)|[\\-–—·:/(])|(?:^|\\s)" +
+          escSub +
+          "(?=$|\\)|[\\-–—·:/(]))"
+      );
+      if (sepOrEndRe.test(normQuotesTitle)) return true;
+    } catch {}
+  }
+
+  if (normTitle.endsWith(" " + normSub)) return true;
+
+  const withoutTrailingVol = rawTitle
+    .replace(
+      /(?:[\s,\-–—·•:/]*\((?:(?:חלק|כרך|ספר)\s+)?(?:[א-ת]{1,3}["״׳']?|\d{1,3}|[IVXivx]{1,5})\)\s*|[\s,\-–—·•:/]+(?:חלק|כרך|ספר)\s+(?:[א-ת]{1,3}["״׳']?|\d{1,3}|[IVXivx]{1,5})\s*)$/,
+      ""
+    )
+    .trim();
+  if (withoutTrailingVol && withoutTrailingVol !== rawTitle) {
+    const normStripped = normalizeCanonInput(withoutTrailingVol);
+    if (normStripped === normSub || normStripped.endsWith(" " + normSub)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function isSetGlobalNumberRedundantInAutoDisplay(book: DisplayFormatBookInput): boolean {
   const n = book.set_global_number != null ? Number(book.set_global_number) : Number.NaN;
   if (!Number.isFinite(n) || n <= 0) return true;
@@ -307,20 +357,44 @@ export function isSetGlobalNumberRedundantInAutoDisplay(book: DisplayFormatBookI
     return true;
   }
 
+  const volIdx = vol ? extractPartOrVolumeIndex(vol) : null;
+  const hasDistinctInternalVol =
+    Boolean(vol) && (volIdx == null ? hasSelfExpressingVolumeNumber(vol) : volIdx !== gn);
+
+  const hasExplicitGlobalInSegment = (rawText: string): boolean => {
+    const candidates = [rawText];
+    const withoutParen = rawText.replace(/\s*\([^)]*\)\s*$/, "").trim();
+    if (withoutParen && withoutParen !== rawText) candidates.push(withoutParen);
+    return candidates.some(
+      (txt) =>
+        isVolumeAlreadyInTitle(txt, `כרך ${hebPunct}`) ||
+        isVolumeAlreadyInTitle(txt, `כרך ${hebPlain}`) ||
+        isVolumeAlreadyInTitle(txt, `כרך ${gn}`) ||
+        isVolumeAlreadyInTitle(txt, `חלק ${hebPunct}`) ||
+        isVolumeAlreadyInTitle(txt, `חלק ${hebPlain}`) ||
+        isVolumeAlreadyInTitle(txt, `חלק ${gn}`) ||
+        isVolumeAlreadyInTitle(txt, `ספר ${hebPunct}`) ||
+        isVolumeAlreadyInTitle(txt, `ספר ${hebPlain}`) ||
+        isVolumeAlreadyInTitle(txt, `פרק ${hebPunct}`) ||
+        isVolumeAlreadyInTitle(txt, `פרק ${hebPlain}`) ||
+        isVolumeAlreadyInTitle(txt, `פרק ${gn}`)
+    );
+  };
+
   if (
     titleStr &&
-    (isVolumeAlreadyInTitle(titleStr, `כרך ${hebPunct}`) ||
-      isVolumeAlreadyInTitle(titleStr, `כרך ${hebPlain}`) ||
-      isVolumeAlreadyInTitle(titleStr, `כרך ${gn}`) ||
-      isVolumeAlreadyInTitle(titleStr, `חלק ${hebPunct}`) ||
-      isVolumeAlreadyInTitle(titleStr, `חלק ${hebPlain}`) ||
-      isVolumeAlreadyInTitle(titleStr, `חלק ${gn}`) ||
-      isVolumeAlreadyInTitle(titleStr, `ספר ${hebPunct}`) ||
-      isVolumeAlreadyInTitle(titleStr, `ספר ${hebPlain}`) ||
+    (hasExplicitGlobalInSegment(titleStr) ||
       (!sub && (isVolumeAlreadyInTitle(titleStr, hebPunct) || isVolumeAlreadyInTitle(titleStr, String(gn)))))
   ) {
+    if (!hasDistinctInternalVol) {
+      return true;
+    }
+  }
+
+  if (sub && !hasDistinctInternalVol && hasExplicitGlobalInSegment(sub)) {
     return true;
   }
+
   return false;
 }
 
@@ -416,16 +490,15 @@ export function formatBookDisplayParts(
   options?: { mode?: "desktop" | "mobile_list" | "mobile_detail" }
 ): FormattedBookDisplayParts {
   const mode = options?.mode || "desktop";
+  const subTrim = String(book.sub_series || "").trim();
   const showVol =
     Boolean(book.volume) &&
     !shouldSuppressSingleVolumeLabel(book, sameSetBooks) &&
-    !isVolumeAlreadyInTitle(book.title, book.volume);
+    !isVolumeAlreadyInTitle(book.title, book.volume) &&
+    !isVolumeAlreadyInTitle(subTrim, book.volume);
   const volTrim = showVol && book.volume ? String(book.volume).trim() : "";
 
-  const titleNorm = normalizeCanonInput(book.title);
-  const subTrim = String(book.sub_series || "").trim();
-  const subNorm = normalizeCanonInput(subTrim);
-  const showSub = Boolean(subTrim) && (!titleNorm || subNorm !== titleNorm);
+  const showSub = Boolean(subTrim) && !isSubSeriesAlreadyInTitle(book.title, subTrim);
   const hideGlobalNum = isSetGlobalNumberRedundantInAutoDisplay(book);
 
   const setOverride = findSetDisplayOverride(layout, book.set_name);

@@ -820,6 +820,8 @@ function hasExplicitVolumeNumberSuffix(vol: string): boolean {
 }
 
 const sepEndReCache = new Map<string, RegExp | null>();
+const kwNormEndReCache = new Map<string, RegExp | null>();
+const sepBareEndReCache = new Map<string, RegExp | null>();
 
 export function isVolumeAlreadyInTitle(title: string | undefined | null, volume: string | undefined | null): boolean {
   const rawTitle = String(title || "").trim().replace(/["״]/g, '"').replace(/['׳]/g, "'");
@@ -832,20 +834,45 @@ export function isVolumeAlreadyInTitle(title: string | undefined | null, volume:
   let sepEndRe = sepEndReCache.get(rawVol);
   if (sepEndRe === undefined) {
     try {
-      sepEndRe = new RegExp("(?:[\\-–—·/(]|^|(?:^|\\s)(?:חלק|כרך|ספר)\\s+)\\s*" + escapeRegExpCanon(rawVol) + "\\)?\\s*$");
+      sepEndRe = new RegExp("(?:[\\-–—·/(]|^|(?:^|\\s)(?:חלק|כרך|ספר|פרק)\\s+)\\s*" + escapeRegExpCanon(rawVol) + "\\)?\\s*$");
     } catch {
       sepEndRe = null;
     }
     if (sepEndReCache.size >= 2048) sepEndReCache.clear();
     sepEndReCache.set(rawVol, sepEndRe);
   }
-  if (!sepEndRe) {
-    return normTitle.endsWith(" " + normVol) || rawTitle.endsWith(rawVol);
+  if (sepEndRe && sepEndRe.test(rawTitle)) return true;
+
+  // Match keyword + quote-stripped numeral token (e.g. "זרעים חלק ג" vs "ג׳", or "מסכת אבות פרק ד" vs "ד׳")
+  let kwNormEndRe = kwNormEndReCache.get(normVol);
+  if (kwNormEndRe === undefined) {
+    try {
+      kwNormEndRe = new RegExp("(?:^|\\s)(?:חלק|כרך|ספר|פרק)\\s+" + escapeRegExpCanon(normVol) + "$");
+    } catch {
+      kwNormEndRe = null;
+    }
+    if (kwNormEndReCache.size >= 2048) kwNormEndReCache.clear();
+    kwNormEndReCache.set(normVol, kwNormEndRe);
   }
+  if (kwNormEndRe && kwNormEndRe.test(normTitle)) return true;
+
+  // Match explicit punctuation separator followed by bare token + optional geresh/gershayim
+  let sepBareEndRe = sepBareEndReCache.get(normVol);
+  if (sepBareEndRe === undefined) {
+    try {
+      sepBareEndRe = new RegExp("[\\-–—·/(]\\s*" + escapeRegExpCanon(normVol) + "['\"]?\\)?\\s*$");
+    } catch {
+      sepBareEndRe = null;
+    }
+    if (sepBareEndReCache.size >= 2048) sepBareEndReCache.clear();
+    sepBareEndReCache.set(normVol, sepBareEndRe);
+  }
+  if (sepBareEndRe && sepBareEndRe.test(rawTitle)) return true;
+
   if (normVol.length <= 2) {
-    return sepEndRe.test(rawTitle);
+    return false;
   }
-  return normTitle.endsWith(" " + normVol) || sepEndRe.test(rawTitle);
+  return normTitle.endsWith(" " + normVol) || rawTitle.endsWith(rawVol);
 }
 
 interface SameSetMetaBook {
@@ -1115,41 +1142,7 @@ export function deriveTitleFromSetTemplate(params: TitleTemplateDerivationParams
     }
   }
 
-  const validTitles = samples
-    .map((s) => String(s.title || "").trim())
-    .filter((t) => t.length > 0 && t.startsWith(cleanSet));
-
-  if (validTitles.length > 0) {
-    let sampleSep = " · ";
-    const firstSample = validTitles[0];
-    const afterSet = firstSample.slice(cleanSet.length).trim();
-    if (afterSet.startsWith("·")) sampleSep = " · ";
-    else if (afterSet.startsWith("-") || afterSet.startsWith("–") || afterSet.startsWith("—")) sampleSep = " - ";
-    else if (afterSet.startsWith("/")) sampleSep = " / ";
-
-    if (cleanSub && cleanVol) {
-      if (firstSample.includes("(") && firstSample.includes(")") && firstSample.includes(cleanSub)) {
-        return `${cleanSet}${sampleSep}${cleanSub} (${cleanVol})`;
-      }
-      return `${cleanSet}${sampleSep}${cleanSub}${sampleSep}${cleanVol}`;
-    }
-    if (cleanSub) {
-      return `${cleanSet}${sampleSep}${cleanSub}`;
-    }
-    if (cleanVol) {
-      return `${cleanSet}${sampleSep}${cleanVol}`;
-    }
-    return cleanSet;
-  }
-
-  if (cleanSub && cleanVol) {
-    return `${cleanSet} · ${cleanSub} · ${cleanVol}`;
-  }
-  if (cleanSub) {
-    return `${cleanSet} · ${cleanSub}`;
-  }
-  if (cleanVol) {
-    return `${cleanSet} · ${cleanVol}`;
-  }
+  // Keep clean field separation: when cleanSet is given and sub_series / volume live in their own columns,
+  // avoid gluing sub_series or volume back into title so the UI and DB stay free of duplication.
   return cleanSet;
 }

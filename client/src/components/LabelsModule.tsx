@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { BookRow } from "../types.ts";
 import { useStrings } from "../lib/stringsContext.tsx";
+import { isSubSeriesAlreadyInTitle, isVolumeAlreadyInTitle } from "../lib/torahUtils.ts";
 
 interface LabelsModuleProps {
   books: BookRow[];
@@ -22,11 +23,30 @@ interface LabelsModuleProps {
 interface LabelQueueRow {
   barcode: string;
   title: string;
+  set_name?: string;
+  sub_series?: string;
   author: string;
   volume: string;
   category: string;
   cabinet_code: string | null;
   shelf_number: number | null;
+}
+
+function formatLabelListRowParts(title: string, subSeries?: string | null, volume?: string | null) {
+  const titleTrim = String(title || "").trim();
+  const subTrim = String(subSeries || "").trim();
+  const volTrim = String(volume || "").trim();
+  const showSub = Boolean(subTrim && !isSubSeriesAlreadyInTitle(titleTrim, subTrim));
+  const showVol = Boolean(
+    volTrim &&
+      !isVolumeAlreadyInTitle(titleTrim, volTrim) &&
+      (!subTrim || !isVolumeAlreadyInTitle(subTrim, volTrim))
+  );
+  return {
+    title: titleTrim,
+    subSeries: showSub ? subTrim : "",
+    volume: showVol ? volTrim : "",
+  };
 }
 
 export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, onReload }) => {
@@ -177,7 +197,14 @@ export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, onR
     .filter((b) => {
       const q = pickerQuery.trim().toLowerCase();
       if (!q) return true;
-      return b.barcode.toLowerCase().includes(q) || b.title.toLowerCase().includes(q) || b.author.toLowerCase().includes(q);
+      return (
+        b.barcode.toLowerCase().includes(q) ||
+        b.title.toLowerCase().includes(q) ||
+        (b.set_name || "").toLowerCase().includes(q) ||
+        (b.sub_series || "").toLowerCase().includes(q) ||
+        (b.volume || "").toLowerCase().includes(q) ||
+        b.author.toLowerCase().includes(q)
+      );
     })
     .slice(0, 30);
 
@@ -241,12 +268,15 @@ export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, onR
             />
           </div>
           <div className="max-h-48 overflow-y-auto divide-y divide-[var(--otzar-border-muted)] rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
-            {pickerMatches.map((b) => (
+            {pickerMatches.map((b) => {
+              const parts = formatLabelListRowParts(b.title, b.sub_series, b.volume);
+              return (
               <div key={b.barcode} className="px-3 py-2 flex items-center justify-between text-sm">
                 <div>
                   <span className="font-mono tabular-nums text-xs text-[var(--otzar-accent)] ml-2">{b.barcode}</span>
-                  <span className="font-medium">{b.title}</span>
-                  {b.volume && <span className="text-xs text-[var(--otzar-text-muted)] mr-1">({b.volume})</span>}
+                  <span className="font-medium">{parts.title}</span>
+                  {parts.subSeries && <span className="text-[var(--otzar-text-muted)] mr-1">· {parts.subSeries}</span>}
+                  {parts.volume && <span className="text-xs text-[var(--otzar-text-muted)] mr-1">({parts.volume})</span>}
                 </div>
                 <button
                   type="button"
@@ -256,7 +286,8 @@ export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, onR
                   + הוסף לתור
                 </button>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -294,7 +325,9 @@ export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, onR
             </div>
           ) : (
             <div className="max-h-[460px] overflow-y-auto divide-y divide-[var(--otzar-border-muted)]">
-              {queue.map((q) => (
+              {queue.map((q) => {
+                const parts = formatLabelListRowParts(q.title, q.sub_series, q.volume);
+                return (
                 <label
                   key={q.barcode}
                   className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[var(--otzar-surface-alt)] cursor-pointer text-sm"
@@ -308,8 +341,9 @@ export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, onR
                     />
                     <div>
                       <div className="font-semibold">
-                        {q.title}
-                        {q.volume && <span className="text-xs text-[var(--otzar-text-muted)] font-normal mr-1">({q.volume})</span>}
+                        {parts.title}
+                        {parts.subSeries && <span className="text-[var(--otzar-text-muted)] font-normal mr-1">· {parts.subSeries}</span>}
+                        {parts.volume && <span className="text-xs text-[var(--otzar-text-muted)] font-normal mr-1">({parts.volume})</span>}
                       </div>
                       <div className="text-xs text-[var(--otzar-text-muted)] tabular-nums">
                         {q.cabinet_code ? `ארון ${q.cabinet_code} · מדף ${q.shelf_number ?? "-"}` : "ללא מיקום"}
@@ -318,7 +352,8 @@ export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, onR
                   </div>
                   <span className="font-mono text-xs font-bold tabular-nums text-[var(--otzar-accent)]">{q.barcode}</span>
                 </label>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

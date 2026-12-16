@@ -348,7 +348,7 @@ describe("Volume-optional shelf-set row validation & clean title builder", () =>
         subSeries: "מסכת ביצה",
         volume: "",
       }),
-      "תלמוד בבלי - מסכת ביצה"
+      "תלמוד בבלי"
     );
 
     assert.equal(
@@ -395,7 +395,7 @@ describe("Volume-optional shelf-set row validation & clean title builder", () =>
         baseTitle: "משנה מבוארת",
         volume: "",
       }),
-      "משנה מבוארת - נשים נזיקין"
+      "משנה מבוארת"
     );
 
     const prefixedVol = normalizeShelfSetVolumeRow(
@@ -419,7 +419,7 @@ describe("Volume-optional shelf-set row validation & clean title builder", () =>
         baseTitle: "משנה מבוארת",
         volume: prefixedVol.volume,
       }),
-      "משנה מבוארת - מועד (חלק א׳)"
+      "משנה מבוארת"
     );
 
     const dupSetName = normalizeShelfSetVolumeRow(
@@ -538,12 +538,13 @@ describe("Shelf-set approval & smart-meta integration with empty volumes", () =>
       saved.map((b) => b.title),
       [
         "שמחה בעבודה",
-        "סדרת המחשבה - האמונה והביטחון",
+        "סדרת המחשבה",
         "סדרת המחשבה - סימנים א'-ל'",
         "סדרת המחשבה - סימנים א'-ל'",
         "סדרת המחשבה - מוסר יומי",
       ]
     );
+    assert.equal(saved[1].sub_series, "האמונה והביטחון");
 
     // Verify /api/export/smart-meta returns per-cabinet counts & cabinetIds on sets
     const metaRes = await fetch(`${baseUrl}/api/export/smart-meta`, {

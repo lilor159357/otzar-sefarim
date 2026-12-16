@@ -3,6 +3,11 @@ import {
   extractVolumeNumberIndex,
   normalizeCanonInput,
 } from "./gematriaAndCanon.ts";
+import {
+  splitTrailingVolumeFromSubSeries,
+  stripOverlappingSubSeriesFromTitle,
+  stripOverlappingVolumeFromTitle,
+} from "./multiFieldNormalizers.ts";
 
 export interface ShelfSetVolumeInput {
   title?: string | null;
@@ -159,7 +164,7 @@ export function normalizeShelfSetVolumeRow<T extends ShelfSetVolumeInput>(
   row: T,
   context?: { setName?: unknown; baseTitle?: unknown }
 ): T {
-  const subSeries = cleanStr(row.sub_series);
+  const rawSubSeries = cleanStr(row.sub_series);
   const rawVol = cleanStr(row.volume);
   let nextNotes = cleanStr(row.notes);
   const gnRaw = row.set_global_number != null && row.set_global_number !== ("" as any) ? Number(row.set_global_number) : Number.NaN;
@@ -173,9 +178,11 @@ export function normalizeShelfSetVolumeRow<T extends ShelfSetVolumeInput>(
       ? Math.round(gnEndRaw)
       : null;
   const volIssue = extractUnreadableVolumeNote(rawVol);
+  const splitPair = splitTrailingVolumeFromSubSeries(rawSubSeries, volIssue.isUnreadable ? "" : rawVol);
+  const subSeries = splitPair.subSeries;
   const strippedVolume = volIssue.isUnreadable
     ? ""
-    : stripLeadingSubSeriesFromVolume(rawVol, subSeries);
+    : stripLeadingSubSeriesFromVolume(splitPair.volume, subSeries);
   const cleanedVolume = isRedundantGlobalVolumeMarker(strippedVolume, subSeries, cleanedGlobalNum)
     ? ""
     : strippedVolume;
@@ -187,16 +194,25 @@ export function normalizeShelfSetVolumeRow<T extends ShelfSetVolumeInput>(
   if (titleIssue.isUnreadable) {
     nextNotes = mergeUnreadableNote(nextNotes, titleIssue.suggestedNote);
   }
+  const effectiveSetOrBase = cleanStr(context?.setName) || cleanStr(context?.baseTitle);
+  const titleWithoutOverlap =
+    !titleIssue.isUnreadable && rawTitle
+      ? stripOverlappingSubSeriesFromTitle(
+          cleanedVolume ? stripOverlappingVolumeFromTitle(rawTitle, cleanedVolume).cleanedTitle : rawTitle,
+          subSeries,
+          effectiveSetOrBase
+        )
+      : rawTitle;
   const cleanedTitle =
     titleIssue.isUnreadable ||
-    isShelfSetRowTitleRedundant(rawTitle, {
+    isShelfSetRowTitleRedundant(titleWithoutOverlap, {
       subSeries,
       setName: context?.setName,
       baseTitle: context?.baseTitle,
       volume: cleanedVolume || (volIssue.isUnreadable ? "" : rawVol),
     })
       ? ""
-      : rawTitle;
+      : titleWithoutOverlap;
 
   return {
     ...row,
@@ -265,12 +281,14 @@ export function resolveShelfSetBookTitle(params: {
   const rawRowTitle = cleanStr(params.rowTitle);
   const setName = cleanStr(params.setName);
   const baseTitle = cleanStr(params.baseTitle);
-  const subSeries = cleanStr(params.subSeries);
+  const rawSubSeries = cleanStr(params.subSeries);
   const rawVolume = cleanStr(params.volume);
   const volIssue = extractUnreadableVolumeNote(rawVolume);
+  const splitPair = splitTrailingVolumeFromSubSeries(rawSubSeries, volIssue.isUnreadable ? "" : rawVolume);
+  const subSeries = splitPair.subSeries;
   const strippedVol = volIssue.isUnreadable
     ? ""
-    : stripLeadingSubSeriesFromVolume(rawVolume, subSeries);
+    : stripLeadingSubSeriesFromVolume(splitPair.volume, subSeries);
   const volume = isRedundantGlobalVolumeMarker(strippedVol, subSeries, params.setGlobalNumber)
     ? ""
     : strippedVol;
@@ -284,40 +302,36 @@ export function resolveShelfSetBookTitle(params: {
     notes = mergeUnreadableNote(notes, titleIssue.suggestedNote);
   }
 
+  const stem = setName || baseTitle;
+  const deOverlappedRowTitle =
+    !titleIssue.isUnreadable && rawRowTitle
+      ? stripOverlappingSubSeriesFromTitle(
+          volume ? stripOverlappingVolumeFromTitle(rawRowTitle, volume).cleanedTitle : rawRowTitle,
+          subSeries,
+          stem
+        )
+      : rawRowTitle;
+
   const rowTitle =
     titleIssue.isUnreadable ||
-    isShelfSetRowTitleRedundant(rawRowTitle, {
+    isShelfSetRowTitleRedundant(deOverlappedRowTitle, {
       subSeries,
       setName,
       baseTitle,
       volume,
     })
       ? ""
-      : rawRowTitle;
+      : deOverlappedRowTitle;
 
   if (rowTitle) {
     return rowTitle;
   }
 
-  // Prefer explicit baseTitle when genuinely different from setName, otherwise setName/baseTitle stem
-  const stem = setName || baseTitle;
+  // Keep clean field separation: when stem exists and sub_series or volume are stored
+  // in their dedicated DB columns, return the clean stem instead of gluing sub_series/volume into title.
   if (stem) {
-    const subPart = subSeries && !containsSegment(stem, subSeries) ? subSeries : "";
-    const volPart =
-      volume &&
-      !containsSegment(stem, volume) &&
-      (!subPart || !containsSegment(subPart, volume))
-        ? volume
-        : "";
-
-    if (subPart && volPart) {
-      return `${stem} - ${subPart} (${volPart})`;
-    }
-    if (subPart) {
-      return `${stem} - ${subPart}`;
-    }
-    if (volPart) {
-      return `${stem} ${volPart}`;
+    if (subSeries || volume) {
+      return stem;
     }
     if (coverage && !containsSegment(stem, coverage)) {
       return `${stem} - ${coverage}`;

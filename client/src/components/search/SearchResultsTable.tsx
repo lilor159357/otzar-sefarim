@@ -151,7 +151,7 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                 <th
                   key={col.key}
                   aria-sort={isAsc ? "ascending" : isDesc ? "descending" : "none"}
-                  className={`py-2.5 px-4 font-semibold ${col.align}`}
+                  className={`py-2.5 px-4 font-semibold ${col.align} ${col.key === "title" ? "min-w-[260px]" : ""}`}
                 >
                   <button
                     type="button"
@@ -235,22 +235,22 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                       </div>
                     )}
                   </td>
-                  <td className="py-3 px-4">
-                    <div className="font-semibold flex flex-wrap items-baseline gap-x-1">
+                  <td className="py-3 px-4 min-w-[260px]">
+                    <div className="font-semibold leading-snug">
                       {displayParts.prefixParts.length > 0 ? (
-                        <span className="text-[var(--otzar-text-muted)] font-normal tabular-nums">
-                          {displayParts.prefixParts.join(" · ")} ·
+                        <span className="text-[var(--otzar-text-muted)] font-normal tabular-nums whitespace-nowrap">
+                          {displayParts.prefixParts.join(" · ")} ·{" "}
                         </span>
                       ) : null}
                       <span>{b.title}</span>
                       {resolveBookTitles(b).length > 1 && (
                         <span className="text-[var(--otzar-text-muted)] font-normal">
-                          · {resolveBookTitles(b).slice(1).join(" · ")}
+                          {" "}· {resolveBookTitles(b).slice(1).join(" · ")}
                         </span>
                       )}
                       {displayParts.headerParts.length > 0 ? (
                         <span className="text-[var(--otzar-text-muted)] font-normal">
-                          · {displayParts.headerParts.join(" · ")}
+                          {" "}· {displayParts.headerParts.join(" · ")}
                         </span>
                       ) : null}
                     </div>

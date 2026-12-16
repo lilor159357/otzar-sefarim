@@ -36,7 +36,7 @@ describe("Shelf-set global number vs volume deduplication & scan order restorati
       volume: "ז׳",
       setGlobalNumber: 7,
     });
-    assert.equal(title, 'משנה תורה להרמב"ם (פרנקל) - משפטים, שופטים');
+    assert.equal(title, 'משנה תורה להרמב"ם (פרנקל)');
   });
 
   it("preserves internal sub-parts (חלק א׳), differing internal indices, empty-sub_series sets, and symbolic markers", () => {

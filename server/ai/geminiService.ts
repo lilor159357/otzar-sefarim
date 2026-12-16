@@ -16,6 +16,8 @@ import {
   normalizeCoverageRange,
   normalizeGlobalNumberRange,
   normalizeTitlesList,
+  splitTrailingVolumeFromSubSeries,
+  stripOverlappingSubSeriesFromTitle,
   stripOverlappingVolumeFromTitle,
   resolveBookAuthors,
   resolveBookCategories,
@@ -952,14 +954,14 @@ export async function analyzeBookCoverImage(
           responseSchema: {
             type: Type.OBJECT,
             properties: {
-              title: { type: Type.STRING, description: "שם הספר הראשי המלא" },
+              title: { type: Type.STRING, description: "שם הספר או הסט הראשי הנקי בלבד — ללא חזרה על sub_series או ציון חלק/כרך בסופו (כש-set_name ו-sub_series מזוהים, השאר כאן רק את השם הנקי)" },
               titles: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
                 description: "מערך שמות נפרדים אך ורק אם הכרך מאגד יותר מחיבור עצמאי אחד (הראשי ראשון; לא לחזור על אותו כותר עם תוספת חלק או תת-כותרת)",
               },
               set_name: { type: Type.STRING, description: "שם הסט או הסדרה הראשית אם הספר שייך לסט רב-כרכי, ריק אם ספר בודד" },
-              sub_series: { type: Type.STRING, description: "תת-סדרה, מסכת או חטיבה בתוך הסט (כגון 'מסכת שבת' או 'אורח חיים'), ריק אם אין" },
+              sub_series: { type: Type.STRING, description: "תת-סדרה, מסכת או חטיבה בתוך הסט בלבד (כגון 'מסכת שבת', 'זרעים' או 'אורח חיים') ללא סיומת 'חלק א׳'/'חלק ג' — את החלק הצב ב-volume; ריק אם אין" },
               set_global_number: { type: Type.INTEGER, description: "מספר הכרך הכללי בסדרה הגדולה (מספר שלם 1, 2, 3...; ואם כרך אחד מאגד רצף כגון ד–ה, מספר ההתחלה 4; או 0 אם לא ידוע)" },
               set_global_end: { type: Type.INTEGER, description: "רק אם כרך פיזי יחיד מאגד רצף כרכים ממוספרים יחד (כגון 'כרכים ד–ה' או '4-5'): הזן כאן את מספר הסיום (למשל 5) לצד set_global_number (4). אחרת 0" },
               volume: { type: Type.STRING, description: "סימון הכרך/חלק המדויק כפי שמופיע בספר (*, **, II, חלק א׳, כרך ב׳ וכו׳)" },
@@ -1009,15 +1011,20 @@ export async function analyzeBookCoverImage(
       : []
   );
   const joinedAuthor = joinAuthorsDisplay(normalizedAuthors) || String(parsed.author || "").trim();
-  const parsedVolume = String(parsed.volume || "").trim();
+  const rawParsedVolume = String(parsed.volume || "").trim();
   const parsedSetName = String(parsed.set_name || "").trim();
-  const parsedSubSeries = String(parsed.sub_series || "").trim();
+  const rawParsedSubSeries = String(parsed.sub_series || "").trim();
+  const splitSubVol = splitTrailingVolumeFromSubSeries(rawParsedSubSeries, rawParsedVolume);
+  const parsedSubSeries = splitSubVol.subSeries;
+  const parsedVolume = splitSubVol.volume;
+  const cleanSingleTitle = (raw: string): string => {
+    const stepVol = parsedVolume ? stripOverlappingVolumeFromTitle(raw, parsedVolume).cleanedTitle : raw;
+    return parsedSubSeries ? stripOverlappingSubSeriesFromTitle(stepVol, parsedSubSeries, parsedSetName) : stepVol;
+  };
   const rawPrimaryTitle = String(parsed.title || "").trim();
-  const strippedPrimaryTitle = parsedVolume
-    ? stripOverlappingVolumeFromTitle(rawPrimaryTitle, parsedVolume).cleanedTitle
-    : rawPrimaryTitle;
+  const strippedPrimaryTitle = cleanSingleTitle(rawPrimaryTitle) || parsedSetName || rawPrimaryTitle;
   const rawOtherTitles = Array.isArray(parsed.titles)
-    ? parsed.titles.map((t) => (parsedVolume ? stripOverlappingVolumeFromTitle(String(t || ""), parsedVolume).cleanedTitle : String(t || "")))
+    ? parsed.titles.map((t) => cleanSingleTitle(String(t || "")))
     : [];
   const normalizedTitles = dedupeRedundantTitles(
     [...(strippedPrimaryTitle ? [strippedPrimaryTitle] : []), ...rawOtherTitles],
@@ -1199,7 +1206,7 @@ export async function analyzeShelfSetImages(
                   properties: {
                     title: { type: Type.STRING, description: "כותרת ספר פרטנית/נושאית ייחודית בלבד — השאר ריק (\"\") אם הערך כבר מופיע ב-sub_series או ב-set_name (לעולם אל תשכפל את sub_series לתוך title)" },
                     volume: { type: Type.STRING, description: "סימון הכרך או החלק הפנימי בלבד ללא חזרה על שם תת-הסדרה (*, **, II, חלק א׳, או א׳/כרך ג׳ כשאין sub_series). אם יש sub_series (כגון 'משפטים, שופטים' או 'בראשית') ומספר כללי בסט (set_global_number = 7) ללא פיצול פנימי — השאר volume ריק (\"\") ואל תכפיל כאן את 'ז׳'! כשמופיעים גם מספר כללי בסט וגם חלק פנימי בתת-סדרה (כרך ג׳ / מועד חלק א׳), רשום כאן רק את 'חלק א׳' ואת 3 ב-set_global_number. אם השדרה קרועה/חסרה/בלתי קריאה — השאר \"\"." },
-                    sub_series: { type: Type.STRING, description: "תת-סדרה, סדר, מסכת או חטיבה בתוך הסט אם קיימת (למשל מועד, נשים נזיקין, מסכת שבת)" },
+                    sub_series: { type: Type.STRING, description: "תת-סדרה, סדר, מסכת או חטיבה בתוך הסט בלבד (למשל מועד, זרעים, מסכת שבת) — ללא סיומת 'חלק ג'/'כרך ב׳' (אותן הצב בשדה volume)" },
                     set_global_number: { type: Type.INTEGER, description: "מספר הכרך הכללי הרציף בסדרה כולה (מספר שלם 1, 2, 3...; ואם שדרה מאגדת רצף כגון ד–ה, מספר ההתחלה 4; או 0 אם אין)" },
                     set_global_end: { type: Type.INTEGER, description: "רק אם שדרה אחת מאגדת טווח רציף של כרכים ממוספרים יחד (כגון 'ד–ה' או '4-5'): מספר הסיום (5), אחרת 0" },
                     coverage_range: { type: Type.STRING, description: "טווח סימנים, דפים, פרשות או פרקים אם נראה על השדרה" },
@@ -1419,7 +1426,7 @@ export async function reanalyzeApprovedBook(
   });
 
   const systemPrompt =
-    "אתה ספרן תורני מומחה בישיבה שמבצע טיוב ותיקון נתונים של ספר שכבר מאושר בקטלוג. לפניך הנתונים הקיימים של הספר, ובמידה וצורפו תמונות שמורות או חדשות של השער/שדרה — העזר בהן. הקפד במיוחד על חילוץ והפרדה של סט (set_name), תת-סדרה/מסכת (sub_series), מספר כרך כללי (set_global_number), סימון כרך מדויק (volume), טווח סימנים/דפים (coverage_range), ותיקון שגיאות כתיב/מהדורה/מחבר. כללי דיוק מחייבים לסטים ולמקראות גדולות: (1) אם לכרך יש שם תוכן מפורש (כגון בראשית, שמות, ויקרא, במדבר, דברים, יהושע, ישעיהו, תהלים, סדר מועד, מסכת ברכות, או שם פירוש/חטיבה) — אסור לקצר אותו לאות סתמית (א׳, ב׳) בלבד; חובה לשבץ את השם המפורש בשדה volume או sub_series (למשל sub_series: 'בראשית' או volume: 'בראשית / חלק א׳'). (2) חלץ תמיד גם גודל/פורמט ספר (format_size: כיס / רגיל / גדול / מוגדל), שנת הוצאה (pub_year) וטווח סימנים/דפים/פרשות (coverage_range) כשניתן לזהותם. (3) בידול מהדורות בסטים: כאשר זהו סט/ספר קלאסי ממהדורות מרובות (כגון מקראות גדולות, משנה ברורה, שולחן ערוך, תלמוד בבלי, רמב״ם, זוהר, טור) ומופיע על השער או השדרה שם מהדורה או הוצאה/מכון מובהק (כגון 'המאור', 'וזאת התורה', 'דרשו', 'וגשל', 'עוז והדר', 'פרידמן'), שלב את שם המהדורה/ההוצאה בסוגריים בתוך set_name (למשל 'מקראות גדולות (המאור)', 'משנה ברורה (דרשו)'). הקפד על עקביות sub_series ו-volume ללא כפילות שם המסכת ב-volume וללא ערבוב שמות סדרים; אם ליחידה בסט אין חלוקת דפים/סימנים (כרך בודד למסכת/חומש ללא טווח), השאר volume ריק (''), ודאג שפורמט coverage_range יהיה אחיד (סימנים/דפים X׳–Y׳), אל תכלול ציון חלק/כרך בסוף title כאשר הוא כבר מופיע ב-volume, והחזר ב-titles יותר מכותרת אחת רק אם הכרך מאגד חיבורים עצמאיים מובחנים. החזר את המחברים כמערך authors נפרד תוך שימור התואר הבסיסי 'הרב'/'רבי' כשמתאים (ללא זצ״ל/שליט״א וללא קידומות מנופחות). החזר JSON מדויק בלבד בעברית." + buildExistingSetConsistencyPrompt(options?.existingSetContext);
+    "אתה ספרן תורני מומחה בישיבה שמבצע טיוב ותיקון נתונים של ספר שכבר מאושר בקטלוג. לפניך הנתונים הקיימים של הספר, ובמידה וצורפו תמונות שמורות או חדשות של השער/שדרה — העזר בהן. הקפד במיוחד על חילוץ והפרדה של סט (set_name), תת-סדרה/מסכת (sub_series), מספר כרך כללי (set_global_number), סימון כרך מדויק (volume), טווח סימנים/דפים (coverage_range), ותיקון שגיאות כתיב/מהדורה/מחבר. כללי דיוק מחייבים לסטים ולמקראות גדולות: (1) אם לכרך יש שם תוכן מפורש (כגון בראשית, שמות, ויקרא, במדבר, דברים, יהושע, ישעיהו, תהלים, סדר מועד, מסכת ברכות, או שם פירוש/חטיבה) — אסור לקצר אותו לאות סתמית (א׳, ב׳) בלבד; חובה לשבץ את השם המפורש בשדה volume או sub_series (למשל sub_series: 'בראשית' או volume: 'בראשית / חלק א׳'). (2) חלץ תמיד גם גודל/פורמט ספר (format_size: כיס / רגיל / גדול / מוגדל), שנת הוצאה (pub_year) וטווח סימנים/דפים/פרשות (coverage_range) כשניתן לזהותם. (3) בידול מהדורות בסטים: כאשר זהו סט/ספר קלאסי ממהדורות מרובות (כגון מקראות גדולות, משנה ברורה, שולחן ערוך, תלמוד בבלי, רמב״ם, זוהר, טור) ומופיע על השער או השדרה שם מהדורה או הוצאה/מכון מובהק (כגון 'המאור', 'וזאת התורה', 'דרשו', 'וגשל', 'עוז והדר', 'פרידמן'), שלב את שם המהדורה/ההוצאה בסוגריים בתוך set_name (למשל 'מקראות גדולות (המאור)', 'משנה ברורה (דרשו)'). הקפד על עקביות sub_series ו-volume ללא כפילות שם המסכת ב-volume וללא ערבוב שמות סדרים; אם ליחידה בסט אין חלוקת דפים/סימנים (כרך בודד למסכת/חומש ללא טווח), השאר volume ריק (''), ודאג שפורמט coverage_range יהיה אחיד (סימנים/דפים X׳–Y׳), אל תכלול ציון חלק/כרך בסוף title כאשר הוא כבר מופיע ב-volume, אל תכלול sub_series בסוף title כשיש set_name ו-sub_series, ואל תכניס 'חלק ג'/'כרך ב׳' לסוף sub_series (הפרד ל-sub_series + volume: 'חלק ג׳'), והחזר ב-titles יותר מכותרת אחת רק אם הכרך מאגד חיבורים עצמאיים מובחנים. החזר את המחברים כמערך authors נפרד תוך שימור התואר הבסיסי 'הרב'/'רבי' כשמתאים (ללא זצ״ל/שליט״א וללא קידומות מנופחות). החזר JSON מדויק בלבד בעברית." + buildExistingSetConsistencyPrompt(options?.existingSetContext);
   const userPrompt = `נתוני הספר הנוכחיים בקטלוג:
 ${existingSnapshot}
 ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPrompt.trim()}` : "\nבצע בדיקה, דיוק והשלמה של כל שדות הספר (במיוחד כותר, סט, תת-סדרה, טווח סימנים/דפים, שנת הוצאה, מהדורה ותגיות)."}
@@ -1489,15 +1496,20 @@ ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPromp
       : []
   );
   const reJoinedAuthor = joinAuthorsDisplay(reAuthors) || String(parsed.author || "").trim();
-  const reVolume = String(parsed.volume || "").trim();
+  const reRawVolume = String(parsed.volume || "").trim();
   const reSetName = String(parsed.set_name || "").trim();
-  const reSubSeries = String(parsed.sub_series || "").trim();
+  const reRawSubSeries = String(parsed.sub_series || "").trim();
+  const reSplitSubVol = splitTrailingVolumeFromSubSeries(reRawSubSeries, reRawVolume);
+  const reSubSeries = reSplitSubVol.subSeries;
+  const reVolume = reSplitSubVol.volume;
+  const cleanReTitle = (raw: string): string => {
+    const stepVol = reVolume ? stripOverlappingVolumeFromTitle(raw, reVolume).cleanedTitle : raw;
+    return reSubSeries ? stripOverlappingSubSeriesFromTitle(stepVol, reSubSeries, reSetName) : stepVol;
+  };
   const reRawTitle = String(parsed.title || "").trim();
-  const reStrippedTitle = reVolume
-    ? stripOverlappingVolumeFromTitle(reRawTitle, reVolume).cleanedTitle
-    : reRawTitle;
+  const reStrippedTitle = cleanReTitle(reRawTitle) || reSetName || reRawTitle;
   const reOtherTitles = Array.isArray(parsed.titles)
-    ? parsed.titles.map((t) => (reVolume ? stripOverlappingVolumeFromTitle(String(t || ""), reVolume).cleanedTitle : String(t || "")))
+    ? parsed.titles.map((t) => cleanReTitle(String(t || "")))
     : [];
   const reTitles = dedupeRedundantTitles(
     [...(reStrippedTitle ? [reStrippedTitle] : []), ...reOtherTitles],

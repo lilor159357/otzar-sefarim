@@ -60,7 +60,7 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
   // --- Barcode Labels Queue & A4 PDF Engine ---
   app.get("/api/labels/queue", requireAdmin, (_req, res) => {
     const rows = db.all(
-      `SELECT b.barcode, b.title, b.author, b.volume, b.category, b.shelf_number, b.label_printed, b.barcode_status, b.created_at,
+      `SELECT b.barcode, b.title, b.set_name, b.sub_series, b.author, b.volume, b.category, b.shelf_number, b.label_printed, b.barcode_status, b.created_at,
               c.code AS cabinet_code
        FROM books b
        LEFT JOIN cabinets c ON b.cabinet_id = c.id AND c.deleted_at IS NULL
@@ -126,7 +126,7 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
       if (barcodes.length > 0) {
         const placeholders = barcodes.map(() => "?").join(",");
         books = db.all<LabelBookInput>(
-          `SELECT b.barcode, b.title, b.volume, b.shelf_number, c.code AS cabinet_code
+          `SELECT b.barcode, b.title, b.sub_series, b.volume, b.shelf_number, c.code AS cabinet_code
            FROM books b
            LEFT JOIN cabinets c ON b.cabinet_id = c.id AND c.deleted_at IS NULL
            WHERE b.barcode IN (${placeholders}) AND b.deleted_at IS NULL
@@ -135,7 +135,7 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
         );
       } else {
         books = db.all<LabelBookInput>(
-          `SELECT b.barcode, b.title, b.volume, b.shelf_number, c.code AS cabinet_code
+          `SELECT b.barcode, b.title, b.sub_series, b.volume, b.shelf_number, c.code AS cabinet_code
            FROM books b
            LEFT JOIN cabinets c ON b.cabinet_id = c.id AND c.deleted_at IS NULL
            WHERE b.label_printed = 0 AND b.deleted_at IS NULL

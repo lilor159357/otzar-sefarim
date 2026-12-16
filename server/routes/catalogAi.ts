@@ -54,6 +54,8 @@ import {
   serializeCategoriesJson,
   serializeTitlesJson,
   shouldSuppressSingleVolumeLabel,
+  splitTrailingVolumeFromSubSeries,
+  stripOverlappingSubSeriesFromTitle,
   stripOverlappingVolumeFromTitle,
   type CoverageUnit,
 } from "../../shared/torah/volumeAndCoverage.ts";
@@ -1754,9 +1756,14 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         }
       }
 
-      const cleanSubSeries = String(effSub || "").trim();
+      const splitRequeueSubVol = splitTrailingVolumeFromSubSeries(String(effSub || "").trim(), String(effVol || "").trim());
+      const cleanSubSeries = splitRequeueSubVol.subSeries;
       const normalizedCoverage = normalizeCoverageRange(String(effCov || "").trim(), prefUnit);
-      const finalVolume = String(effVol || "").trim();
+      const finalVolume = splitRequeueSubVol.volume;
+      if (effTitle) {
+        const volStripped = finalVolume ? stripOverlappingVolumeFromTitle(effTitle, finalVolume).cleanedTitle : effTitle;
+        effTitle = (cleanSubSeries ? stripOverlappingSubSeriesFromTitle(volStripped, cleanSubSeries, cleanTopSetName) : volStripped) || cleanTopSetName || effTitle;
+      }
 
       db.transaction(() => {
         const code = String(existingBookForRequeue.barcode);
@@ -2002,9 +2009,20 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         return res.status(400).json({ error: t("errors.aiTitleRequiredBeforeApprove") });
       }
 
-      const cleanSubSeries = String(sub_series || "").trim();
+      const splitSingleSubVol = splitTrailingVolumeFromSubSeries(String(sub_series || "").trim(), String(volume || "").trim());
+      const cleanSubSeries = splitSingleSubVol.subSeries;
       const normalizedCoverage = normalizeCoverageRange(String(coverage_range || "").trim(), prefUnit);
-      const finalVolume = String(volume || "").trim();
+      const finalVolume = splitSingleSubVol.volume;
+      const cleanApproveSingleTitle = (raw: string): string => {
+        const volStripped = finalVolume ? stripOverlappingVolumeFromTitle(raw, finalVolume).cleanedTitle : raw;
+        return cleanSubSeries ? stripOverlappingSubSeriesFromTitle(volStripped, cleanSubSeries, cleanTopSetName) : volStripped;
+      };
+      const cleanedSingleTitlesList = dedupeRedundantTitles(
+        resolvedApproveTitles.titles.map((t) => cleanApproveSingleTitle(t) || cleanTopSetName || t).filter(Boolean),
+        { volume: finalVolume, sub_series: cleanSubSeries, set_name: cleanTopSetName }
+      );
+      const finalSinglePrimaryTitle = cleanedSingleTitlesList[0] || cleanApproveSingleTitle(resolvedApproveTitles.primaryTitle) || cleanTopSetName || resolvedApproveTitles.primaryTitle;
+      const finalSingleTitlesJson = serializeTitlesJson(cleanedSingleTitlesList.length > 0 ? cleanedSingleTitlesList : (finalSinglePrimaryTitle ? [finalSinglePrimaryTitle] : []));
       const srcBarcode = existingRow.source_book_barcode ? String(existingRow.source_book_barcode).trim() : "";
 
       const existingBookForRequeue = srcBarcode
@@ -2021,8 +2039,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           const preservedLabelPrinted = Boolean(reprintLabel) ? 0 : Number(existingBookForRequeue.label_printed || 0);
           const norm = buildNormalizedBookSearch([
             code,
-            resolvedApproveTitles.primaryTitle,
-            ...resolvedApproveTitles.titles,
+            finalSinglePrimaryTitle,
+            ...cleanedSingleTitlesList,
             cleanTopSetName,
             cleanSubSeries,
             resolvedApproveAuthors.authorDisplay,
@@ -2052,8 +2070,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           });
           db.run(
             "UPDATE books SET title = ?, titles_json = ?, set_name = ?, sub_series = ?, set_global_number = ?, set_global_end = ?, author = ?, authors_json = ?, volume = ?, coverage_range = ?, publisher = ?, pub_year = ?, edition = ?, category = ?, categories_json = ?, tags = ?, normalized_search = ?, cabinet_id = ?, shelf_number = ?, notes = ?, status = ?, label_printed = ?, format_size = ?, thickness_mm = ?, pages_count = ?, location_updated_at = ?, updated_at = ? WHERE barcode = ?",
-            resolvedApproveTitles.primaryTitle,
-            resolvedApproveTitles.titlesJson,
+            finalSinglePrimaryTitle,
+            finalSingleTitlesJson,
             cleanTopSetName,
             cleanSubSeries,
             parsedTopGlobalNum,
@@ -2114,8 +2132,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           const syncId = newSyncId();
           const norm = buildNormalizedBookSearch([
             code,
-            resolvedApproveTitles.primaryTitle,
-            ...resolvedApproveTitles.titles,
+            finalSinglePrimaryTitle,
+            ...cleanedSingleTitlesList,
             cleanTopSetName,
             cleanSubSeries,
             resolvedApproveAuthors.authorDisplay,
@@ -2142,8 +2160,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           db.run(
             "INSERT INTO books (barcode, title, titles_json, set_name, sub_series, set_global_number, set_global_end, author, authors_json, volume, coverage_range, publisher, pub_year, edition, category, categories_json, tags, normalized_search, cabinet_id, shelf_number, notes, status, label_printed, created_at, format_size, thickness_mm, pages_count, barcode_status, location_updated_at, sync_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'assigned', ?, ?, ?)",
             code,
-            resolvedApproveTitles.primaryTitle,
-            resolvedApproveTitles.titlesJson,
+            finalSinglePrimaryTitle,
+            finalSingleTitlesJson,
             cleanTopSetName,
             cleanSubSeries,
             parsedTopGlobalNum,

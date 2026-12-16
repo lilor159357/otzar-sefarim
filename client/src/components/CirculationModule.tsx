@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import type { BorrowerRow, LoanRow } from "../types.ts";
 import { useStrings } from "../lib/stringsContext.tsx";
+import { isSubSeriesAlreadyInTitle, isVolumeAlreadyInTitle } from "../lib/torahUtils.ts";
 
 interface CirculationModuleProps {
   defaultLoanDays: number;
@@ -34,6 +35,7 @@ type CircSubTab = "checkout" | "return" | "active" | "borrowers";
 interface BasketItem {
   barcode: string;
   title: string;
+  sub_series?: string;
   author: string;
   volume: string;
   status: string;
@@ -44,6 +46,7 @@ interface BasketItem {
 interface ReturnReceipt {
   barcode: string;
   title: string;
+  sub_series?: string;
   volume: string;
   borrower_name: string | null;
   borrower_shiur?: string;
@@ -52,6 +55,23 @@ interface ReturnReceipt {
   wasOverdue: boolean;
   note?: string;
   at: string;
+}
+
+function formatLoanBookHeading(title: string, subSeries?: string | null, volume?: string | null): { title: string; subSeries: string; volume: string } {
+  const titleTrim = String(title || "").trim();
+  const subTrim = String(subSeries || "").trim();
+  const volTrim = String(volume || "").trim();
+  const showSub = Boolean(subTrim && !isSubSeriesAlreadyInTitle(titleTrim, subTrim));
+  const showVol = Boolean(
+    volTrim &&
+      !isVolumeAlreadyInTitle(titleTrim, volTrim) &&
+      (!subTrim || !isVolumeAlreadyInTitle(subTrim, volTrim))
+  );
+  return {
+    title: titleTrim,
+    subSeries: showSub ? subTrim : "",
+    volume: showVol ? volTrim : "",
+  };
 }
 
 interface ImportPreviewRow {
@@ -290,6 +310,7 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
         {
           barcode: bk.barcode,
           title: bk.title,
+          sub_series: bk.sub_series || "",
           author: bk.author || "",
           volume: bk.volume || "",
           status: bk.status,
@@ -399,6 +420,7 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
       const receipt: ReturnReceipt = {
         barcode: data.book.barcode,
         title: data.book.title,
+        sub_series: data.book.sub_series || "",
         volume: data.book.volume || "",
         borrower_name: data.borrower_name,
         borrower_shiur: data.borrower_shiur,
@@ -819,12 +841,15 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
                   עדיין לא נסרקו ספרים בסל ההשאלה. סרוק ברקוד למעלה כדי להוסיף.
                 </div>
               ) : (
-                basket.map((item) => (
+                basket.map((item) => {
+                  const parts = formatLoanBookHeading(item.title, item.sub_series, item.volume);
+                  return (
                   <div key={item.barcode} className="p-3 flex items-center justify-between gap-3">
                     <div>
-                      <div className="font-semibold text-sm flex items-center gap-2">
-                        <span>{item.title}</span>
-                        {item.volume && <span className="text-xs text-[var(--otzar-text-muted)]">({item.volume})</span>}
+                      <div className="font-semibold text-sm flex flex-wrap items-center gap-1.5">
+                        <span>{parts.title}</span>
+                        {parts.subSeries && <span className="text-[var(--otzar-text-muted)] font-normal">· {parts.subSeries}</span>}
+                        {parts.volume && <span className="text-xs text-[var(--otzar-text-muted)] font-normal">({parts.volume})</span>}
                         {item.status === "reference_only" && (
                           <span className="text-xs font-semibold text-amber-700">· לעיון בלבד</span>
                         )}
@@ -842,7 +867,8 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
 
@@ -900,10 +926,19 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
             {lastReturn && (
               <div className="p-4 rounded-xl border-2 border-emerald-300 bg-emerald-50 text-emerald-950 space-y-2">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 font-bold text-base">
-                    <CheckCircle2 className="w-5 h-5 text-emerald-700" />
-                    <span>הספר הוחזר בהצלחה: {lastReturn.title}</span>
-                  </div>
+                  {(() => {
+                    const parts = formatLoanBookHeading(lastReturn.title, lastReturn.sub_series, lastReturn.volume);
+                    return (
+                      <div className="flex items-center gap-2 font-bold text-base">
+                        <CheckCircle2 className="w-5 h-5 text-emerald-700" />
+                        <span>
+                          הספר הוחזר בהצלחה: {parts.title}
+                          {parts.subSeries ? ` · ${parts.subSeries}` : ""}
+                          {parts.volume ? ` (${parts.volume})` : ""}
+                        </span>
+                      </div>
+                    );
+                  })()}
                   <span className="text-xs font-mono tabular-nums text-emerald-800">{lastReturn.barcode}</span>
                 </div>
                 {lastReturn.borrower_name && (
@@ -935,10 +970,16 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
               <p className="text-sm text-[var(--otzar-text-muted)]">טרם נסרקו החזרות במשמרת זו.</p>
             ) : (
               <div className="divide-y divide-[var(--otzar-border-muted)] max-h-80 overflow-y-auto">
-                {recentReturns.map((r, i) => (
+                {recentReturns.map((r, i) => {
+                  const parts = formatLoanBookHeading(r.title, r.sub_series, r.volume);
+                  return (
                   <div key={r.barcode + i} className="py-2.5 flex items-center justify-between gap-2 text-sm">
                     <div>
-                      <div className="font-medium">{r.title}</div>
+                      <div className="font-medium">
+                        {parts.title}
+                        {parts.subSeries ? <span className="text-[var(--otzar-text-muted)] font-normal"> · {parts.subSeries}</span> : null}
+                        {parts.volume ? <span className="text-xs text-[var(--otzar-text-muted)] font-normal"> ({parts.volume})</span> : null}
+                      </div>
                       <div className="text-xs text-[var(--otzar-text-muted)] tabular-nums">
                         {r.barcode} {r.borrower_name ? `· ${r.borrower_name}` : ""}
                       </div>
@@ -947,7 +988,8 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
                       {r.cabinet_code ? `ארון ${r.cabinet_code} / מדף ${r.shelf_number ?? "-"}` : r.at}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1023,10 +1065,20 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
                     <tr key={l.id} className="hover:bg-[var(--otzar-surface-alt)]">
                       <td className="py-3 px-4 font-mono tabular-nums text-xs">{l.book_barcode}</td>
                       <td className="py-3 px-4">
-                        <div className="font-semibold">{l.book_title}</div>
-                        <div className="text-xs text-[var(--otzar-text-muted)]">
-                          {l.book_volume || ""} {l.cabinet_code ? `· ארון ${l.cabinet_code} מדף ${l.shelf_number ?? "-"}` : ""}
-                        </div>
+                        {(() => {
+                          const parts = formatLoanBookHeading(l.book_title, l.book_sub_series, l.book_volume);
+                          return (
+                            <>
+                              <div className="font-semibold">
+                                {parts.title}
+                                {parts.subSeries ? <span className="text-[var(--otzar-text-muted)] font-normal"> · {parts.subSeries}</span> : null}
+                              </div>
+                              <div className="text-xs text-[var(--otzar-text-muted)]">
+                                {[parts.volume, l.cabinet_code ? `ארון ${l.cabinet_code} מדף ${l.shelf_number ?? "-"}` : ""].filter(Boolean).join(" · ")}
+                              </div>
+                            </>
+                          );
+                        })()}
                       </td>
                       <td className="py-3 px-4">
                         <div className="font-medium">{l.borrower_name}</div>

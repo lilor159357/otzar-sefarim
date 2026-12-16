@@ -362,7 +362,7 @@ export function registerCirculationRoutes(app: Express, db: DbClient, t: Strings
 
     const rows = db.all<Record<string, unknown>>(
       `SELECT l.*,
-        bk.title AS book_title, bk.author AS book_author, bk.volume AS book_volume,
+        bk.title AS book_title, bk.set_name AS book_set_name, bk.sub_series AS book_sub_series, bk.author AS book_author, bk.volume AS book_volume,
         bk.cabinet_id, c.code AS cabinet_code, bk.shelf_number, bk.status AS book_status,
         br.full_name AS borrower_name, br.shiur_group AS borrower_shiur, br.phone AS borrower_phone
        FROM loans l
@@ -396,7 +396,7 @@ export function registerCirculationRoutes(app: Express, db: DbClient, t: Strings
 
     if (q) {
       filtered = filtered.filter((r: any) => {
-        const hay = normalizeText(`${r.book_barcode} ${r.book_title} ${r.borrower_name} ${r.borrower_shiur}`);
+        const hay = normalizeText(`${r.book_barcode} ${r.book_title} ${r.book_set_name || ""} ${r.book_sub_series || ""} ${r.book_volume || ""} ${r.borrower_name} ${r.borrower_shiur}`);
         return hay.includes(q);
       });
     }
@@ -527,7 +527,7 @@ export function registerCirculationRoutes(app: Express, db: DbClient, t: Strings
     }
 
     const book = db.get<Record<string, unknown>>(
-      `SELECT b.barcode, b.title, b.author, b.volume, b.status, b.shelf_number, b.sync_id, c.code AS cabinet_code, c.main_subject AS cabinet_subject
+      `SELECT b.barcode, b.title, b.set_name, b.sub_series, b.author, b.volume, b.status, b.shelf_number, b.sync_id, c.code AS cabinet_code, c.main_subject AS cabinet_subject
        FROM books b
        LEFT JOIN cabinets c ON b.cabinet_id = c.id AND c.deleted_at IS NULL
        WHERE b.barcode = ? AND b.deleted_at IS NULL`,

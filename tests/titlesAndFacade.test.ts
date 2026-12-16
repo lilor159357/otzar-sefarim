@@ -170,7 +170,7 @@ describe("Multi-value fields, title deduplication & display layout", () => {
 
     const deskMoedInTitle = bookDisplayLayout.formatBookDisplayParts(moedPart1InTitle, [moedPart1InTitle, moedPart2], null, { mode: "desktop" });
     assert.deepEqual(deskMoedInTitle.prefixParts, ["ג׳"]);
-    assert.deepEqual(deskMoedInTitle.headerParts, ["מועד"]);
+    assert.deepEqual(deskMoedInTitle.headerParts, []);
 
     const mobMoed = bookDisplayLayout.formatBookDisplayParts(moedPart1, sameSet, null, { mode: "mobile_list" });
     assert.deepEqual(mobMoed.prefixParts, ["ג׳"]);

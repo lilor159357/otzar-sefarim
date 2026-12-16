@@ -158,16 +158,16 @@ const RuleEditorPanel: React.FC<RuleEditorPanelProps> = ({
           </span>
         </div>
         <div className="p-3 rounded-lg bg-[var(--otzar-bg)] border border-[var(--otzar-border-muted)]">
-          <div className="font-semibold text-sm flex flex-wrap items-baseline gap-x-1">
+          <div className="font-semibold text-sm leading-snug">
             {preview.prefixParts.length > 0 && (
-              <span className="text-[var(--otzar-text-muted)] font-normal tabular-nums">
-                {preview.prefixParts.join(" · ")} ·
+              <span className="text-[var(--otzar-text-muted)] font-normal tabular-nums whitespace-nowrap">
+                {preview.prefixParts.join(" · ")} ·{" "}
               </span>
             )}
             <span>{sampleBook.title}</span>
             {preview.headerParts.length > 0 && (
               <span className="text-[var(--otzar-text-muted)] font-normal">
-                · {preview.headerParts.join(" · ")}
+                {" "}· {preview.headerParts.join(" · ")}
               </span>
             )}
           </div>

@@ -172,6 +172,8 @@ export interface LoanRow {
   due_date: string;
   return_date: string | null;
   book_title: string;
+  book_set_name?: string;
+  book_sub_series?: string;
   book_author: string;
   book_volume: string;
   cabinet_code: string | null;

@@ -112,21 +112,21 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 />
               )}
             </div>
-            <h2 className="text-xl font-bold flex flex-wrap items-baseline gap-x-1.5">
+            <h2 className="text-xl font-bold leading-snug">
               {headerDisplay.prefixParts.length > 0 ? (
-                <span className="text-[var(--otzar-text-muted)] font-normal tabular-nums">
-                  {headerDisplay.prefixParts.join(" · ")} ·
+                <span className="text-[var(--otzar-text-muted)] font-normal tabular-nums whitespace-nowrap">
+                  {headerDisplay.prefixParts.join(" · ")} ·{" "}
                 </span>
               ) : null}
               <span>{book.title}</span>
               {extraTitles.length > 1 && (
                 <span className="text-base font-medium text-[var(--otzar-text-muted)]">
-                  · {extraTitles.slice(1).join(" · ")}
+                  {" "}· {extraTitles.slice(1).join(" · ")}
                 </span>
               )}
               {headerDisplay.headerParts.length > 0 ? (
                 <span className="text-[var(--otzar-text-muted)] font-normal">
-                  · {headerDisplay.headerParts.join(" · ")}
+                  {" "}· {headerDisplay.headerParts.join(" · ")}
                 </span>
               ) : null}
             </h2>

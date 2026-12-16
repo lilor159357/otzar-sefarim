@@ -1,8 +1,10 @@
 import {
   escapeRegExpCanon,
   extractVolumeNumberIndex,
+  formatHebrewGlobalNumber,
   hebrewGematriya,
   normalizeCanonInput,
+  numberToHebrewGematriya,
   torahSubSeriesRank,
 } from "./gematriaAndCanon.ts";
 
@@ -618,4 +620,140 @@ export function dedupeRedundantTitles(
   context?: { volume?: string; sub_series?: string; set_name?: string }
 ): string[] {
   return detectRedundantTitleOverlap(rawTitles, context).cleanedTitles;
+}
+
+function normalizeExtractedPartLabel(partLabel: string): string {
+  const clean = String(partLabel || "").replace(/\s+/g, " ").trim();
+  const m = clean.match(/^(חלק|כרך)\s+([א-ת]{1,3})$/);
+  if (m) {
+    const prefix = m[1];
+    const letters = m[2];
+    if (HEBREW_ORDINAL_WORDS[letters] == null) {
+      const g = hebrewGematriya(letters);
+      if (g > 0 && g <= 999 && numberToHebrewGematriya(g) === letters) {
+        const formatted = formatHebrewGlobalNumber(g);
+        if (formatted) return `${prefix} ${formatted}`;
+      }
+    }
+  }
+  const abbr = clean.match(/^(ח|כ)["״]([א-ת]{1,2})['׳]?$/);
+  if (abbr) {
+    const prefix = abbr[1] === "ח" ? "חלק" : "כרך";
+    const letters = abbr[2];
+    const g = hebrewGematriya(letters);
+    if (g > 0 && g <= 999 && numberToHebrewGematriya(g) === letters) {
+      const formatted = formatHebrewGlobalNumber(g);
+      if (formatted) return `${prefix} ${formatted}`;
+    }
+  }
+  return clean;
+}
+
+/**
+ * Separates a trailing volume/part qualifier (e.g. "חלק ג", "כרך ב׳") that was erroneously appended
+ * onto sub_series (e.g. sub_series="זרעים חלק ג", volume="ג׳" -> sub_series="זרעים", volume="חלק ג׳").
+ * Preserves topical names such as "... פרק ד" or "ספר המדע" intact.
+ */
+export function splitTrailingVolumeFromSubSeries(
+  subSeries: string | undefined | null,
+  volume: string | undefined | null
+): { subSeries: string; volume: string } {
+  const rawSub = String(subSeries || "").replace(/\s+/g, " ").trim();
+  const rawVol = String(volume || "").replace(/\s+/g, " ").trim();
+  if (!rawSub) return { subSeries: rawSub, volume: rawVol };
+
+  const m = rawSub.match(
+    /(?:^|[\s,\-–—·•:/]+)\(?((?:חלק|כרך)\s+(?:ראשון|הראשון|שני|השני|שלישי|השלישי|רביעי|הרביעי|חמישי|החמישי|שישי|ששי|השישי|הששי|שביעי|השביעי|שמיני|השמיני|תשיעי|התשיעי|עשירי|העשירי|[א-ת]{1,3}["״׳']?|\d{1,3}(?:\s*[-–—]\s*\d{1,3})?|[IVXivx]{1,5})|(?:ח|כ)["״][א-ת]{1,2}['׳]?)\)?\s*$/
+  );
+  if (!m || !m[1]) {
+    return { subSeries: rawSub, volume: rawVol };
+  }
+
+  const cutIdx = rawSub.length - m[0].length;
+  const cleanPrefix = rawSub.slice(0, cutIdx).replace(/[\s,\-–—·•:/(]+$/, "").trim();
+  if (cleanPrefix.length < 2) {
+    return { subSeries: rawSub, volume: rawVol };
+  }
+
+  const extractedPart = normalizeExtractedPartLabel(m[1]);
+  if (!rawVol) {
+    return { subSeries: cleanPrefix, volume: extractedPart };
+  }
+
+  const volIdx = extractPartOrVolumeIndex(rawVol);
+  const partIdx = extractPartOrVolumeIndex(extractedPart);
+  const normVolFull = normalizeCanonInput(rawVol);
+  const normPartFull = normalizeCanonInput(extractedPart);
+  const normVolBare = normalizeCanonInput(rawVol.replace(/^(?:חלק|כרך|ספר|ח["״׳']|כ["״׳'])\s*/i, ""));
+  const normPartBare = normalizeCanonInput(extractedPart.replace(/^(?:חלק|כרך|ספר|ח["״׳']|כ["״׳'])\s*/i, ""));
+
+  const overlaps =
+    (volIdx != null && partIdx != null && volIdx === partIdx) ||
+    (Boolean(normVolFull) &&
+      Boolean(normPartFull) &&
+      (normVolFull === normPartFull || (Boolean(normVolBare) && Boolean(normPartBare) && normVolBare === normPartBare)));
+
+  if (overlaps) {
+    return { subSeries: cleanPrefix, volume: extractedPart };
+  }
+  return { subSeries: rawSub, volume: rawVol };
+}
+
+/**
+ * Strips an overlapping sub_series suffix from a book title when sub_series is already stored
+ * in its dedicated field (e.g. title="תורה שלמה - לך לך", sub_series="לך לך" -> title="תורה שלמה").
+ */
+export function stripOverlappingSubSeriesFromTitle(
+  title: string | undefined | null,
+  subSeries: string | undefined | null,
+  setName?: string | undefined | null
+): string {
+  const rawTitle = String(title || "").replace(/\s+/g, " ").trim();
+  const rawSub = String(subSeries || "").replace(/\s+/g, " ").trim();
+  const rawSet = String(setName || "").replace(/\s+/g, " ").trim();
+  if (!rawTitle || !rawSub) return rawTitle;
+
+  const normTitle = normalizeCanonInput(rawTitle);
+  const normSub = normalizeCanonInput(rawSub);
+  const normSet = normalizeCanonInput(rawSet);
+  if (!normTitle || !normSub) return rawTitle;
+  if (normSet && normTitle === normSet) return rawTitle;
+  if (normTitle === normSub) return rawSet || rawTitle;
+
+  // Strip optional trailing volume suffix first before checking structural separator + sub_series
+  const normQuotesTitle = rawTitle.replace(/["״]/g, '"').replace(/['׳]/g, "'");
+  const normQuotesSub = rawSub.replace(/["״]/g, '"').replace(/['׳]/g, "'");
+  const escSub = escapeRegExpCanon(normQuotesSub);
+  if (escSub && normSub.length >= 2) {
+    try {
+      const sepSubRe = new RegExp(
+        "(?:[\\-–—·•:/]|\\()\\s*" +
+          escSub +
+          "(?:\\)?\\s*(?:[\\-–—·•:/(\\s]+(?:(?:חלק|כרך|ספר)\\s+(?:[א-ת]{1,3}['\"]?|\\d{1,3}|[IVXivx]{1,5})|\\((?:(?:חלק|כרך|ספר)\\s+)?(?:[א-ת]{1,3}['\"]?|\\d{1,3}|[IVXivx]{1,5})\\)))?\\s*$"
+      );
+      const m = normQuotesTitle.match(sepSubRe);
+      if (m) {
+        const prefix = rawTitle
+          .slice(0, rawTitle.length - m[0].length)
+          .replace(/[\s,\-–—·•:/(]+$/, "")
+          .trim();
+        if (prefix.length >= 2) {
+          if (!normSet) return prefix;
+          const normPref = normalizeCanonInput(prefix);
+          if (normPref === normSet || normPref.startsWith(normSet) || normSet.startsWith(normPref)) {
+            return prefix;
+          }
+        }
+      }
+    } catch {}
+  }
+
+  if (normSet && normTitle.startsWith(normSet + " ")) {
+    const rest = normTitle.slice(normSet.length).trim();
+    if (rest === normSub) {
+      return rawSet;
+    }
+  }
+
+  return rawTitle;
 }

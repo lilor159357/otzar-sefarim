@@ -3,6 +3,7 @@ import bwipjs from "bwip-js";
 import fontkit from "@pdf-lib/fontkit";
 import bidiFactory from "bidi-js";
 import { PDFDocument, rgb } from "pdf-lib";
+import { isSubSeriesAlreadyInTitle, isVolumeAlreadyInTitle } from "../../shared/torah/volumeAndCoverage.ts";
 
 const bidi = bidiFactory();
 
@@ -44,6 +45,7 @@ export interface LabelDesignConfig {
 export interface LabelBookInput {
   barcode: string;
   title: string;
+  sub_series?: string;
   volume?: string;
   cabinet_code?: string | null;
   shelf_number?: number | null;
@@ -170,10 +172,18 @@ export async function generateLabelsPdfBuffer(params: GenerateLabelsPdfParams): 
       cursorTopPt -= 2;
     }
 
-    // Optional book title (+ volume)
+    // Optional book title (+ sub_series + volume without duplication)
     if (design.showBookTitle && book.title) {
       const size = 8.5;
-      const fullTitle = book.volume ? `${book.title} (${book.volume})` : book.title;
+      const cleanSub = String(book.sub_series || "").trim();
+      const cleanVol = String(book.volume || "").trim();
+      const showSubInLabel = Boolean(cleanSub) && !isSubSeriesAlreadyInTitle(book.title, cleanSub);
+      const showVolInLabel =
+        Boolean(cleanVol) &&
+        !isVolumeAlreadyInTitle(book.title, cleanVol) &&
+        !isVolumeAlreadyInTitle(cleanSub, cleanVol);
+      const titleWithSub = showSubInLabel ? `${book.title} · ${cleanSub}` : book.title;
+      const fullTitle = showVolInLabel ? `${titleWithSub} (${cleanVol})` : titleWithSub;
       const visTitle = fitVisualLine(hebrewFont, fullTitle, size, maxTextWidth);
       const tw = hebrewFont.widthOfTextAtSize(visTitle, size);
       cursorTopPt -= size;
