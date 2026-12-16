@@ -112,8 +112,8 @@ describe("Systemic display deduplication & ingestion normalization", () => {
       null,
       { mode: "desktop" }
     );
-    assert.deepEqual(swallowedParts.prefixParts, []);
-    assert.deepEqual(swallowedParts.headerParts, ["ב׳"]);
+    assert.deepEqual(swallowedParts.prefixParts, ["ב׳"]);
+    assert.deepEqual(swallowedParts.headerParts, []);
 
     const cleanAviEzriVol1 = {
       title: "אבי עזרי",
@@ -275,8 +275,8 @@ describe("Systemic display deduplication & ingestion normalization", () => {
       set_global_number: 2,
     };
     const mobileSwallowedParts = mobileLayout.formatBookDisplayParts(mobileSwallowed, [mobileSwallowed], null, { mode: "mobile_list" });
-    assert.deepEqual(mobileSwallowedParts.prefixParts, []);
-    assert.deepEqual(mobileSwallowedParts.headerParts, ["ב׳"]);
+    assert.deepEqual(mobileSwallowedParts.prefixParts, ["ב׳"]);
+    assert.deepEqual(mobileSwallowedParts.headerParts, []);
 
     const mobileCleanAviEzri = {
       title: "אבי עזרי",
@@ -335,11 +335,12 @@ describe("Systemic display deduplication & ingestion normalization", () => {
       { title: "שו״ת מנחת אשר", set_name: "שו״ת מנחת אשר", sub_series: "", volume: "חלק שני", set_global_number: 2 },
       { title: "שו״ת מנחת אשר", set_name: "שו״ת מנחת אשר", sub_series: "", volume: "חלק שלישי", set_global_number: 3 },
     ];
-    for (const b of minchatMobile) {
+    const expectedMinchatPrefixes = ["א׳", "ב׳", "ג׳"];
+    minchatMobile.forEach((b, i) => {
       const mParts = mobileLayout.formatBookDisplayParts(b, minchatMobile, null, { mode: "mobile_list" });
-      assert.deepEqual(mParts.prefixParts, []);
-      assert.deepEqual(mParts.headerParts, [b.volume]);
-    }
+      assert.deepEqual(mParts.prefixParts, [expectedMinchatPrefixes[i]]);
+      assert.deepEqual(mParts.headerParts, []);
+    });
   });
 
   it("parses, sorts, deduplicates, and guards Hebrew ordinal volume words (ראשון..עשירי / ראשונה..עשירית)", () => {
@@ -400,11 +401,12 @@ describe("Systemic display deduplication & ingestion normalization", () => {
       { title: "שו״ת מנחת אשר", set_name: "שו״ת מנחת אשר", sub_series: "", volume: "חלק שני", set_global_number: 2 },
       { title: "שו״ת מנחת אשר", set_name: "שו״ת מנחת אשר", sub_series: "", volume: "חלק שלישי", set_global_number: 3 },
     ];
-    for (const book of minchatAsher) {
+    const expectedMinchatDeskPrefixes = ["א׳", "ב׳", "ג׳"];
+    minchatAsher.forEach((book, i) => {
       const parts = bookDisplayLayout.formatBookDisplayParts(book, minchatAsher, null, { mode: "desktop" });
-      assert.deepEqual(parts.prefixParts, []);
-      assert.deepEqual(parts.headerParts, [book.volume]);
-    }
+      assert.deepEqual(parts.prefixParts, [expectedMinchatDeskPrefixes[i]]);
+      assert.deepEqual(parts.headerParts, []);
+    });
     const minchatRedundantSub = {
       title: "שו״ת מנחת אשר",
       set_name: "שו״ת מנחת אשר",
@@ -413,8 +415,8 @@ describe("Systemic display deduplication & ingestion normalization", () => {
       set_global_number: 2,
     };
     const minchatSubParts = bookDisplayLayout.formatBookDisplayParts(minchatRedundantSub, [minchatRedundantSub], null, { mode: "desktop" });
-    assert.deepEqual(minchatSubParts.prefixParts, []);
-    assert.deepEqual(minchatSubParts.headerParts, ["חלק שני"]);
+    assert.deepEqual(minchatSubParts.prefixParts, ["ב׳"]);
+    assert.deepEqual(minchatSubParts.headerParts, []);
 
     // 5. isVolumeAlreadyInTitle positive unit+ordinal cross-matching & false-positive safety
     assert.equal(coverageInference.isVolumeAlreadyInTitle("שו״ת יביע אומר חלק שני", "חלק שני"), true);
@@ -459,7 +461,7 @@ describe("Systemic display deduplication & ingestion normalization", () => {
       set_global_number: 2,
     };
     const bayitParts = bookDisplayLayout.formatBookDisplayParts(bayitSheni, [bayitSheni], null, { mode: "desktop" });
-    assert.deepEqual(bayitParts.prefixParts, []);
-    assert.deepEqual(bayitParts.headerParts, ["ב׳"]);
+    assert.deepEqual(bayitParts.prefixParts, ["ב׳"]);
+    assert.deepEqual(bayitParts.headerParts, []);
   });
 });

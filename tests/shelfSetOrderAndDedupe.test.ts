@@ -56,13 +56,13 @@ describe("Shelf-set global number vs volume deduplication & scan order restorati
     });
     assert.equal(moedPart1.volume, "א׳");
 
-    // Empty sub_series: keep "כרך ג׳"
+    // Empty sub_series with matching set_global_number: clear redundant "כרך ג׳"
     const igrotVol3 = normalizeShelfSetVolumeRow({
       sub_series: "",
       volume: "כרך ג׳",
       set_global_number: 3,
     });
-    assert.equal(igrotVol3.volume, "כרך ג׳");
+    assert.equal(igrotVol3.volume, "");
 
     // Symbolic marker "*"
     const sym = normalizeShelfSetVolumeRow({

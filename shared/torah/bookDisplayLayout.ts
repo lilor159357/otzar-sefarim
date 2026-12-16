@@ -5,6 +5,8 @@ import {
   normalizeCanonInput,
   numberToHebrewGematriya,
   extractVolumeNumberIndex,
+  parseGlobalNumberRangeInput,
+  parseHebrewOrdinalWord,
 } from "./gematriaAndCanon.ts";
 import { formatHebrewNumeralWithPunctuation } from "./coverageParsing.ts";
 import {
@@ -15,6 +17,7 @@ import {
   extractPartOrVolumeIndex,
   joinCategoriesDisplay,
   resolveBookCategories,
+  resolveBookTitles,
 } from "./multiFieldNormalizers.ts";
 
 export type DisplayFieldKey =
@@ -293,6 +296,60 @@ function hasSelfExpressingVolumeNumber(vol: string): boolean {
   return false;
 }
 
+/**
+ * Returns true when `volume` expresses strictly the same ordinal/number/range as
+ * `set_global_number..set_global_end` (e.g. "חלק ראשון" with 1, "חלק א׳" with 1,
+ * "כרך ב׳" with 2, or "חלק ג׳–ד׳" with 3..4). Returns false for special labels
+ * (e.g. "מפתח", "מילואים", "*"), mismatched numbers/ranges, or extra text.
+ */
+export function isVolumeRedundantWithGlobalRange(
+  volume: string | undefined | null,
+  setGlobalNumber: unknown,
+  setGlobalEnd?: unknown
+): boolean {
+  const n = setGlobalNumber != null && setGlobalNumber !== "" ? Number(setGlobalNumber) : Number.NaN;
+  if (!Number.isFinite(n) || n <= 0) return false;
+  const gn = Math.round(n);
+  const endRaw = setGlobalEnd != null && setGlobalEnd !== "" ? Number(setGlobalEnd) : Number.NaN;
+  const gnEnd = Number.isFinite(endRaw) && Math.round(endRaw) > gn ? Math.round(endRaw) : null;
+
+  const raw = String(volume || "").replace(/\s+/g, " ").trim();
+  if (!raw) return false;
+  const norm = raw.replace(/["״]/g, '"').replace(/['׳]/g, "'");
+  const unitPrefixRe = /^(?:(?:כרכים|חלקים|כרך|חלק)\s+|(?:כ|ח)["']\s*)/;
+  const hadUnitPrefix = unitPrefixRe.test(norm);
+  const core = norm.replace(unitPrefixRe, "").trim();
+  if (!core) return false;
+
+  const ordCore = core.replace(/["'()\[\]]/g, "").trim();
+  const ordVal = parseHebrewOrdinalWord(ordCore);
+  if (ordVal != null && (hadUnitPrefix || ordCore !== "שמיני")) {
+    return gnEnd == null && ordVal === gn;
+  }
+
+  const parsedRange = parseGlobalNumberRangeInput(core);
+  if (!parsedRange) return false;
+  return parsedRange.start === gn && (parsedRange.end ?? null) === gnEnd;
+}
+
+function getBookTitleCandidates(book: Pick<DisplayFormatBookInput, "title" | "titles" | "titles_json">): string[] {
+  const resolved = resolveBookTitles({
+    title: book.title,
+    titles: book.titles,
+    titles_json: book.titles_json,
+  });
+  if (resolved.length > 0) return resolved;
+  const primary = String(book.title || "").trim();
+  return primary ? [primary] : [];
+}
+
+function isBareCoverageAlreadyInTitles(titles: string[], coverage: string): boolean {
+  const cov = String(coverage || "").trim();
+  if (!cov || titles.length === 0) return false;
+  if (parseGlobalNumberRangeInput(cov) == null) return false;
+  return titles.some((t) => isVolumeAlreadyInTitle(t, cov));
+}
+
 export function isSubSeriesAlreadyInTitle(
   title: string | undefined | null,
   subSeries: string | undefined | null
@@ -356,16 +413,20 @@ export function isSetGlobalNumberRedundantInAutoDisplay(
   const vol = String(book.volume || "").trim();
   const sub = String(book.sub_series || "").trim();
   const titleStr = String(book.title || "").trim();
+  const titleCandidates = getBookTitleCandidates(book);
   const showSub =
     options?.showSub !== undefined
       ? options.showSub
-      : Boolean(sub) && !isSubSeriesAlreadyInTitle(titleStr, sub);
+      : Boolean(sub) && !titleCandidates.some((t) => isSubSeriesAlreadyInTitle(t, sub));
   const hebPlain = gn <= 999 ? numberToHebrewGematriya(gn) : String(gn);
   const hebPunct = gn <= 999 ? formatHebrewNumeralWithPunctuation(gn) : String(gn);
+  const volMatchesGlobalExactly =
+    Boolean(vol) && isVolumeRedundantWithGlobalRange(vol, gn, hasGlobalRange ? Math.round(gnEnd) : null);
 
-  // When there is no sub_series and volume already expresses numbering/range (e.g. "חלק א׳–ב׳", "חלק ג׳–ד׳", "כרך ב׳"),
-  // omit global prefix so the list stays clean and consistent without competing numbers.
-  if (!sub && vol && hasSelfExpressingVolumeNumber(vol)) {
+  // When there is no sub_series and volume expresses a DIFFERENT/special numbering (e.g. Tashbetz "חלק ג׳–ד׳" with gn=2),
+  // omit global prefix so there are no competing numbers. When volume strictly matches set_global_number..end,
+  // keep the prefix ("א׳ · שו״ת מנחת אשר") and suppress the redundant volume in headerParts instead.
+  if (!sub && vol && hasSelfExpressingVolumeNumber(vol) && !volMatchesGlobalExactly) {
     return true;
   }
 
@@ -374,13 +435,20 @@ export function isSetGlobalNumberRedundantInAutoDisplay(
     Boolean(vol) && (volIdx == null ? hasSelfExpressingVolumeNumber(vol) : volIdx !== gn);
 
   // When sub_series was hidden because it matches/is embedded in title (e.g. #101189),
-  // do not treat raw sub_series as a visible branch: if the displayed volume carries the same
-  // global number (not a distinct internal division), hide the prefix to avoid "ב׳ · נשים, קדושה · ב׳".
+  // hide prefix only if volume is NOT an exact match to set_global_number..end (otherwise prefix wins).
   const showVol =
     options?.showVol !== undefined
       ? options.showVol
       : Boolean(vol) && !isVolumeAlreadyInTitle(titleStr, vol) && !isVolumeAlreadyInTitle(sub, vol);
-  if (!showSub && showVol && vol && !hasDistinctInternalVol && !hasGlobalRange && hasSelfExpressingVolumeNumber(vol)) {
+  if (
+    !showSub &&
+    showVol &&
+    vol &&
+    !hasDistinctInternalVol &&
+    !hasGlobalRange &&
+    hasSelfExpressingVolumeNumber(vol) &&
+    !volMatchesGlobalExactly
+  ) {
     return true;
   }
 
@@ -552,10 +620,26 @@ function isSingleSubSeriesVolumeRedundantWithGlobalPrefix(
       const sgn = s.set_global_number != null ? Number(s.set_global_number) : Number.NaN;
       if (Number.isFinite(sgn) && sgn > 0) distinctGlobalNums.add(Math.round(sgn));
     }
-    if (distinctVolIndices.size > 1 || distinctVolLabels.size > 1 || distinctGlobalNums.size > 1) {
-      return false;
+    if (distinctVolIndices.size <= 1 && distinctVolLabels.size <= 1 && distinctGlobalNums.size <= 1) {
+      return true;
     }
-    return true;
+    // If the ENTIRE set consists of a single sub_series and every volume purely repeats its own
+    // set_global_number (e.g. אוצרות החכמה היהודית: פרקי אבות חלק א׳=1, חלק ב׳=2), suppress the
+    // duplicate parenthetical "(חלק ב׳)" because the global prefix ("ב׳ ·") already displays it.
+    const allDistinctSubs = new Set<string>();
+    let allVolumesMatchGlobal = true;
+    for (const s of sameSetBooks) {
+      const sSub = normalizeCanonInput(String(s.sub_series || "")) || String(s.sub_series || "").trim();
+      allDistinctSubs.add(sSub);
+      const sv = String(s.volume || "").trim();
+      if (sv && !isVolumeRedundantWithGlobalRange(sv, s.set_global_number, s.set_global_end)) {
+        allVolumesMatchGlobal = false;
+      }
+    }
+    if (allDistinctSubs.size === 1 && allVolumesMatchGlobal && isVolumeRedundantWithGlobalRange(volTrim, gn, book.set_global_end)) {
+      return true;
+    }
+    return false;
   }
 
   return !/^(?:חלק|ח["'״׳])/.test(normVol);
@@ -583,7 +667,8 @@ export function formatBookDisplayParts(
     !isVolumeAlreadyInTitle(subTrim, book.volume);
   const baseVolTrim = baseShowVol && book.volume ? String(book.volume).trim() : "";
 
-  const showSub = Boolean(subTrim) && !isSubSeriesAlreadyInTitle(book.title, subTrim);
+  const titleCandidates = getBookTitleCandidates(book);
+  const showSub = Boolean(subTrim) && !titleCandidates.some((t) => isSubSeriesAlreadyInTitle(t, subTrim));
   const hideGlobalNum = isSetGlobalNumberRedundantInAutoDisplay(book, { showSub, showVol: baseShowVol });
 
   const setOverride = findSetDisplayOverride(layout, book.set_name);
@@ -595,10 +680,15 @@ export function formatBookDisplayParts(
         (activeCustomRule.headerFields || []).includes("set_global_number")
       : true);
 
+  const suppressRedundantDirectVol =
+    globalShownInHeadline &&
+    !showSub &&
+    Boolean(baseVolTrim) &&
+    isVolumeRedundantWithGlobalRange(baseVolTrim, book.set_global_number, book.set_global_end);
   const suppressRedundantSubVol =
     globalShownInHeadline &&
     isSingleSubSeriesVolumeRedundantWithGlobalPrefix(book, sameSetBooks, showSub, baseVolTrim, hideGlobalNum);
-  const showVol = baseShowVol && !suppressRedundantSubVol;
+  const showVol = baseShowVol && !suppressRedundantDirectVol && !suppressRedundantSubVol;
   const volTrim = showVol ? baseVolTrim : "";
 
   if (setOverride) {
@@ -653,7 +743,8 @@ export function formatBookDisplayParts(
     const sn = String(book.set_name || "").trim();
     const titleStr = String(book.title || "").trim();
     if (sn && sn !== titleStr) subtitleParts.push(`סט: ${sn}`);
-    if (book.coverage_range && String(book.coverage_range).trim()) subtitleParts.push(String(book.coverage_range).trim());
+    const covList = String(book.coverage_range || "").trim();
+    if (covList && !isBareCoverageAlreadyInTitles(titleCandidates, covList)) subtitleParts.push(covList);
     return {
       prefixParts,
       headerParts,
@@ -668,7 +759,8 @@ export function formatBookDisplayParts(
     const sn = String(book.set_name || "").trim();
     const titleStr = String(book.title || "").trim();
     if (sn && sn !== titleStr) subtitleParts.push(`סט: ${sn}`);
-    if (book.coverage_range && String(book.coverage_range).trim()) subtitleParts.push(String(book.coverage_range).trim());
+    const covDetail = String(book.coverage_range || "").trim();
+    if (covDetail && !isBareCoverageAlreadyInTitles(titleCandidates, covDetail)) subtitleParts.push(covDetail);
     if (book.edition && String(book.edition).trim()) subtitleParts.push(`מהדורה: ${String(book.edition).trim()}`);
     if (book.pub_year && String(book.pub_year).trim()) subtitleParts.push(`שנת הוצאה: ${String(book.pub_year).trim()}`);
     return {
@@ -683,7 +775,8 @@ export function formatBookDisplayParts(
   const subtitleParts: string[] = [];
   if (book.set_name && String(book.set_name).trim()) subtitleParts.push(`סט: ${String(book.set_name).trim()}`);
   subtitleParts.push(joinCategoriesDisplay(resolveBookCategories(book), book.category) || "כללי");
-  if (book.coverage_range && String(book.coverage_range).trim()) subtitleParts.push(String(book.coverage_range).trim());
+  const covDesktop = String(book.coverage_range || "").trim();
+  if (covDesktop && !isBareCoverageAlreadyInTitles(titleCandidates, covDesktop)) subtitleParts.push(covDesktop);
   if (book.edition && String(book.edition).trim()) subtitleParts.push(`מהדורה: ${String(book.edition).trim()}`);
   if (book.pub_year && String(book.pub_year).trim()) subtitleParts.push(`שנת הוצאה: ${String(book.pub_year).trim()}`);
   if (book.format_size && String(book.format_size).trim()) subtitleParts.push(String(book.format_size).trim());

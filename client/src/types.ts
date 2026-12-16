@@ -133,6 +133,7 @@ export interface BookRow {
   ai_csv_status?: "unchecked" | "pending" | "checked" | null;
   ai_csv_checked_at?: string | null;
   matchHint?: string;
+  searchScore?: number;
 }
 
 export interface BorrowerRow {

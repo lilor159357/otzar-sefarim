@@ -41,6 +41,7 @@ import {
   computeMissingSetSlots,
   dedupeRedundantTitles,
   inferDominantCoverageUnit,
+  isVolumeRedundantWithGlobalRange,
   joinAuthorsDisplay,
   normalizeAuthorsList,
   normalizeCategoriesList,
@@ -1749,6 +1750,8 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               baseTitle: "",
               subSeries: effSub,
               volume: effVol,
+              setGlobalNumber: effGlobalNum,
+              setGlobalEnd: effGlobalEnd,
               coverageRange: effCov,
               notes: matchedVol.notes,
             });
@@ -1759,11 +1762,15 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       const splitRequeueSubVol = splitTrailingVolumeFromSubSeries(String(effSub || "").trim(), String(effVol || "").trim());
       const cleanSubSeries = splitRequeueSubVol.subSeries;
       const normalizedCoverage = normalizeCoverageRange(String(effCov || "").trim(), prefUnit);
-      const finalVolume = splitRequeueSubVol.volume;
+      const splitRequeueVol = splitRequeueSubVol.volume;
       if (effTitle) {
-        const volStripped = finalVolume ? stripOverlappingVolumeFromTitle(effTitle, finalVolume).cleanedTitle : effTitle;
+        const volStripped = splitRequeueVol ? stripOverlappingVolumeFromTitle(effTitle, splitRequeueVol).cleanedTitle : effTitle;
         effTitle = (cleanSubSeries ? stripOverlappingSubSeriesFromTitle(volStripped, cleanSubSeries, cleanTopSetName) : volStripped) || cleanTopSetName || effTitle;
       }
+      const finalVolume =
+        !cleanSubSeries && isVolumeRedundantWithGlobalRange(splitRequeueVol, effGlobalNum, effGlobalEnd)
+          ? ""
+          : splitRequeueVol;
 
       db.transaction(() => {
         const code = String(existingBookForRequeue.barcode);
@@ -1905,6 +1912,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             subSeries: vSubSeries,
             volume: vName,
             setGlobalNumber: vGlobalNum,
+            setGlobalEnd: vGlobalEnd,
             coverageRange: vCoverage,
             notes: vRowNotes,
           });
@@ -2012,15 +2020,19 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       const splitSingleSubVol = splitTrailingVolumeFromSubSeries(String(sub_series || "").trim(), String(volume || "").trim());
       const cleanSubSeries = splitSingleSubVol.subSeries;
       const normalizedCoverage = normalizeCoverageRange(String(coverage_range || "").trim(), prefUnit);
-      const finalVolume = splitSingleSubVol.volume;
+      const splitSingleVol = splitSingleSubVol.volume;
       const cleanApproveSingleTitle = (raw: string): string => {
-        const volStripped = finalVolume ? stripOverlappingVolumeFromTitle(raw, finalVolume).cleanedTitle : raw;
+        const volStripped = splitSingleVol ? stripOverlappingVolumeFromTitle(raw, splitSingleVol).cleanedTitle : raw;
         return cleanSubSeries ? stripOverlappingSubSeriesFromTitle(volStripped, cleanSubSeries, cleanTopSetName) : volStripped;
       };
       const cleanedSingleTitlesList = dedupeRedundantTitles(
         resolvedApproveTitles.titles.map((t) => cleanApproveSingleTitle(t) || cleanTopSetName || t).filter(Boolean),
-        { volume: finalVolume, sub_series: cleanSubSeries, set_name: cleanTopSetName }
+        { volume: splitSingleVol, sub_series: cleanSubSeries, set_name: cleanTopSetName }
       );
+      const finalVolume =
+        !cleanSubSeries && isVolumeRedundantWithGlobalRange(splitSingleVol, parsedTopGlobalNum, parsedTopGlobalEnd)
+          ? ""
+          : splitSingleVol;
       const finalSinglePrimaryTitle = cleanedSingleTitlesList[0] || cleanApproveSingleTitle(resolvedApproveTitles.primaryTitle) || cleanTopSetName || resolvedApproveTitles.primaryTitle;
       const finalSingleTitlesJson = serializeTitlesJson(cleanedSingleTitlesList.length > 0 ? cleanedSingleTitlesList : (finalSinglePrimaryTitle ? [finalSinglePrimaryTitle] : []));
       const srcBarcode = existingRow.source_book_barcode ? String(existingRow.source_book_barcode).trim() : "";

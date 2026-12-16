@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronDown, Search, X } from "lucide-react";
 import { matchesSearchableSelectOption } from "../../../shared/torah/cascadingFilters.ts";
 import { useStrings } from "../lib/stringsContext.tsx";
@@ -51,10 +52,11 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   const listboxId = `${id || autoId}-listbox`;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [openUpwards, setOpenUpwards] = useState(false);
+  const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({});
   const [highlightedIdx, setHighlightedIdx] = useState(0);
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -86,22 +88,55 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
     return out;
   }, [allEntry, options, query]);
 
+  const updateMenuPosition = useCallback(() => {
+    const el = triggerRef.current || rootRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const pad = 8;
+    const maxW = Math.min(340, vw - pad * 2);
+    const minW = Math.min(Math.max(rect.width, 180), maxW);
+    const upwards = rect.bottom + 280 > vh && rect.top > 240;
+    const rawRight = Math.max(pad, vw - rect.right);
+    const clampedRight = Math.min(rawRight, Math.max(pad, vw - minW - pad));
+    const availableHeight = upwards ? rect.top - pad - 4 : vh - rect.bottom - pad - 4;
+    const style: React.CSSProperties = {
+      position: "fixed",
+      right: clampedRight,
+      minWidth: minW,
+      maxWidth: maxW,
+      maxHeight: Math.max(160, Math.min(320, availableHeight)),
+      zIndex: 120,
+    };
+    if (upwards) {
+      style.bottom = vh - rect.top + 4;
+    } else {
+      style.top = rect.bottom + 4;
+    }
+    setMenuStyle(style);
+  }, []);
+
   useEffect(() => {
     if (!open) {
       setQuery("");
       return;
     }
-    const rect = rootRef.current?.getBoundingClientRect();
-    if (rect) {
-      setOpenUpwards(rect.bottom + 280 > window.innerHeight && rect.top > 240);
-    }
+    updateMenuPosition();
     const selectedVisibleIdx = visibleOptions.findIndex((o) => o.value === value);
     setHighlightedIdx(selectedVisibleIdx >= 0 ? selectedVisibleIdx : 0);
     const raf = window.requestAnimationFrame(() => {
       searchInputRef.current?.focus();
     });
-    return () => window.cancelAnimationFrame(raf);
-  }, [open]);
+    const onReposition = () => updateMenuPosition();
+    window.addEventListener("scroll", onReposition, true);
+    window.addEventListener("resize", onReposition);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", onReposition, true);
+      window.removeEventListener("resize", onReposition);
+    };
+  }, [open, updateMenuPosition]);
 
   useEffect(() => {
     setHighlightedIdx(0);
@@ -110,9 +145,10 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   useEffect(() => {
     if (!open) return;
     const onDocMouseDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target)) return;
+      if (menuRef.current?.contains(target)) return;
+      setOpen(false);
     };
     document.addEventListener("mousedown", onDocMouseDown);
     return () => document.removeEventListener("mousedown", onDocMouseDown);
@@ -234,12 +270,15 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
         />
       </div>
 
-      {open && (
-        <div
-          className={`absolute right-0 z-50 min-w-full w-max max-w-[min(340px,88vw)] rounded-xl border border-[var(--otzar-border)] bg-[var(--otzar-bg)] shadow-xl overflow-hidden ${
-            openUpwards ? "bottom-full mb-1" : "top-full mt-1"
-          }`}
-        >
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={menuRef}
+            dir="rtl"
+            style={menuStyle}
+            className="flex flex-col rounded-xl border border-[var(--otzar-border)] bg-[var(--otzar-bg)] text-[var(--otzar-text)] shadow-xl overflow-hidden"
+          >
           <div className="p-2 border-b border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)]">
             <div className="relative flex items-center">
               <Search className="w-3.5 h-3.5 text-[var(--otzar-text-muted)] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -272,7 +311,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
             ref={listRef}
             id={listboxId}
             role="listbox"
-            className="max-h-60 overflow-y-auto py-1 text-xs"
+            className="flex-1 min-h-0 max-h-60 overflow-y-auto py-1 text-xs"
           >
             {visibleOptions.length === 0 ? (
               <div className="px-3 py-4 text-center text-[var(--otzar-text-muted)]">
@@ -314,8 +353,9 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
               })
             )}
           </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

@@ -12,6 +12,7 @@ import {
   deriveTitleFromSetTemplate,
   detectBookCoverageTypoWarnings,
   formatHebrewGlobalRange,
+  groupSetVolumes,
   joinAuthorsDisplay,
   parseGlobalNumberRangeInput,
   joinCategoriesDisplay,
@@ -143,6 +144,10 @@ export function useLocationModal({
   }, [syncFields]);
 
   const loadSavedImages = async (barcode: string) => {
+    if (!isAdmin) {
+      setSavedImages([]);
+      return;
+    }
     try {
       setLoadingImages(true);
       const res = await fetch(`/api/books/${encodeURIComponent(barcode)}/images`);
@@ -213,7 +218,7 @@ export function useLocationModal({
     } else {
       setClonePreviewBarcode(null);
     }
-    setExpandedVol((book.volume || "").trim() || null);
+    setExpandedVol(null);
     setShowAiReanalyze(false);
     setProposedDiff(null);
     setReanalyzeNotice(null);
@@ -221,8 +226,12 @@ export function useLocationModal({
     setExtraFiles([]);
     setAiPrompt("");
     setShowPatternBuilder(false);
-    void loadSavedImages(book.barcode);
-  }, [book.barcode, initialEditMode]);
+    if (isAdmin) {
+      void loadSavedImages(book.barcode);
+    } else {
+      setSavedImages([]);
+    }
+  }, [book.barcode, initialEditMode, isAdmin]);
 
   useEffect(() => {
     const sName = (editing ? setName : book.set_name || "").trim();
@@ -244,7 +253,14 @@ export function useLocationModal({
         .then((r) => (r.ok ? r.json() : { books: [], missingSlots: [], ignoredKeys: [] }))
         .then((d) => {
           if (!cancelled) {
-            setSetBooks(Array.isArray(d?.books) ? d.books : []);
+            const loadedBooks: BookRow[] = Array.isArray(d?.books) ? d.books : [];
+            setSetBooks(loadedBooks);
+            if (!editing) {
+              const matchedGroup = groupSetVolumes(loadedBooks).find((g) =>
+                g.books.some((x) => x.barcode === book.barcode)
+              );
+              setExpandedVol(matchedGroup ? matchedGroup.groupKey : null);
+            }
             setMissingSlots(Array.isArray(d?.missingSlots) ? d.missingSlots : []);
             setIgnoredAnomalyKeys(
               new Set(Array.isArray(d?.ignoredKeys) ? d.ignoredKeys.map((k: unknown) => String(k || "")) : [])

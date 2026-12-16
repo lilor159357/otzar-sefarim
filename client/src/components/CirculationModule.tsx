@@ -577,7 +577,9 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
         <div>
           <h1 className="text-2xl font-bold tracking-tight">{t("circulation.pageTitle")}</h1>
           <p className="text-sm text-[var(--otzar-text-muted)]">
-            {t("circulation.pageSubtitle")}
+            {isAdmin
+              ? t("circulation.pageSubtitle")
+              : "השאלה והחזרה מהירה של ספרים בעזרת סורק ברקוד או חיפוש, ללא צורך בהרשאת מנהל."}
           </p>
         </div>
 
@@ -709,7 +711,9 @@ export const CirculationModule: React.FC<CirculationModuleProps> = ({ defaultLoa
 
             <div className="max-h-80 overflow-y-auto divide-y divide-[var(--otzar-border-muted)] border border-[var(--otzar-border-muted)] rounded-lg">
               {filteredBorrowersForCheckout.length === 0 ? (
-                <div className="p-4 text-center text-sm text-[var(--otzar-text-muted)]">לא נמצאו שואלים תואמים</div>
+                <div className="p-4 text-center text-sm text-[var(--otzar-text-muted)]">
+                  {borrowers.length === 0 ? "עדיין לא הוגדרו שואלים במערכת" : "לא נמצאו שואלים תואמים"}
+                </div>
               ) : (
                 filteredBorrowersForCheckout.map((b) => {
                   const isSel = b.id === selectedBorrowerId;

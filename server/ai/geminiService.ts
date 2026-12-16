@@ -10,6 +10,7 @@ import { parseTagsSafe } from "../../shared/torah/tags.ts";
 import { normalizeShelfSetVolumeRow } from "../../shared/torah/shelfSetRows.ts";
 import {
   dedupeRedundantTitles,
+  isVolumeRedundantWithGlobalRange,
   joinAuthorsDisplay,
   normalizeAuthorsList,
   normalizeCategoriesList,
@@ -1016,9 +1017,9 @@ export async function analyzeBookCoverImage(
   const rawParsedSubSeries = String(parsed.sub_series || "").trim();
   const splitSubVol = splitTrailingVolumeFromSubSeries(rawParsedSubSeries, rawParsedVolume);
   const parsedSubSeries = splitSubVol.subSeries;
-  const parsedVolume = splitSubVol.volume;
+  const splitParsedVolume = splitSubVol.volume;
   const cleanSingleTitle = (raw: string): string => {
-    const stepVol = parsedVolume ? stripOverlappingVolumeFromTitle(raw, parsedVolume).cleanedTitle : raw;
+    const stepVol = splitParsedVolume ? stripOverlappingVolumeFromTitle(raw, splitParsedVolume).cleanedTitle : raw;
     return parsedSubSeries ? stripOverlappingSubSeriesFromTitle(stepVol, parsedSubSeries, parsedSetName) : stepVol;
   };
   const rawPrimaryTitle = String(parsed.title || "").trim();
@@ -1028,8 +1029,12 @@ export async function analyzeBookCoverImage(
     : [];
   const normalizedTitles = dedupeRedundantTitles(
     [...(strippedPrimaryTitle ? [strippedPrimaryTitle] : []), ...rawOtherTitles],
-    { volume: parsedVolume, sub_series: parsedSubSeries, set_name: parsedSetName }
+    { volume: splitParsedVolume, sub_series: parsedSubSeries, set_name: parsedSetName }
   );
+  const parsedVolume =
+    !parsedSubSeries && isVolumeRedundantWithGlobalRange(splitParsedVolume, parsedGlobalRange?.start, parsedGlobalRange?.end)
+      ? ""
+      : splitParsedVolume;
   const primaryTitle = normalizedTitles[0] || strippedPrimaryTitle;
   const normalizedCategories = normalizeCategoriesList([
     ...(parsed.category ? [String(parsed.category)] : []),
@@ -1501,9 +1506,9 @@ ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPromp
   const reRawSubSeries = String(parsed.sub_series || "").trim();
   const reSplitSubVol = splitTrailingVolumeFromSubSeries(reRawSubSeries, reRawVolume);
   const reSubSeries = reSplitSubVol.subSeries;
-  const reVolume = reSplitSubVol.volume;
+  const reSplitVolume = reSplitSubVol.volume;
   const cleanReTitle = (raw: string): string => {
-    const stepVol = reVolume ? stripOverlappingVolumeFromTitle(raw, reVolume).cleanedTitle : raw;
+    const stepVol = reSplitVolume ? stripOverlappingVolumeFromTitle(raw, reSplitVolume).cleanedTitle : raw;
     return reSubSeries ? stripOverlappingSubSeriesFromTitle(stepVol, reSubSeries, reSetName) : stepVol;
   };
   const reRawTitle = String(parsed.title || "").trim();
@@ -1513,8 +1518,12 @@ ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPromp
     : [];
   const reTitles = dedupeRedundantTitles(
     [...(reStrippedTitle ? [reStrippedTitle] : []), ...reOtherTitles],
-    { volume: reVolume, sub_series: reSubSeries, set_name: reSetName }
+    { volume: reSplitVolume, sub_series: reSubSeries, set_name: reSetName }
   );
+  const reVolume =
+    !reSubSeries && isVolumeRedundantWithGlobalRange(reSplitVolume, reGlobalRange?.start, reGlobalRange?.end)
+      ? ""
+      : reSplitVolume;
   const rePrimaryTitle = reTitles[0] || reStrippedTitle;
   const reCategories = normalizeCategoriesList([
     ...(parsed.category ? [String(parsed.category)] : []),

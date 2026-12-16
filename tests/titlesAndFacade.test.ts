@@ -11,6 +11,7 @@ import * as coverageInference from "../shared/torah/coverageInference.ts";
 import * as bookDisplayLayout from "../shared/torah/bookDisplayLayout.ts";
 import * as multiFieldNormalizers from "../shared/torah/multiFieldNormalizers.ts";
 import * as cabinetCapacity from "../shared/torah/cabinetCapacity.ts";
+import * as suspiciousChars from "../shared/torah/suspiciousChars.ts";
 
 describe("Rabbinic titles & unified author preference", () => {
   it("strips rabbinic honorific tokens in cleanRabbinicTitles", () => {
@@ -197,7 +198,7 @@ describe("Multi-value fields, title deduplication & display layout", () => {
       []
     );
 
-    // Same volume without sub_series (e.g. Igrot Moshe חלק א׳ + set_global_number=1) hides prefixParts
+    // Same volume without sub_series (e.g. Igrot Moshe חלק א׳ + set_global_number=1) aligns to prefixParts
     const directVol1 = {
       title: "אגרות משה",
       set_name: "אגרות משה",
@@ -206,10 +207,9 @@ describe("Multi-value fields, title deduplication & display layout", () => {
       set_global_number: 1,
       category: "שו״ת",
     };
-    assert.deepEqual(
-      bookDisplayLayout.formatBookDisplayParts(directVol1, [directVol1], null, { mode: "desktop" }).prefixParts,
-      []
-    );
+    const deskDirectVol1 = bookDisplayLayout.formatBookDisplayParts(directVol1, [directVol1], null, { mode: "desktop" });
+    assert.deepEqual(deskDirectVol1.prefixParts, ["א׳"]);
+    assert.deepEqual(deskDirectVol1.headerParts, []);
 
     // Book with set_global_number ONLY (no volume, no sub_series) displays prefixParts clearly
     const globalOnly = {
@@ -234,9 +234,14 @@ describe("Multi-value fields, title deduplication & display layout", () => {
       category: "משנה",
     };
     const zeraim2 = { ...zeraimBare, volume: "ב׳", set_global_number: 2 };
-    const deskZeraim = bookDisplayLayout.formatBookDisplayParts(zeraimBare, [zeraimBare, zeraim2], null, { mode: "desktop" });
+    const moed1 = { ...zeraimBare, sub_series: "מועד", volume: "א׳", set_global_number: 3 };
+    const deskZeraim = bookDisplayLayout.formatBookDisplayParts(zeraimBare, [zeraimBare, zeraim2, moed1], null, { mode: "desktop" });
     assert.deepEqual(deskZeraim.prefixParts, ["א׳"]);
     assert.deepEqual(deskZeraim.headerParts, ["זרעים (א׳)"]);
+    // When the entire set has only one sub_series whose volumes strictly match set_global_number, avoid repeating (א׳)
+    const deskZeraimSingleSub = bookDisplayLayout.formatBookDisplayParts(zeraimBare, [zeraimBare, zeraim2], null, { mode: "desktop" });
+    assert.deepEqual(deskZeraimSingleSub.prefixParts, ["א׳"]);
+    assert.deepEqual(deskZeraimSingleSub.headerParts, ["זרעים"]);
 
     // Do NOT duplicate sub_series in header/subtitle if legacy book.title already equals sub_series
     const dupLegacy = {
@@ -313,6 +318,7 @@ describe("Facade volumeAndCoverage.ts 100% export parity", () => {
       { name: "bookDisplayLayout", mod: bookDisplayLayout },
       { name: "multiFieldNormalizers", mod: multiFieldNormalizers },
       { name: "cabinetCapacity", mod: cabinetCapacity },
+      { name: "suspiciousChars", mod: suspiciousChars },
     ];
 
     const facadeRecord = facade as Record<string, unknown>;

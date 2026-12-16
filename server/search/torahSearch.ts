@@ -1,5 +1,6 @@
 import { normalizeHebrewText } from "../db/schema.ts";
 import {
+  compareSetBooks,
   extractQueryCoverageTargets,
   matchCoverageRange,
   parseHebrewOrArabicNumber,
@@ -134,11 +135,12 @@ export function searchBooksOffline<T extends SearchableBook>(books: T[], rawQuer
   const hasExplicitCoverageTarget = coverageTargets.some((t) => t.explicit);
 
   const results: Array<ScoredBookResult<T>> = [];
+  const exactBarcodeResults: Array<ScoredBookResult<T>> = [];
 
   for (const book of books) {
     const normBarcode = normalizeHebrewText(book.barcode);
     if (normBarcode === normQuery) {
-      results.push({ book, score: 1000, matchHint: "התאמת ברקוד מדויקת" });
+      exactBarcodeResults.push({ book, score: 1000, matchHint: "התאמת ברקוד מדויקת" });
       continue;
     }
     if (normBarcode.includes(normQuery)) {
@@ -293,6 +295,18 @@ export function searchBooksOffline<T extends SearchableBook>(books: T[], rawQuer
     }
   }
 
-  results.sort((a, b) => b.score - a.score || a.book.title.localeCompare(b.book.title, "he"));
+  if (exactBarcodeResults.length > 0) {
+    return exactBarcodeResults;
+  }
+
+  results.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const setA = String(a.book.set_name || "").trim().toLowerCase();
+    const setB = String(b.book.set_name || "").trim().toLowerCase();
+    if (setA && setA === setB) {
+      return compareSetBooks(a.book, b.book);
+    }
+    return a.book.title.localeCompare(b.book.title, "he");
+  });
   return results;
 }

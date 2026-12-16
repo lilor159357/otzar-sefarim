@@ -1,5 +1,5 @@
 import React from "react";
-import { Filter, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, Filter, RotateCcw, SlidersHorizontal } from "lucide-react";
 import type { BookRow, CabinetRow } from "../../types.ts";
 import { findSetDisplayOverride, type BookDisplayLayoutConfig } from "../../lib/torahUtils.ts";
 import type { AiCheckedFilter } from "./searchSortUtils.ts";
@@ -30,8 +30,6 @@ interface SearchFilterSidebarProps {
   onAuthorFilterChange: (val: string) => void;
   publisherFilter: string;
   onPublisherFilterChange: (val: string) => void;
-  formatFilter: string;
-  onFormatFilterChange: (val: string) => void;
   aiCheckedFilter: AiCheckedFilter;
   onAiCheckedFilterChange: (val: AiCheckedFilter) => void;
 }
@@ -59,8 +57,6 @@ export const SearchFilterSidebar: React.FC<SearchFilterSidebarProps> = ({
   onAuthorFilterChange,
   publisherFilter,
   onPublisherFilterChange,
-  formatFilter,
-  onFormatFilterChange,
   aiCheckedFilter,
   onAiCheckedFilterChange,
 }) => {
@@ -119,7 +115,7 @@ export const SearchFilterSidebar: React.FC<SearchFilterSidebarProps> = ({
       : null);
 
   return (
-    <aside className="w-full lg:w-[260px] shrink-0 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3.5 space-y-3 text-xs lg:h-full max-h-[40vh] lg:max-h-none overflow-y-auto">
+    <aside className="w-full lg:w-[228px] xl:w-[248px] shrink-0 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3 xl:p-3.5 space-y-3 text-xs lg:h-full max-h-[40vh] lg:max-h-none overflow-y-auto">
       <div className="flex items-center justify-between border-b border-[var(--otzar-border-muted)] pb-2">
         <div className="flex items-center gap-1.5 font-bold text-sm text-[var(--otzar-text)]">
           <Filter className="w-4 h-4 text-[var(--otzar-accent)]" />
@@ -154,24 +150,27 @@ export const SearchFilterSidebar: React.FC<SearchFilterSidebarProps> = ({
           compact
         />
 
-        <select
-          aria-label="בחירת מדף"
-          value={shelfFilter}
-          disabled={cabinetFilter === "unassigned" || facets.shelfOptions.length === 0}
-          onChange={(e) => onShelfFilterChange(e.target.value)}
-          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums disabled:opacity-50"
-        >
-          <option value="all">
-            {activeCabinet
-              ? t("search.filterAllShelves", { code: activeCabinet.code })
-              : t("search.filterAllShelvesGeneric")}
-          </option>
-          {facets.shelfOptions.map((sh) => (
-            <option key={sh.value} value={sh.value}>
-              {sh.label} ({sh.count})
+        <div className="relative">
+          <select
+            aria-label="בחירת מדף"
+            value={shelfFilter}
+            disabled={cabinetFilter === "unassigned" || facets.shelfOptions.length === 0}
+            onChange={(e) => onShelfFilterChange(e.target.value)}
+            className="w-full appearance-none pr-2.5 pl-7 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-right tabular-nums cursor-pointer focus:outline-none focus:border-[var(--otzar-accent)] disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <option value="all">
+              {activeCabinet
+                ? t("search.filterAllShelves", { code: activeCabinet.code })
+                : t("search.filterAllShelvesGeneric")}
             </option>
-          ))}
-        </select>
+            {facets.shelfOptions.map((sh) => (
+              <option key={sh.value} value={sh.value}>
+                {sh.label} ({sh.count})
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="w-3.5 h-3.5 text-[var(--otzar-text-muted)] pointer-events-none absolute left-2 top-1/2 -translate-y-1/2" />
+        </div>
       </div>
 
       {/* Sets & Missing Volumes */}
@@ -179,16 +178,19 @@ export const SearchFilterSidebar: React.FC<SearchFilterSidebarProps> = ({
         <label htmlFor="search-filter-set-type" className="block font-semibold text-[var(--otzar-text-muted)]">
           סטים וסדרות
         </label>
-        <select
-          id="search-filter-set-type"
-          value={setTypeFilter}
-          onChange={(e) => onSetTypeFilterChange(e.target.value)}
-          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
-        >
-          <option value="all">הכל ({facets.setTypeCounts.all})</option>
-          <option value="set_only">שייכים לסט בלבד ({facets.setTypeCounts.set_only})</option>
-          <option value="single_only">ספרים בודדים ({facets.setTypeCounts.single_only})</option>
-        </select>
+        <div className="relative">
+          <select
+            id="search-filter-set-type"
+            value={setTypeFilter}
+            onChange={(e) => onSetTypeFilterChange(e.target.value)}
+            className="w-full appearance-none pr-2.5 pl-7 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-right tabular-nums cursor-pointer focus:outline-none focus:border-[var(--otzar-accent)]"
+          >
+            <option value="all">הכל ({facets.setTypeCounts.all})</option>
+            <option value="set_only">שייכים לסט בלבד ({facets.setTypeCounts.set_only})</option>
+            <option value="single_only">ספרים בודדים ({facets.setTypeCounts.single_only})</option>
+          </select>
+          <ChevronDown className="w-3.5 h-3.5 text-[var(--otzar-text-muted)] pointer-events-none absolute left-2 top-1/2 -translate-y-1/2" />
+        </div>
 
         <SearchableSelect
           id="search-filter-specific-set"
@@ -264,43 +266,28 @@ export const SearchFilterSidebar: React.FC<SearchFilterSidebarProps> = ({
         />
       </div>
 
-      {/* Format */}
-      <div className="space-y-1.5 border-t border-[var(--otzar-border-muted)] pt-2.5">
-        <label htmlFor="search-filter-format" className="block font-semibold text-[var(--otzar-text-muted)]">
-          גודל / פורמט
-        </label>
-        <select
-          id="search-filter-format"
-          value={formatFilter}
-          onChange={(e) => onFormatFilterChange(e.target.value)}
-          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
-        >
-          <option value="all">{t("search.filterAllFormats")}</option>
-          {facets.formatOptions.map((f) => (
-            <option key={f.value} value={f.value}>
-              {f.label} ({f.count})
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* AI CSV Check Status */}
-      <div className="space-y-1.5 border-t border-[var(--otzar-border-muted)] pt-2.5">
-        <label htmlFor="search-filter-ai-csv" className="block font-semibold text-[var(--otzar-text-muted)]">
-          בדיקת AI CSV
-        </label>
-        <select
-          id="search-filter-ai-csv"
-          value={aiCheckedFilter}
-          onChange={(e) => onAiCheckedFilterChange(e.target.value as AiCheckedFilter)}
-          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] tabular-nums"
-        >
-          <option value="all">הכול ({facets.aiCheckedCounts.all})</option>
-          <option value="unchecked">טרם נבדק ({facets.aiCheckedCounts.unchecked})</option>
-          <option value="pending">נבדק ולא אושר ({facets.aiCheckedCounts.pending})</option>
-          <option value="checked">נבדק ({facets.aiCheckedCounts.checked})</option>
-        </select>
-      </div>
+      {/* AI CSV Check Status (admin only) */}
+      {isAdmin && (
+        <div className="space-y-1.5 border-t border-[var(--otzar-border-muted)] pt-2.5">
+          <label htmlFor="search-filter-ai-csv" className="block font-semibold text-[var(--otzar-text-muted)]">
+            בדיקת AI CSV
+          </label>
+          <div className="relative">
+            <select
+              id="search-filter-ai-csv"
+              value={aiCheckedFilter}
+              onChange={(e) => onAiCheckedFilterChange(e.target.value as AiCheckedFilter)}
+              className="w-full appearance-none pr-2.5 pl-7 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-right tabular-nums cursor-pointer focus:outline-none focus:border-[var(--otzar-accent)]"
+            >
+              <option value="all">הכל ({facets.aiCheckedCounts.all})</option>
+              <option value="unchecked">טרם נבדק ({facets.aiCheckedCounts.unchecked})</option>
+              <option value="pending">נבדק ולא אושר ({facets.aiCheckedCounts.pending})</option>
+              <option value="checked">נבדק ({facets.aiCheckedCounts.checked})</option>
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-[var(--otzar-text-muted)] pointer-events-none absolute left-2 top-1/2 -translate-y-1/2" />
+          </div>
+        </div>
+      )}
     </aside>
   );
 };

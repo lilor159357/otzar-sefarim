@@ -151,7 +151,7 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                 <th
                   key={col.key}
                   aria-sort={isAsc ? "ascending" : isDesc ? "descending" : "none"}
-                  className={`py-2.5 px-4 font-semibold ${col.align} ${col.key === "title" ? "min-w-[260px]" : ""}`}
+                  className={`py-2.5 px-3 font-semibold ${col.align} ${col.key === "title" ? "min-w-[280px] w-[42%]" : ""}`}
                 >
                   <button
                     type="button"
@@ -227,7 +227,7 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                       />
                     </td>
                   )}
-                  <td className="py-3 px-4 font-mono tabular-nums font-medium">
+                  <td className="py-3 px-3 font-mono tabular-nums font-medium whitespace-nowrap">
                     <div>{b.barcode}</div>
                     {b.barcode_status === "pending_barcode" && (
                       <div className="text-[11px] font-sans text-amber-700 dark:text-amber-400 font-medium">
@@ -235,7 +235,7 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                       </div>
                     )}
                   </td>
-                  <td className="py-3 px-4 min-w-[260px]">
+                  <td className="py-3 px-3 min-w-[280px] w-[42%]">
                     <div className="font-semibold leading-snug">
                       {displayParts.prefixParts.length > 0 ? (
                         <span className="text-[var(--otzar-text-muted)] font-normal tabular-nums whitespace-nowrap">
@@ -263,26 +263,31 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                       ) : null}
                     </div>
                   </td>
-                  <td className="py-3 px-4 text-[var(--otzar-text-muted)]">
+                  <td className="py-3 px-3 text-[var(--otzar-text-muted)] max-w-[165px] xl:max-w-[190px]">
                     {(() => {
                       const authorsArr = resolveBookAuthors(b);
                       if (authorsArr.length >= 2) {
                         return (
                           <div title={authorsArr.join(", ")}>
                             <span className="font-medium text-[var(--otzar-text)]">מספר מחברים ({authorsArr.length})</span>
-                            <div className="text-[11px] text-[var(--otzar-text-muted)] truncate max-w-[190px]">{authorsArr.join(", ")}</div>
+                            <div className="text-[11px] text-[var(--otzar-text-muted)] truncate">{authorsArr.join(", ")}</div>
                           </div>
                         );
                       }
-                      return authorsArr[0] || b.author || "—";
+                      const singleAuthor = authorsArr[0] || b.author || "—";
+                      return (
+                        <div className="truncate" title={singleAuthor !== "—" ? singleAuthor : undefined}>
+                          {singleAuthor}
+                        </div>
+                      );
                     })()}
                   </td>
-                  <td className="py-3 px-4 tabular-nums">
+                  <td className="py-3 px-3 tabular-nums whitespace-nowrap">
                     {b.cabinet_code
                       ? `ארון ${b.cabinet_code} · מדף ${b.shelf_number ?? "-"}`
                       : "לא שויך"}
                   </td>
-                  <td className="py-3 px-4 font-semibold whitespace-nowrap">
+                  <td className="py-3 px-3 font-semibold whitespace-nowrap">
                     <span
                       className={
                         b.status === "available"
@@ -295,7 +300,7 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                       {STATUS_LABELS[b.status] || b.status}
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-left">
+                  <td className="py-3 px-3 text-left whitespace-nowrap">
                     <div className="inline-flex items-center gap-1.5">
                       <button
                         type="button"

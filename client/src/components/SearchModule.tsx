@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Search,
-  Plus,
+  ChevronDown,
   CheckCircle2,
   X,
   BookOpen,
@@ -50,7 +50,6 @@ import {
 import { SearchBulkActionBar } from "./search/SearchBulkActionBar.tsx";
 import { SearchResultsTable } from "./search/SearchResultsTable.tsx";
 import { BulkEditModal } from "./search/BulkEditModal.tsx";
-import { QuickAddBookModal } from "./search/QuickAddBookModal.tsx";
 import { DeleteBookConfirmModal } from "./search/DeleteBookConfirmModal.tsx";
 
 interface SearchModuleProps {
@@ -124,7 +123,9 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
   }, [sortBy]);
 
   // Sidebar Filters
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
+    typeof window === "undefined" ? true : window.innerWidth >= 1280
+  );
   const [cabinetFilter, setCabinetFilter] = useState<string>("all");
   const [shelfFilter, setShelfFilter] = useState<string>("all");
 
@@ -146,8 +147,8 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
   const [missingSetOnly, setMissingSetOnly] = useState<boolean>(false);
   const [authorFilter, setAuthorFilter] = useState<string>("all");
   const [publisherFilter, setPublisherFilter] = useState<string>("all");
-  const [formatFilter, setFormatFilter] = useState<string>("all");
   const [aiCheckedFilter, setAiCheckedFilter] = useState<AiCheckedFilter>("all");
+  const effectiveAiCheckedFilter: AiCheckedFilter = isAdmin ? aiCheckedFilter : "all";
   const [filterResetToast, setFilterResetToast] = useState<string | null>(null);
   const filterToastTimerRef = useRef<number | null>(null);
   const [ignoredMissingKeys, setIgnoredMissingKeys] = useState<Set<string>>(new Set());
@@ -226,8 +227,8 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
       missingSetOnly,
       author: authorFilter,
       publisher: publisherFilter,
-      format: formatFilter,
-      aiChecked: aiCheckedFilter,
+      format: "all",
+      aiChecked: effectiveAiCheckedFilter,
     }),
     [
       statusFilter,
@@ -239,8 +240,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
       missingSetOnly,
       authorFilter,
       publisherFilter,
-      formatFilter,
-      aiCheckedFilter,
+      effectiveAiCheckedFilter,
     ]
   );
 
@@ -326,8 +326,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     if (nextState.missingSetOnly !== missingSetOnly) setMissingSetOnly(nextState.missingSetOnly);
     if (nextState.author !== authorFilter) setAuthorFilter(nextState.author);
     if (nextState.publisher !== publisherFilter) setPublisherFilter(nextState.publisher);
-    if (nextState.format !== formatFilter) setFormatFilter(nextState.format);
-    if (nextState.aiChecked !== aiCheckedFilter) setAiCheckedFilter(nextState.aiChecked as AiCheckedFilter);
+    if (isAdmin && nextState.aiChecked !== aiCheckedFilter) setAiCheckedFilter(nextState.aiChecked as AiCheckedFilter);
 
     if (resetLabels.length > 0) {
       setFilterResetToast(t("search.filterResetNotice", { filters: resetLabels.join(", ") }));
@@ -356,8 +355,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     if (missingSetOnly) n++;
     if (authorFilter !== "all") n++;
     if (publisherFilter !== "all") n++;
-    if (formatFilter !== "all") n++;
-    if (aiCheckedFilter !== "all") n++;
+    if (effectiveAiCheckedFilter !== "all") n++;
     return n;
   }, [
     statusFilter,
@@ -369,8 +367,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     missingSetOnly,
     authorFilter,
     publisherFilter,
-    formatFilter,
-    aiCheckedFilter,
+    effectiveAiCheckedFilter,
   ]);
 
   const resetAllFilters = () => {
@@ -383,7 +380,6 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
     setMissingSetOnly(false);
     setAuthorFilter("all");
     setPublisherFilter("all");
-    setFormatFilter("all");
     setAiCheckedFilter("all");
     setFilterResetToast(null);
   };
@@ -413,8 +409,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
         missingSetOnly ? "1" : "0",
         authorFilter,
         publisherFilter,
-        formatFilter,
-        aiCheckedFilter,
+        effectiveAiCheckedFilter,
       ].join("\u0000"),
     [
       effSearchQuery,
@@ -428,13 +423,11 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
       missingSetOnly,
       authorFilter,
       publisherFilter,
-      formatFilter,
-      aiCheckedFilter,
+      effectiveAiCheckedFilter,
     ]
   );
 
   const selectedBook = books.find((b) => b.barcode === selectedBarcode) || null;
-  const [showQuickAdd, setShowQuickAdd] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -694,16 +687,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
               <span>{t("settings.smartCsvSearchQuickButton")} ({displayBooks.length})</span>
             </button>
           )}
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={() => setShowQuickAdd((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border border-[var(--otzar-border)] bg-[var(--otzar-surface)] text-[var(--otzar-accent)] hover:bg-[var(--otzar-accent-soft)] cursor-pointer whitespace-nowrap shrink-0"
-            >
-              {showQuickAdd ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-              {showQuickAdd ? t("search.quickAddClose") : t("search.quickAddOpen")}
-            </button>
-          )}
+
         </div>
       </div>
 
@@ -786,12 +770,12 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
               className="min-w-[165px]"
             />
 
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
-              <ArrowUpDown className="w-3.5 h-3.5 text-[var(--otzar-accent)]" />
+            <div className="relative inline-flex items-center gap-1.5 pr-2.5 pl-2 py-1 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] hover:border-[var(--otzar-accent)]/70">
+              <ArrowUpDown className="w-3.5 h-3.5 text-[var(--otzar-accent)] shrink-0" />
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value)}
-                className="bg-transparent text-xs font-medium focus:outline-none cursor-pointer"
+                className="appearance-none bg-transparent text-xs font-medium text-right pl-5 pr-0.5 py-0.5 focus:outline-none cursor-pointer"
                 aria-label="מיון רשימת ספרים"
               >
                 <option value="torah_order">סדר תורני וסטים (קנוני)</option>
@@ -815,6 +799,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
                 <option value="barcode_desc">ברקוד (סדר יורד)</option>
                 <option value="recent_desc">נוספו לאחרונה</option>
               </select>
+              <ChevronDown className="w-3.5 h-3.5 text-[var(--otzar-text-muted)] pointer-events-none absolute left-2 top-1/2 -translate-y-1/2" />
             </div>
 
             <span className="text-[var(--otzar-text-muted)] tabular-nums">
@@ -844,23 +829,6 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
           </div>
         )}
       </div>
-
-      <QuickAddBookModal
-        isOpen={isAdmin && showQuickAdd}
-        cabinets={cabinets}
-        cabinetShelves={cabinetShelves}
-        books={books}
-        onRefreshCabinetShelves={onRefreshCabinetShelves}
-        onSavedNotice={(notice) => {
-          setSaveError(null);
-          setSaveNotice(notice);
-        }}
-        onError={(err) => {
-          if (err) setSaveNotice(null);
-          setSaveError(err);
-        }}
-        onReload={onReload}
-      />
 
       {saveNotice && (
         <div className="shrink-0 flex items-center gap-2 p-3 rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-sm">
@@ -901,9 +869,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
             onAuthorFilterChange={(val) => applyCascadingFilterChange("author", val)}
             publisherFilter={publisherFilter}
             onPublisherFilterChange={(val) => applyCascadingFilterChange("publisher", val)}
-            formatFilter={formatFilter}
-            onFormatFilterChange={(val) => applyCascadingFilterChange("format", val)}
-            aiCheckedFilter={aiCheckedFilter}
+            aiCheckedFilter={effectiveAiCheckedFilter}
             onAiCheckedFilterChange={(val) => applyCascadingFilterChange("aiChecked", val)}
           />
         )}

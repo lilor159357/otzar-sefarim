@@ -490,7 +490,7 @@ export default function App() {
 
       <div className="flex-1 flex min-h-0">
         {/* RTL Sidebar */}
-        <aside className="w-60 border-l border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3.5 flex flex-col justify-between overflow-y-auto shrink-0">
+        <aside className="w-52 xl:w-56 border-l border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3 xl:p-3.5 flex flex-col justify-between overflow-y-auto shrink-0">
           <nav className="space-y-1">
             {visibleNavItems.map((item) => {
               const Icon = item.icon;
@@ -571,8 +571,8 @@ export default function App() {
         <main
           className={
             effectiveTab === "search"
-              ? "flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden p-6 gap-4"
-              : "flex-1 min-w-0 overflow-y-auto p-6 space-y-6"
+              ? "flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden p-4 xl:p-6 gap-3.5 xl:gap-4"
+              : "flex-1 min-w-0 overflow-y-auto p-4 xl:p-6 space-y-6"
           }
         >
           {errorMsg && (
@@ -852,7 +852,13 @@ export default function App() {
           <BugReportModal
             isOpen={showBugReportModal}
             onClose={() => setShowBugReportModal(false)}
-            appVersion="v1.0.37"
+            appVersion={
+              health?.appVersion
+                ? health.appVersion.startsWith("v")
+                  ? health.appVersion
+                  : `v${health.appVersion}`
+                : ""
+            }
             totalBooks={books.length}
             totalCabinets={cabinets.length}
           />

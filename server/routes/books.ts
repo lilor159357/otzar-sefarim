@@ -10,6 +10,7 @@ import { resolveNextLocationUpdatedAt } from "../../shared/torah/measuredShelfSt
 import { normalizeAiCsvStatus, resolveBookAiCsvStatus } from "../../shared/aiCsvStatus.ts";
 import { removePendingProposalsForBarcodes } from "./csvPendingProposalsStore.ts";
 import {
+  compareSetBooks,
   joinAuthorsDisplay,
   normalizeAuthorsList,
   normalizeCategoriesList,
@@ -58,8 +59,10 @@ export function registerBookRoutes(
     }
 
     const offlineScored = searchBooksOffline(rows, q);
+    const isExactBarcodeMatch =
+      offlineScored.length > 0 && offlineScored.every((r) => r.matchHint === "התאמת ברקוד מדויקת");
 
-    if (!semantic || q.trim().length < 2) {
+    if (!semantic || q.trim().length < 2 || isExactBarcodeMatch) {
       res.setHeader("X-Semantic-Status", "off");
       const out = offlineScored.map(({ book, score, matchHint }) => {
         const { embedding: _dropBlob, ...rest } = book;
@@ -108,7 +111,15 @@ export function registerBookRoutes(
             hybridResults.push({ book, score: totalScore, matchHint: hint });
           }
         }
-        hybridResults.sort((a, b) => b.score - a.score || a.book.title.localeCompare(b.book.title, "he"));
+        hybridResults.sort((a, b) => {
+          if (b.score !== a.score) return b.score - a.score;
+          const setA = String(a.book.set_name || "").trim().toLowerCase();
+          const setB = String(b.book.set_name || "").trim().toLowerCase();
+          if (setA && setA === setB) {
+            return compareSetBooks(a.book, b.book);
+          }
+          return a.book.title.localeCompare(b.book.title, "he");
+        });
         res.setHeader("X-Semantic-Status", "used");
         const out = hybridResults.map(({ book, score, matchHint }) => {
           const { embedding: _dropBlob, ...rest } = book;

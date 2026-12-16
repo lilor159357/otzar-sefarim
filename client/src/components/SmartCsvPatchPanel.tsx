@@ -22,6 +22,8 @@ import {
 } from "./CsvPatchDiffTable.tsx";
 import type { AiCsvStatus } from "../../../shared/aiCsvStatus.ts";
 import { SearchableSelect } from "./SearchableSelect.tsx";
+import { LocalScanSuspiciousCharsCard } from "./LocalScanSuspiciousCharsCard.tsx";
+import type { BookSuspiciousCharWarning } from "../lib/torahUtils.ts";
 
 interface CsvPatchUndoStatus {
   available: boolean;
@@ -156,6 +158,7 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
   const [previewing, setPreviewing] = useState(false);
   const [preview, setPreview] = useState<CsvPatchPreviewResult | null>(null);
   const [previewSource, setPreviewSource] = useState<PreviewSource>("csv");
+  const [suspiciousCharWarnings, setSuspiciousCharWarnings] = useState<BookSuspiciousCharWarning[]>([]);
   const [includeAuthorUnification, setIncludeAuthorUnification] = useState(false);
   const [lastScanIncludeAuthors, setLastScanIncludeAuthors] = useState(false);
   const [pendingSummary, setPendingSummary] = useState<PendingProposalsSummary>({ count: 0, books: [] });
@@ -395,6 +398,9 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
     }
     setPreview(p);
     setPreviewSource(source);
+    if (source !== "local_scan") {
+      setSuspiciousCharWarnings([]);
+    }
     setSelectedCols(initCols);
     setProtectEmptyByCol(initProtect);
     setSelectedCells(initCells);
@@ -473,17 +479,29 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || "שגיאה בסריקת ליקויי היררכיה במאגר");
-        const scanResult = data as CsvPatchPreviewResult & { scannedBooksCount?: number };
+        const scanResult = data as CsvPatchPreviewResult & {
+          scannedBooksCount?: number;
+          suspiciousCharWarnings?: BookSuspiciousCharWarning[];
+        };
+        const warnings = Array.isArray(scanResult.suspiciousCharWarnings)
+          ? scanResult.suspiciousCharWarnings
+          : [];
         setLastScanIncludeAuthors(includeAuthors);
+        setSuspiciousCharWarnings(warnings);
         initPreviewSelectionState(scanResult, "local_scan");
         if (scanResult.rows.length === 0) {
+          const warnSuffix =
+            warnings.length > 0
+              ? ` (נמצאו ${warnings.length} ${warnings.length === 1 ? "ספר" : "ספרים"} עם תווים חשודים לבדיקה ידנית מטה)`
+              : "";
           setNotice({
             kind: "ok",
-            text: `נסרקו ${Number(scanResult.scannedBooksCount ?? scanResult.summary.totalCsvRows ?? 0)} ספרים במאגר — לא נמצאו ליקויי היררכיה או כפילויות הדורשים תיקון.`,
+            text: `נסרקו ${Number(scanResult.scannedBooksCount ?? scanResult.summary.totalCsvRows ?? 0)} ספרים במאגר — לא נמצאו ליקויי היררכיה או כפילויות הדורשים תיקון${warnSuffix}.`,
           });
         }
       } catch (err: any) {
         setPreview(null);
+        setSuspiciousCharWarnings([]);
         setNotice({ kind: "err", text: err?.message || "שגיאה בסריקת ליקויי היררכיה במאגר" });
       } finally {
         setPreviewing(false);
@@ -770,6 +788,7 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
         text: `${parts.join(" · ")} (גיבוי מקומי נשמר לפני ההחלה והשינויים בתור לסנכרון ענן)`,
       });
       setPreview(null);
+      setSuspiciousCharWarnings([]);
       setCsvText("");
       setCsvFileName("");
       setCleanConfirm(null);
@@ -1562,12 +1581,19 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setPreview(null)}
+                  onClick={() => {
+                    setPreview(null);
+                    setSuspiciousCharWarnings([]);
+                  }}
                   className="text-[11px] underline text-[var(--otzar-text-muted)] hover:text-[var(--otzar-text)] cursor-pointer"
                 >
                   סגור תוצאות סריקה
                 </button>
               </div>
+            )}
+
+            {previewSource === "local_scan" && suspiciousCharWarnings.length > 0 && (
+              <LocalScanSuspiciousCharsCard warnings={suspiciousCharWarnings} />
             )}
 
             {previewSource === "pending" && (

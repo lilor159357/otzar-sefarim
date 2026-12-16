@@ -84,6 +84,7 @@ export {
   findSetDisplayOverride,
   formatSetGlobalNumberLabel,
   formatDisplayFieldValue,
+  isVolumeRedundantWithGlobalRange,
   isSubSeriesAlreadyInTitle,
   isSetGlobalNumberRedundantInAutoDisplay,
   formatBookDisplayParts,
@@ -163,3 +164,13 @@ export {
   type CalibrationBookAllocation,
   type StandingRowCalibrationResult,
 } from "./cabinetCapacity.ts";
+
+export {
+  findSuspiciousCharsInText,
+  detectSuspiciousCharsInBook,
+  type SuspiciousCharFieldKey,
+  type SuspiciousCharDetail,
+  type SuspiciousFieldFinding,
+  type BookSuspiciousCharWarning,
+  type SuspiciousCharBookInput,
+} from "./suspiciousChars.ts";

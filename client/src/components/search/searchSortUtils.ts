@@ -6,6 +6,7 @@ import {
 } from "../../../../shared/torah/gematriaAndCanon.ts";
 import {
   compareCatalogBooks,
+  compareSetBooks,
   compareCatalogBooksByVolume,
   compareCatalogBooksByVolumeDesc,
   resolveBookAuthors,
@@ -56,7 +57,20 @@ export function sortDisplayBooks(
   volumeNotationRules?: VolumeNotationRule[]
 ): BookRow[] {
   if (sortBy === "relevance" && searchQuery.trim()) {
-    return list;
+    return list
+      .map((book, idx) => ({ book, idx }))
+      .sort((a, b) => {
+        const sa = typeof a.book.searchScore === "number" ? a.book.searchScore : 0;
+        const sb = typeof b.book.searchScore === "number" ? b.book.searchScore : 0;
+        if (sb !== sa) return sb - sa;
+        const setA = String(a.book.set_name || "").trim().toLowerCase();
+        const setB = String(b.book.set_name || "").trim().toLowerCase();
+        if (setA && setA === setB) {
+          return compareSetBooks(a.book, b.book, volumeNotationRules);
+        }
+        return a.idx - b.idx;
+      })
+      .map((entry) => entry.book);
   }
 
   list.sort((a, b) => {

@@ -48,6 +48,20 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   const headerDisplay = formatBookDisplayParts(book, m.setBooks, bookDisplayLayout, { mode: "desktop" });
   const viewAuthors = resolveBookAuthors(book);
   const extraTitles = resolveBookTitles(book);
+  const resolvedCategories = resolveBookCategories(book);
+  const topCategoryLabel = joinCategoriesDisplay(resolvedCategories, book.category) || "כללי";
+  const filteredSubtitleParts = headerDisplay.subtitleParts.filter((part) => {
+    const clean = String(part || "").trim();
+    if (!clean) return false;
+    const lower = clean.toLowerCase();
+    if (lower === topCategoryLabel.trim().toLowerCase()) return false;
+    if (resolvedCategories.some((c) => c.trim().toLowerCase() === lower)) return false;
+    if (book.category && lower === String(book.category).trim().toLowerCase()) return false;
+    const fmt = String(book.format_size || "").trim().toLowerCase();
+    if (fmt && (lower === fmt || lower === `פורמט: ${fmt}`)) return false;
+    if (lower.startsWith("פורמט:")) return false;
+    return true;
+  });
 
   return (
     <div
@@ -66,14 +80,14 @@ export const LocationModal: React.FC<LocationModalProps> = ({
       />
       <div className="relative z-10 w-full max-w-4xl rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text)] overflow-hidden max-h-[92vh] flex flex-col">
         {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-[var(--otzar-border-muted)] flex items-start justify-between gap-4 shrink-0">
-          <div className="space-y-1 min-w-0 flex-1">
+        <div className="px-5 py-3 border-b border-[var(--otzar-border-muted)] flex items-start justify-between gap-4 shrink-0">
+          <div className="space-y-0.5 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--otzar-text-muted)]">
               <span className="font-mono tabular-nums font-semibold text-[var(--otzar-accent)]">
                 {m.isCloneMode ? `שכפול מ-#${book.barcode}` : `#${book.barcode}`}
               </span>
               <span aria-hidden="true">·</span>
-              <span>{joinCategoriesDisplay(resolveBookCategories(book), book.category) || "כללי"}</span>
+              <span>{topCategoryLabel}</span>
               <span aria-hidden="true">·</span>
               <span
                 className={
@@ -86,12 +100,6 @@ export const LocationModal: React.FC<LocationModalProps> = ({
               >
                 {STATUS_LABELS[book.status] || book.status}
               </span>
-              {book.format_size ? (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>פורמט: {book.format_size}</span>
-                </>
-              ) : null}
               {book.thickness_mm != null && book.thickness_mm > 0 ? (
                 <>
                   <span aria-hidden="true">·</span>
@@ -132,7 +140,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
             </h2>
             <p className="text-sm text-[var(--otzar-text-muted)] tabular-nums">
               {[
-                ...headerDisplay.subtitleParts,
+                ...filteredSubtitleParts,
                 viewAuthors.length >= 2 ? `מחברים (${viewAuthors.length}): ${viewAuthors.join(", ")}` : viewAuthors.length === 1 ? `מאת: ${viewAuthors[0]}` : "מחבר לא צוין",
                 book.publisher ? `הוצאה: ${book.publisher}` : "",
               ]
@@ -285,8 +293,6 @@ export const LocationModal: React.FC<LocationModalProps> = ({
               onEditionChange={m.setEdition}
               pubYear={m.pubYear}
               onPubYearChange={m.setPubYear}
-              formatSize={m.formatSize}
-              onFormatSizeChange={m.setFormatSize}
               thicknessMm={m.thicknessMm}
               onThicknessMmChange={m.setThicknessMm}
               pagesCount={m.pagesCount}

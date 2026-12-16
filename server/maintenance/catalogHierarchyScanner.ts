@@ -13,6 +13,11 @@ import {
   stripOverlappingVolumeFromTitle,
 } from "../../shared/torah/multiFieldNormalizers.ts";
 import {
+  isVolumeRedundantWithGlobalRange,
+  detectSuspiciousCharsInBook,
+  type BookSuspiciousCharWarning,
+} from "../../shared/torah/volumeAndCoverage.ts";
+import {
   buildDiffPreviewFromIncomingEntries,
   joinPipeValues,
   type CsvPatchPreviewResult,
@@ -26,6 +31,7 @@ export interface LocalCatalogScanOptions {
 export interface LocalCatalogScanPreviewResult extends CsvPatchPreviewResult {
   includeAuthorUnification: boolean;
   scannedBooksCount: number;
+  suspiciousCharWarnings: BookSuspiciousCharWarning[];
 }
 
 function cleanWhitespace(val: unknown): string {
@@ -47,7 +53,8 @@ export function scanCatalogHierarchyAndAuthors(
 
   const allBooks = db.all<Record<string, any>>(
     `SELECT barcode, title, titles_json, set_name, sub_series, volume,
-            set_global_number, set_global_end, author, authors_json
+            set_global_number, set_global_end, author, authors_json,
+            publisher, notes
        FROM books
       WHERE deleted_at IS NULL
       ORDER BY barcode ASC`
@@ -99,6 +106,7 @@ export function scanCatalogHierarchyAndAuthors(
   }
 
   const incomingEntries: IncomingDiffEntry[] = [];
+  const suspiciousCharWarnings: BookSuspiciousCharWarning[] = [];
 
   for (const book of allBooks) {
     const barcode = cleanWhitespace(book.barcode);
@@ -115,9 +123,6 @@ export function scanCatalogHierarchyAndAuthors(
 
     if (nextSub !== origSub) {
       proposedValues.sub_series = nextSub;
-    }
-    if (nextVol !== origVol) {
-      proposedValues.volume = nextVol;
     }
 
     // (a) + (b) Title hierarchy & sub_series overlap cleanup
@@ -156,6 +161,39 @@ export function scanCatalogHierarchyAndAuthors(
           nextFirstTitle = strippedAfterVol;
         }
       }
+    } else if (firstTitle && nextVol && firstWithoutVol && firstWithoutVol !== firstTitle) {
+      nextFirstTitle = firstWithoutVol;
+    }
+
+    // Clear volume when there is no sub_series and volume strictly repeats set_global_number..end
+    // (evaluated AFTER stripping overlapping volume from title using nextVol).
+    const finalVol =
+      !nextSub && nextVol && isVolumeRedundantWithGlobalRange(nextVol, book.set_global_number, book.set_global_end)
+        ? ""
+        : nextVol;
+    if (finalVol !== origVol) {
+      proposedValues.volume = finalVol;
+    }
+
+    // (e) Detect suspicious / foreign-script OCR characters across text fields (non-destructive warning)
+    const charFindings = detectSuspiciousCharsInBook({
+      barcode,
+      title: String(book.title || ""),
+      titles_json: String(book.titles_json || "[]"),
+      set_name: String(book.set_name || ""),
+      sub_series: String(book.sub_series || ""),
+      author: String(book.author || ""),
+      authors_json: String(book.authors_json || "[]"),
+      volume: String(book.volume || ""),
+      publisher: String(book.publisher || ""),
+      notes: String(book.notes || ""),
+    });
+    if (charFindings.length > 0) {
+      suspiciousCharWarnings.push({
+        barcode,
+        bookTitle: firstTitle || String(book.title || ""),
+        findings: charFindings,
+      });
     }
 
     if (nextFirstTitle && nextFirstTitle !== firstTitle) {
@@ -220,5 +258,6 @@ export function scanCatalogHierarchyAndAuthors(
     ...preview,
     includeAuthorUnification,
     scannedBooksCount: allBooks.length,
+    suspiciousCharWarnings,
   };
 }

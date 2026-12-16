@@ -1,9 +1,9 @@
 import React from "react";
 import { AlertTriangle, Copy, Save, Sparkles, Trash2, Wand2 } from "lucide-react";
 import type { BookRow, CabinetRow, UnifiedShelfRow } from "../../types.ts";
-import { FORMAT_SIZE_OPTIONS } from "../../types.ts";
 import { MeasuredShelfWarningBanner } from "../MeasuredShelfWarningBanner.tsx";
-import { formatHebrewGlobalRange, parseGlobalNumberRangeInput, type CoverageAnomalyWarning } from "../../lib/torahUtils.ts";
+import { SuspiciousCharsBanner } from "../SuspiciousCharsBanner.tsx";
+import { detectSuspiciousCharsInBook, formatHebrewGlobalRange, parseGlobalNumberRangeInput, type CoverageAnomalyWarning } from "../../lib/torahUtils.ts";
 import type { PatternTargetField } from "../SetPatternBuilderModal.tsx";
 import { AutocompleteInput } from "../AutocompleteInput.tsx";
 import { AuthorsArrayInput } from "../AuthorsArrayInput.tsx";
@@ -66,8 +66,8 @@ interface LocationEditFormProps {
   onEditionChange: (val: string) => void;
   pubYear: string;
   onPubYearChange: (val: string) => void;
-  formatSize: string;
-  onFormatSizeChange: (val: string) => void;
+  formatSize?: string;
+  onFormatSizeChange?: (val: string) => void;
   thicknessMm: string;
   onThicknessMmChange: (val: string) => void;
   pagesCount: string;
@@ -133,8 +133,6 @@ export const LocationEditForm: React.FC<LocationEditFormProps> = ({
   onEditionChange,
   pubYear,
   onPubYearChange,
-  formatSize,
-  onFormatSizeChange,
   thicknessMm,
   onThicknessMmChange,
   pagesCount,
@@ -174,8 +172,23 @@ export const LocationEditForm: React.FC<LocationEditFormProps> = ({
     />
   );
 
+  const suspiciousFindings = React.useMemo(
+    () =>
+      detectSuspiciousCharsInBook({
+        titles,
+        set_name: setName,
+        sub_series: subSeries,
+        authors,
+        volume,
+        publisher,
+        notes,
+      }),
+    [titles, setName, subSeries, authors, volume, publisher, notes]
+  );
+
   return (
     <form onSubmit={onSubmit} className="space-y-4 text-sm">
+      <SuspiciousCharsBanner findings={suspiciousFindings} />
       {isCloneMode && (
         <div className="p-3 rounded-xl border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/30 text-sky-950 dark:text-sky-100 text-xs flex flex-wrap items-center justify-between gap-2">
           <div className="space-y-0.5">
@@ -421,26 +434,7 @@ export const LocationEditForm: React.FC<LocationEditFormProps> = ({
         </div>
 
         {/* Shelving dimensions */}
-        <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <label htmlFor="loc-format-size" className="block text-xs font-medium">גודל / פורמט (למידוף)</label>
-              {renderSyncBox("format_size")}
-            </div>
-            <input
-              id="loc-format-size"
-              list="otzar-format-sizes-modal"
-              value={formatSize}
-              onChange={(e) => onFormatSizeChange(e.target.value)}
-              placeholder="רגיל / גדול / כיס"
-              className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-            />
-            <datalist id="otzar-format-sizes-modal">
-              {FORMAT_SIZE_OPTIONS.map((opt) => (
-                <option key={opt} value={opt} />
-              ))}
-            </datalist>
-          </div>
+        <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <div className="flex items-center justify-between gap-2 mb-1">
               <label htmlFor="loc-thickness-mm" className="block text-xs font-medium">עובי שדרה (מ״מ)</label>

@@ -2,6 +2,7 @@ import {
   escapeRegExpCanon,
   extractVolumeNumberIndex,
   getHebrewOrdinalWordsForNumber,
+  hebrewGematriya,
   normalizeCanonInput,
   numberToHebrewGematriya,
   parseGlobalNumberRangeInput,
@@ -11,6 +12,7 @@ import {
 import {
   formatHebrewNumeralWithPunctuation,
   inferDominantCoverageUnit,
+  isCanonicalHebrewNumeralLetters,
   parseCoverageRangesDetailed,
   unitLabelHe,
   type CoverageUnit,
@@ -936,6 +938,19 @@ export function isVolumeAlreadyInTitle(title: string | undefined | null, volume:
     sepBareEndReCache.set(normVol, sepBareEndRe);
   }
   if (sepBareEndRe && sepBareEndRe.test(rawTitle)) return true;
+
+  // Match trailing punctuated Hebrew numeral at end of title even without dash or unit keyword
+  // (e.g. "אבות לדור ב׳" vs "ב׳", "מסכת אבות ... מגן אבות א׳" vs "א׳", "ספר ... י״ב" vs "י״ב").
+  // Requires explicit geresh (single letter) or gershayim (multi-letter) plus canonical numeral validation.
+  if (volIdx != null && volIdx > 0 && volIdx <= 200) {
+    const trailingPunctHebMatch = rawTitle.match(/(?:^|\s)([א-ת]'|[א-ת]{1,2}"[א-ת])\s*$/);
+    if (trailingPunctHebMatch && trailingPunctHebMatch[1]) {
+      const letters = trailingPunctHebMatch[1].replace(/['"]/g, "");
+      if (isCanonicalHebrewNumeralLetters(letters) && hebrewGematriya(letters) === volIdx) {
+        return true;
+      }
+    }
+  }
 
   if (normVol.length <= 2) {
     return false;

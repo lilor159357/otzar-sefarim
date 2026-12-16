@@ -8,6 +8,7 @@ import {
   stripOverlappingSubSeriesFromTitle,
   stripOverlappingVolumeFromTitle,
 } from "./multiFieldNormalizers.ts";
+import { isVolumeRedundantWithGlobalRange } from "./bookDisplayLayout.ts";
 
 export interface ShelfSetVolumeInput {
   title?: string | null;
@@ -183,9 +184,11 @@ export function normalizeShelfSetVolumeRow<T extends ShelfSetVolumeInput>(
   const strippedVolume = volIssue.isUnreadable
     ? ""
     : stripLeadingSubSeriesFromVolume(splitPair.volume, subSeries);
-  const cleanedVolume = isRedundantGlobalVolumeMarker(strippedVolume, subSeries, cleanedGlobalNum)
-    ? ""
-    : strippedVolume;
+  const cleanedVolume =
+    isRedundantGlobalVolumeMarker(strippedVolume, subSeries, cleanedGlobalNum) ||
+    (!subSeries && isVolumeRedundantWithGlobalRange(strippedVolume, cleanedGlobalNum, cleanedGlobalEnd))
+      ? ""
+      : strippedVolume;
   if (volIssue.isUnreadable) {
     nextNotes = mergeUnreadableNote(nextNotes, volIssue.suggestedNote);
   }
@@ -198,7 +201,7 @@ export function normalizeShelfSetVolumeRow<T extends ShelfSetVolumeInput>(
   const titleWithoutOverlap =
     !titleIssue.isUnreadable && rawTitle
       ? stripOverlappingSubSeriesFromTitle(
-          cleanedVolume ? stripOverlappingVolumeFromTitle(rawTitle, cleanedVolume).cleanedTitle : rawTitle,
+          strippedVolume ? stripOverlappingVolumeFromTitle(rawTitle, strippedVolume).cleanedTitle : rawTitle,
           subSeries,
           effectiveSetOrBase
         )
@@ -275,6 +278,7 @@ export function resolveShelfSetBookTitle(params: {
   subSeries?: unknown;
   volume?: unknown;
   setGlobalNumber?: unknown;
+  setGlobalEnd?: unknown;
   coverageRange?: unknown;
   notes?: unknown;
 }): string {
@@ -286,12 +290,27 @@ export function resolveShelfSetBookTitle(params: {
   const volIssue = extractUnreadableVolumeNote(rawVolume);
   const splitPair = splitTrailingVolumeFromSubSeries(rawSubSeries, volIssue.isUnreadable ? "" : rawVolume);
   const subSeries = splitPair.subSeries;
+  const gnRaw =
+    params.setGlobalNumber != null && params.setGlobalNumber !== ("" as any)
+      ? Number(params.setGlobalNumber)
+      : Number.NaN;
+  const cleanedGn = Number.isFinite(gnRaw) && gnRaw > 0 ? Math.round(gnRaw) : null;
+  const gnEndRaw =
+    params.setGlobalEnd != null && params.setGlobalEnd !== ("" as any)
+      ? Number(params.setGlobalEnd)
+      : Number.NaN;
+  const cleanedGnEnd =
+    cleanedGn != null && Number.isFinite(gnEndRaw) && Math.round(gnEndRaw) > cleanedGn
+      ? Math.round(gnEndRaw)
+      : null;
   const strippedVol = volIssue.isUnreadable
     ? ""
     : stripLeadingSubSeriesFromVolume(splitPair.volume, subSeries);
-  const volume = isRedundantGlobalVolumeMarker(strippedVol, subSeries, params.setGlobalNumber)
-    ? ""
-    : strippedVol;
+  const volume =
+    isRedundantGlobalVolumeMarker(strippedVol, subSeries, cleanedGn) ||
+    (!subSeries && isVolumeRedundantWithGlobalRange(strippedVol, cleanedGn, cleanedGnEnd))
+      ? ""
+      : strippedVol;
   const coverage = cleanStr(params.coverageRange);
   let notes = cleanStr(params.notes);
   if (volIssue.isUnreadable) {
@@ -306,7 +325,7 @@ export function resolveShelfSetBookTitle(params: {
   const deOverlappedRowTitle =
     !titleIssue.isUnreadable && rawRowTitle
       ? stripOverlappingSubSeriesFromTitle(
-          volume ? stripOverlappingVolumeFromTitle(rawRowTitle, volume).cleanedTitle : rawRowTitle,
+          strippedVol ? stripOverlappingVolumeFromTitle(rawRowTitle, strippedVol).cleanedTitle : rawRowTitle,
           subSeries,
           stem
         )
@@ -318,7 +337,7 @@ export function resolveShelfSetBookTitle(params: {
       subSeries,
       setName,
       baseTitle,
-      volume,
+      volume: volume || strippedVol,
     })
       ? ""
       : deOverlappedRowTitle;
@@ -330,7 +349,7 @@ export function resolveShelfSetBookTitle(params: {
   // Keep clean field separation: when stem exists and sub_series or volume are stored
   // in their dedicated DB columns, return the clean stem instead of gluing sub_series/volume into title.
   if (stem) {
-    if (subSeries || volume) {
+    if (subSeries || volume || cleanedGn != null) {
       return stem;
     }
     if (coverage && !containsSegment(stem, coverage)) {

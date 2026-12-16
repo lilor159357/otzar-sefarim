@@ -10,6 +10,7 @@ import { CategoriesArrayInput } from "../CategoriesArrayInput.tsx";
 import type { PatternTargetField } from "../SetPatternBuilderModal.tsx";
 import {
   deriveTitleFromSetTemplate,
+  detectSuspiciousCharsInBook,
   formatBookDisplayParts,
   formatHebrewGlobalRange,
   normalizeAuthorsList,
@@ -23,6 +24,7 @@ import { SetSyncFieldCheckbox } from "./SetSyncFieldCheckbox.tsx";
 import { QueueImageViewer } from "./QueueImageViewer.tsx";
 import { ShelfSetVolumesEditor } from "./ShelfSetVolumesEditor.tsx";
 import { AiReviewBanners } from "./AiReviewBanners.tsx";
+import { SuspiciousCharsBanner } from "../SuspiciousCharsBanner.tsx";
 import { SearchableSelect } from "../SearchableSelect.tsx";
 import { selectApprovableShelfSetRows } from "../../../../shared/torah/shelfSetRows.ts";
 import { joinTagsDisplay, parseTagsSafe } from "../../../../shared/torah/tags.ts";
@@ -246,6 +248,32 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
 }) => {
   const showSync = Boolean(revSetName.trim());
 
+  const suspiciousFindings = React.useMemo(() => {
+    if (!activeReviewItem) return [];
+    const base = detectSuspiciousCharsInBook({
+      titles: revTitles.length > 0 && revTitles[0]?.trim() ? revTitles : [revTitle],
+      set_name: revSetName,
+      sub_series: revSubSeries,
+      authors: revAuthors,
+      volume: revVolume,
+      publisher: revPublisher,
+      notes: revNotes,
+    });
+    if (!activeReviewItem.is_shelf_set || !Array.isArray(revVolumes)) return base;
+    const rowFindings = revVolumes.flatMap((row, idx) =>
+      detectSuspiciousCharsInBook({
+        title: row.title || "",
+        sub_series: row.sub_series || "",
+        volume: row.volume || "",
+        notes: row.notes || "",
+      }).map((f) => ({
+        ...f,
+        fieldLabel: `שורה ${idx + 1} · ${f.fieldLabel}`,
+      }))
+    );
+    return [...base, ...rowFindings];
+  }, [activeReviewItem, revTitles, revTitle, revSetName, revSubSeries, revAuthors, revVolume, revPublisher, revNotes, revVolumes]);
+
   const sameSetExistingBooks = React.useMemo(() => {
     const sn = revSetName.trim();
     if (!sn || !Array.isArray(books)) return undefined;
@@ -393,6 +421,7 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
                 revAuthors={revAuthors}
                 setRevAuthors={setRevAuthors}
               />
+              <SuspiciousCharsBanner findings={suspiciousFindings} />
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>

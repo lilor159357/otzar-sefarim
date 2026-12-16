@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Bug, X, Send, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Bug, ChevronDown, X, Send, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { useStrings } from "../lib/stringsContext.tsx";
 
 interface BugReportModalProps {
@@ -13,7 +13,7 @@ interface BugReportModalProps {
 export const BugReportModal: React.FC<BugReportModalProps> = ({
   isOpen,
   onClose,
-  appVersion = "v1.0.17",
+  appVersion = "",
   totalBooks = 0,
   totalCabinets = 0,
 }) => {
@@ -65,7 +65,7 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
 
       setStatusMessage({
         type: "success",
-        text: `הדיווח נשלח בהצלחה ונרשם במערכת המעקב (מזהה: ${data.reportId || "OK"}). ייפתח עבורו GitHub Issue אוטומטי.`,
+        text: `הדיווח נשלח בהצלחה ונרשם במערכת המעקב (מזהה: ${data.reportId || "OK"}).`,
       });
 
       setTimeout(() => {
@@ -85,7 +85,7 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-      <div className="bg-[var(--otzar-surface)] border border-[var(--otzar-border)] rounded-2xl shadow-2xl max-w-lg w-full p-6 space-y-4 text-[var(--otzar-text)]">
+      <div dir="rtl" className="bg-[var(--otzar-surface)] border border-[var(--otzar-border)] rounded-2xl shadow-2xl max-w-lg w-full p-6 space-y-4 text-right text-[var(--otzar-text)]">
         <div className="flex items-center justify-between border-b border-[var(--otzar-border-muted)] pb-3">
           <div className="flex items-center gap-2">
             <div className="p-2 rounded-xl bg-red-100 text-red-600 dark:bg-red-950/50 dark:text-red-400">
@@ -93,7 +93,7 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
             </div>
             <div>
               <h2 className="font-bold text-lg">דיווח על תקלה / באג</h2>
-              <p className="text-xs text-[var(--otzar-text-muted)]">הדיווח יישלח ישירות למפתח דרך GitHub ו-Firestore</p>
+              <p className="text-xs text-[var(--otzar-text-muted)]">הדיווח יישלח ישירות לצוות הפיתוח</p>
             </div>
           </div>
           <button
@@ -133,19 +133,22 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
           </div>
 
           <div>
-            <label htmlFor="desktop-bug-category" className="block text-xs font-bold mb-1">קטגוריה</label>
-            <select
-              id="desktop-bug-category"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-sm focus:outline-none focus:border-[var(--otzar-accent)]"
-            >
-              <option value="פענוח AI">פענוח AI וסריקת ספרים</option>
-              <option value="מפה וארונות">מפה דו-ממדית ועורך ארונות</option>
-              <option value="סנכרון ומובייל">סנכרון ענן ומכשיר נייד</option>
-              <option value="השאלה ומחזור">השאלות, החזרות וסל מיחזור</option>
-              <option value="כללי">ממשק, עיצוב או כללי</option>
-            </select>
+            <label htmlFor="desktop-bug-category" className="block text-xs font-bold mb-1 text-right">קטגוריה</label>
+            <div className="relative">
+              <select
+                id="desktop-bug-category"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full appearance-none pr-3 pl-8 py-2 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-sm text-right cursor-pointer focus:outline-none focus:border-[var(--otzar-accent)]"
+              >
+                <option value="פענוח AI">פענוח AI וסריקת ספרים</option>
+                <option value="מפה וארונות">מפה דו-ממדית ועורך ארונות</option>
+                <option value="סנכרון ומובייל">סנכרון ענן ומכשיר נייד</option>
+                <option value="השאלה ומחזור">השאלות, החזרות וסל מיחזור</option>
+                <option value="כללי">ממשק, עיצוב או כללי</option>
+              </select>
+              <ChevronDown className="w-4 h-4 text-[var(--otzar-text-muted)] pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
+            </div>
           </div>
 
           <div>
@@ -169,7 +172,7 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
               className="rounded accent-[var(--otzar-accent)] cursor-pointer"
             />
             <label htmlFor="includeDiag" className="cursor-pointer select-none">
-              צרף אוטומטית נתוני מערכת ואבחון (גרסה {appVersion}, גודל מסך, {totalBooks} ספרים, {totalCabinets} ארונות)
+              צרף אוטומטית נתוני מערכת ואבחון ({appVersion ? `גרסה ${appVersion}, ` : ""}גודל מסך, {totalBooks} ספרים, {totalCabinets} ארונות)
             </label>
           </div>
 
