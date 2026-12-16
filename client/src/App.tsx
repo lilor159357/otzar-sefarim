@@ -490,7 +490,7 @@ export default function App() {
 
       <div className="flex-1 flex min-h-0">
         {/* RTL Sidebar */}
-        <aside className="w-52 xl:w-56 border-l border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3 xl:p-3.5 flex flex-col justify-between overflow-y-auto shrink-0">
+        <aside className="w-44 xl:w-48 border-l border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-2.5 xl:p-3 flex flex-col justify-between overflow-y-auto shrink-0">
           <nav className="space-y-1">
             {visibleNavItems.map((item) => {
               const Icon = item.icon;
@@ -503,7 +503,7 @@ export default function App() {
                     setActiveTab(item.key);
                     if (item.key === "admin") setAdminSubTab("settings");
                   }}
-                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
                     isActive
                       ? "bg-[var(--otzar-accent)] text-white"
                       : "text-[var(--otzar-text)] hover:bg-[var(--otzar-surface)]"
@@ -571,7 +571,7 @@ export default function App() {
         <main
           className={
             effectiveTab === "search"
-              ? "flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden p-4 xl:p-6 gap-3.5 xl:gap-4"
+              ? "flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden p-3 xl:p-4 gap-3"
               : "flex-1 min-w-0 overflow-y-auto p-4 xl:p-6 space-y-6"
           }
         >

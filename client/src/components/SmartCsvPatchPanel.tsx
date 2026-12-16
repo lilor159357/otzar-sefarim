@@ -378,7 +378,9 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
     const initProtect: Record<string, boolean> = {};
     for (const c of p.columns) {
       initCols[c.key] = !c.locked && c.changedRowsCount > 0;
-      initProtect[c.key] = true; // Safe default: ON
+      // Local scanner proposes deterministic redundant-field clearing for volume/sub_series only.
+      initProtect[c.key] =
+        source === "local_scan" && (c.key === "volume" || c.key === "sub_series") ? false : true;
     }
     const initCells: Record<string, Record<string, boolean>> = {};
     const initZeroDiff: Record<string, boolean> = {};
@@ -392,7 +394,8 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
       for (const [col, cell] of Object.entries(r.cells)) {
         const colOk = Boolean(initCols[col]);
         const isInvalid = cell.warnings.some((w) => w.code === "invalid_value");
-        bookCells[col] = colOk && !cell.isClearingToEmpty && !isInvalid;
+        const isProtectedClear = cell.isClearingToEmpty && initProtect[col] !== false;
+        bookCells[col] = colOk && !isProtectedClear && !isInvalid;
       }
       initCells[r.barcode] = bookCells;
     }

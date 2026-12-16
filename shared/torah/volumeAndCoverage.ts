@@ -85,6 +85,8 @@ export {
   formatSetGlobalNumberLabel,
   formatDisplayFieldValue,
   isVolumeRedundantWithGlobalRange,
+  isPurePartOrVolumeSubSeries,
+  isRedundantPureVolumeSubSeries,
   isSubSeriesAlreadyInTitle,
   isSetGlobalNumberRedundantInAutoDisplay,
   formatBookDisplayParts,

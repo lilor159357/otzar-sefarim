@@ -128,7 +128,7 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
         <thead className="sticky top-0 z-10 bg-[var(--otzar-surface-alt)] border-b border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)] text-xs shadow-[0_1px_0_var(--otzar-border-muted)]">
           <tr>
             {isAdmin && (
-              <th className="py-2.5 px-3 w-10 text-center">
+              <th className="py-2.5 px-2 w-8 text-center">
                 <input
                   type="checkbox"
                   checked={allDisplaySelected}
@@ -151,7 +151,7 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                 <th
                   key={col.key}
                   aria-sort={isAsc ? "ascending" : isDesc ? "descending" : "none"}
-                  className={`py-2.5 px-3 font-semibold ${col.align} ${col.key === "title" ? "min-w-[280px] w-[42%]" : ""}`}
+                  className={`py-2.5 px-2 font-semibold ${col.align} ${col.key === "title" ? "min-w-[220px]" : ""}`}
                 >
                   <button
                     type="button"
@@ -161,7 +161,7 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                       else if (isDesc) onSortByChange("torah_order");
                       else onSortByChange(`${col.key}_asc`);
                     }}
-                    className={`group inline-flex items-center gap-1.5 px-2 py-1 -mx-2 rounded-md whitespace-nowrap cursor-pointer select-none transition-colors hover:bg-black/5 dark:hover:bg-white/5 hover:text-[var(--otzar-accent)] ${
+                    className={`group inline-flex items-center gap-1 px-1.5 py-1 -mx-1.5 rounded-md whitespace-nowrap cursor-pointer select-none transition-colors hover:bg-black/5 dark:hover:bg-white/5 hover:text-[var(--otzar-accent)] ${
                       col.align === "text-left" ? "flex-row-reverse" : ""
                     } ${isColActive ? "bg-[var(--otzar-accent)]/10 text-[var(--otzar-accent)] font-bold" : ""}`}
                   >
@@ -210,7 +210,7 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                 >
                   {isAdmin && (
                     <td
-                      className="py-3 px-3 text-center"
+                      className="py-2.5 px-2 text-center"
                       onClick={(e) => {
                         e.stopPropagation();
                       }}
@@ -227,7 +227,7 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                       />
                     </td>
                   )}
-                  <td className="py-3 px-3 font-mono tabular-nums font-medium whitespace-nowrap">
+                  <td className="py-2.5 px-2 font-mono text-xs tabular-nums font-medium whitespace-nowrap">
                     <div>{b.barcode}</div>
                     {b.barcode_status === "pending_barcode" && (
                       <div className="text-[11px] font-sans text-amber-700 dark:text-amber-400 font-medium">
@@ -235,7 +235,7 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                       </div>
                     )}
                   </td>
-                  <td className="py-3 px-3 min-w-[280px] w-[42%]">
+                  <td className="py-2.5 px-2 min-w-[220px]">
                     <div className="font-semibold leading-snug">
                       {displayParts.prefixParts.length > 0 ? (
                         <span className="text-[var(--otzar-text-muted)] font-normal tabular-nums whitespace-nowrap">
@@ -263,12 +263,12 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                       ) : null}
                     </div>
                   </td>
-                  <td className="py-3 px-3 text-[var(--otzar-text-muted)] max-w-[165px] xl:max-w-[190px]">
+                  <td className="py-2.5 px-2 text-[var(--otzar-text-muted)] text-xs">
                     {(() => {
                       const authorsArr = resolveBookAuthors(b);
                       if (authorsArr.length >= 2) {
                         return (
-                          <div title={authorsArr.join(", ")}>
+                          <div className="max-w-[130px] xl:max-w-[140px]" title={authorsArr.join(", ")}>
                             <span className="font-medium text-[var(--otzar-text)]">מספר מחברים ({authorsArr.length})</span>
                             <div className="text-[11px] text-[var(--otzar-text-muted)] truncate">{authorsArr.join(", ")}</div>
                           </div>
@@ -276,18 +276,18 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                       }
                       const singleAuthor = authorsArr[0] || b.author || "—";
                       return (
-                        <div className="truncate" title={singleAuthor !== "—" ? singleAuthor : undefined}>
+                        <div className="max-w-[130px] xl:max-w-[140px] truncate" title={singleAuthor !== "—" ? singleAuthor : undefined}>
                           {singleAuthor}
                         </div>
                       );
                     })()}
                   </td>
-                  <td className="py-3 px-3 tabular-nums whitespace-nowrap">
+                  <td className="py-2.5 px-2 text-xs tabular-nums whitespace-nowrap">
                     {b.cabinet_code
                       ? `ארון ${b.cabinet_code} · מדף ${b.shelf_number ?? "-"}`
                       : "לא שויך"}
                   </td>
-                  <td className="py-3 px-3 font-semibold whitespace-nowrap">
+                  <td className="py-2.5 px-2 text-xs font-semibold whitespace-nowrap">
                     <span
                       className={
                         b.status === "available"
@@ -300,15 +300,15 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                       {STATUS_LABELS[b.status] || b.status}
                     </span>
                   </td>
-                  <td className="py-3 px-3 text-left whitespace-nowrap">
-                    <div className="inline-flex items-center gap-1.5">
+                  <td className="py-2.5 px-2 text-left whitespace-nowrap">
+                    <div className="inline-flex items-center gap-1">
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           onSelectBook(b.barcode, false, false);
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border border-[var(--otzar-border)] text-[var(--otzar-accent)] hover:bg-[var(--otzar-surface)] cursor-pointer whitespace-nowrap"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border border-[var(--otzar-border)] text-[var(--otzar-accent)] hover:bg-[var(--otzar-surface)] cursor-pointer whitespace-nowrap"
                       >
                         <MapPin className="w-3.5 h-3.5" />
                         אתר במפה
@@ -335,7 +335,7 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                               e.stopPropagation();
                               onSelectBook(b.barcode, true, true);
                             }}
-                            className="p-1.5 rounded-md border border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)] hover:text-[var(--otzar-accent)] hover:bg-[var(--otzar-surface)] cursor-pointer"
+                            className="p-1 rounded-md border border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)] hover:text-[var(--otzar-accent)] hover:bg-[var(--otzar-surface)] cursor-pointer"
                             title="שכפל ספר"
                           >
                             <Copy className="w-3.5 h-3.5" />
@@ -346,7 +346,7 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                               e.stopPropagation();
                               onSelectBook(b.barcode, true, false);
                             }}
-                            className="p-1.5 rounded-md border border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)] hover:text-[var(--otzar-accent)] hover:bg-[var(--otzar-surface)] cursor-pointer"
+                            className="p-1 rounded-md border border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)] hover:text-[var(--otzar-accent)] hover:bg-[var(--otzar-surface)] cursor-pointer"
                             title="ערוך ספר"
                           >
                             <Pencil className="w-3.5 h-3.5" />
@@ -357,7 +357,7 @@ export const SearchResultsTable: React.FC<SearchResultsTableProps> = React.memo(
                               e.stopPropagation();
                               onRequestDeleteBook(b);
                             }}
-                            className="p-1.5 rounded-md border border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)] hover:text-red-600 hover:border-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                            className="p-1 rounded-md border border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)] hover:text-red-600 hover:border-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
                             title="מחק ספר (העבר לסל מחזור)"
                             aria-label="מחק ספר"
                           >

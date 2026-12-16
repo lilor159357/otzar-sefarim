@@ -102,7 +102,9 @@ export const LocationSetSection: React.FC<LocationSetSectionProps> = ({
   }
 
   const sections = groupSetBySubSeries(setBooks, volumeNotationRules);
-  const hasMultiVolumeSubSeries = sections.some((s) => Boolean(s.subSeriesLabel) && s.volumes.length > 1);
+  const hasMultiVolumeSubSeries = sections.some(
+    (s) => Boolean(s.subSeriesLabel) && s.volumes.length > 1 && s.volumes.some((v) => v.hasExplicitVolume)
+  );
   const useFlatLayout = !hasMultiVolumeSubSeries;
 
   const renderVolumePrimaryLabel = (grp: SetVolumeGroup, inFlatMode: boolean, sectionVolumeCount: number) => {

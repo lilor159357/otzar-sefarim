@@ -14,6 +14,7 @@ import {
 } from "../../shared/torah/multiFieldNormalizers.ts";
 import {
   isVolumeRedundantWithGlobalRange,
+  isRedundantPureVolumeSubSeries,
   detectSuspiciousCharsInBook,
   type BookSuspiciousCharWarning,
 } from "../../shared/torah/volumeAndCoverage.ts";
@@ -105,6 +106,53 @@ export function scanCatalogHierarchyAndAuthors(
     }
   }
 
+  // Precompute siblings grouped by normalized (set_name || title, sub_series) so pure-volume
+  // sub_series cleanup never clears a 2-level hierarchy (e.g. "חלק ראשון" -> "כרך א׳" / "כרך ב׳").
+  type SiblingSubEntry = {
+    sub_series: string;
+    volume: string;
+    set_global_number: number | null;
+    set_global_end: number | null;
+  };
+  const siblingsBySetSub = new Map<string, SiblingSubEntry[]>();
+  const addSiblingBucket = (scopeKey: string, subVal: string, entry: SiblingSubEntry) => {
+    const normSubKey = normalizeCanonInput(subVal) || subVal;
+    if (!scopeKey || !normSubKey) return;
+    const key = `${scopeKey}\u0001${normSubKey}`;
+    let list = siblingsBySetSub.get(key);
+    if (!list) {
+      list = [];
+      siblingsBySetSub.set(key, list);
+    }
+    list.push(entry);
+  };
+  for (const b of allBooks) {
+    const bSub = cleanWhitespace(b.sub_series);
+    if (!bSub) continue;
+    const bVol = cleanWhitespace(b.volume);
+    const bSet = normalizeCanonInput(cleanWhitespace(b.set_name));
+    const bTitles = resolveBookTitles({
+      title: String(b.title || ""),
+      titles_json: String(b.titles_json || "[]"),
+    });
+    const scopeKey = bSet || (bTitles[0] ? `__title__:${normalizeCanonInput(bTitles[0])}` : "");
+    const rawEntry: SiblingSubEntry = {
+      sub_series: bSub,
+      volume: bVol,
+      set_global_number: b.set_global_number != null ? Number(b.set_global_number) : null,
+      set_global_end: b.set_global_end != null ? Number(b.set_global_end) : null,
+    };
+    addSiblingBucket(scopeKey, bSub, rawEntry);
+    const bSplit = splitTrailingVolumeFromSubSeries(bSub, bVol);
+    if (bSplit.subSeries && bSplit.subSeries !== bSub) {
+      addSiblingBucket(scopeKey, bSplit.subSeries, {
+        ...rawEntry,
+        sub_series: bSplit.subSeries,
+        volume: bSplit.volume,
+      });
+    }
+  }
+
   const incomingEntries: IncomingDiffEntry[] = [];
   const suspiciousCharWarnings: BookSuspiciousCharWarning[] = [];
 
@@ -120,10 +168,6 @@ export function scanCatalogHierarchyAndAuthors(
     const splitSub = splitTrailingVolumeFromSubSeries(origSub, origVol);
     const nextSub = splitSub.subSeries;
     const nextVol = splitSub.volume;
-
-    if (nextSub !== origSub) {
-      proposedValues.sub_series = nextSub;
-    }
 
     // (a) + (b) Title hierarchy & sub_series overlap cleanup
     const currentTitles = resolveBookTitles({
@@ -165,10 +209,32 @@ export function scanCatalogHierarchyAndAuthors(
       nextFirstTitle = firstWithoutVol;
     }
 
+    // Clear sub_series when it is strictly a pure part/volume label matching set_global_number..end
+    // (gn > 0) with no distinct internal volume among siblings (evaluated AFTER title-overlap stripping).
+    const scopeKey = normSet || (normFirst ? `__title__:${normFirst}` : "");
+    const siblingKey = scopeKey && (normSub || nextSub) ? `${scopeKey}\u0001${normSub || nextSub}` : "";
+    const sameSubSiblings = siblingKey ? siblingsBySetSub.get(siblingKey) : undefined;
+    const finalSub =
+      nextSub &&
+      isRedundantPureVolumeSubSeries(
+        {
+          sub_series: nextSub,
+          volume: nextVol,
+          set_global_number: book.set_global_number,
+          set_global_end: book.set_global_end,
+        },
+        sameSubSiblings
+      )
+        ? ""
+        : nextSub;
+    if (finalSub !== origSub) {
+      proposedValues.sub_series = finalSub;
+    }
+
     // Clear volume when there is no sub_series and volume strictly repeats set_global_number..end
-    // (evaluated AFTER stripping overlapping volume from title using nextVol).
+    // (evaluated AFTER stripping overlapping volume from title using nextVol and clearing pure-volume sub_series).
     const finalVol =
-      !nextSub && nextVol && isVolumeRedundantWithGlobalRange(nextVol, book.set_global_number, book.set_global_end)
+      !finalSub && nextVol && isVolumeRedundantWithGlobalRange(nextVol, book.set_global_number, book.set_global_end)
         ? ""
         : nextVol;
     if (finalVol !== origVol) {

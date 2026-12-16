@@ -96,7 +96,6 @@ export const DEFAULT_DISPLAY_LAYOUT_RULE: DisplayLayoutRule = {
     "coverage_range",
     "edition",
     "pub_year",
-    "format_size",
     "thickness_mm",
   ],
   globalNumberFormat: "letter",
@@ -332,6 +331,95 @@ export function isVolumeRedundantWithGlobalRange(
   return parsedRange.start === gn && (parsedRange.end ?? null) === gnEnd;
 }
 
+const PURE_VOLUME_UNIT_PREFIX_RE = /^(?:(?:כרכים|חלקים|כרך|חלק)\s+|(?:כ|ח)["']\s*)/;
+
+/**
+ * Returns true ONLY when `subSeries` is strictly an explicit volume/part label
+ * (e.g. "חלק ראשון", "חלק א׳", "כרך ב", "כרך ג׳–ד׳", "ח\"א") matching
+ * `setGlobalNumber..setGlobalEnd` exactly. Requires an explicit unit prefix so
+ * topical names like "שמיני", "בראשית", or bare letters are never matched.
+ */
+export function isPurePartOrVolumeSubSeries(
+  subSeries: string | undefined | null,
+  setGlobalNumber: unknown,
+  setGlobalEnd?: unknown
+): boolean {
+  const raw = String(subSeries || "").replace(/\s+/g, " ").trim();
+  if (!raw) return false;
+  const norm = raw.replace(/["״]/g, '"').replace(/['׳]/g, "'");
+  if (!PURE_VOLUME_UNIT_PREFIX_RE.test(norm)) return false;
+  return isVolumeRedundantWithGlobalRange(raw, setGlobalNumber, setGlobalEnd);
+}
+
+/**
+ * Returns true when `book.sub_series` is a pure part/volume label matching
+ * `set_global_number..set_global_end` (gn > 0), `book.volume` is empty or also
+ * strictly redundant with that global range, and no sibling under the same
+ * normalized `sub_series` carries a distinct internal volume or different
+ * global number (protecting 2-level sets like "חלק ראשון" -> "כרך א׳" / "כרך ב׳").
+ */
+export function isRedundantPureVolumeSubSeries(
+  book: Pick<DisplayFormatBookInput, "sub_series" | "volume" | "set_global_number" | "set_global_end">,
+  sameSetOrSubSiblings?: Array<{
+    sub_series?: string | null;
+    volume?: string | null;
+    set_global_number?: number | null;
+    set_global_end?: number | null;
+  }>
+): boolean {
+  const subTrim = String(book.sub_series || "").trim();
+  if (!subTrim) return false;
+  if (!isPurePartOrVolumeSubSeries(subTrim, book.set_global_number, book.set_global_end)) {
+    return false;
+  }
+  const volTrim = String(book.volume || "").trim();
+  if (volTrim && !isVolumeRedundantWithGlobalRange(volTrim, book.set_global_number, book.set_global_end)) {
+    return false;
+  }
+
+  const gn = Math.round(Number(book.set_global_number));
+  const endRaw = book.set_global_end != null ? Number(book.set_global_end) : Number.NaN;
+  const gnEnd = Number.isFinite(endRaw) && Math.round(endRaw) > gn ? Math.round(endRaw) : null;
+  const normTargetSub = normalizeCanonInput(subTrim) || subTrim;
+  const normTargetVol = volTrim ? normalizeCanonInput(volTrim) || volTrim : "";
+  const targetVolIdx = volTrim ? extractPartOrVolumeIndex(volTrim) : null;
+
+  if (Array.isArray(sameSetOrSubSiblings) && sameSetOrSubSiblings.length > 0) {
+    for (const s of sameSetOrSubSiblings) {
+      const sSubRaw = String(s.sub_series || "").trim();
+      if (!sSubRaw) continue;
+      const sSubNorm = normalizeCanonInput(sSubRaw) || sSubRaw;
+      if (sSubNorm !== normTargetSub) continue;
+
+      const sgnRaw = s.set_global_number != null ? Number(s.set_global_number) : Number.NaN;
+      const sgn = Number.isFinite(sgnRaw) && sgnRaw > 0 ? Math.round(sgnRaw) : null;
+      const sgnEndRaw = s.set_global_end != null ? Number(s.set_global_end) : Number.NaN;
+      const sgnEnd =
+        sgn != null && Number.isFinite(sgnEndRaw) && Math.round(sgnEndRaw) > sgn ? Math.round(sgnEndRaw) : null;
+      if (sgn !== null && (sgn !== gn || sgnEnd !== gnEnd)) {
+        return false;
+      }
+
+      const sVolRaw = String(s.volume || "").trim();
+      if (sVolRaw) {
+        if (!isVolumeRedundantWithGlobalRange(sVolRaw, gn, gnEnd)) {
+          return false;
+        }
+        const sVolIdx = extractPartOrVolumeIndex(sVolRaw);
+        const sVolNorm = normalizeCanonInput(sVolRaw) || sVolRaw;
+        if (targetVolIdx != null && sVolIdx != null && sVolIdx !== targetVolIdx) {
+          return false;
+        }
+        if (normTargetVol && sVolNorm !== normTargetVol && (targetVolIdx == null || sVolIdx == null)) {
+          return false;
+        }
+      }
+    }
+  }
+
+  return true;
+}
+
 function getBookTitleCandidates(book: Pick<DisplayFormatBookInput, "title" | "titles" | "titles_json">): string[] {
   const resolved = resolveBookTitles({
     title: book.title,
@@ -488,7 +576,7 @@ export function isSetGlobalNumberRedundantInAutoDisplay(
     }
   }
 
-  if (sub && !hasDistinctInternalVol && hasExplicitGlobalInSegment(sub)) {
+  if (showSub && sub && !hasDistinctInternalVol && hasExplicitGlobalInSegment(sub)) {
     return true;
   }
 
@@ -668,7 +756,9 @@ export function formatBookDisplayParts(
   const baseVolTrim = baseShowVol && book.volume ? String(book.volume).trim() : "";
 
   const titleCandidates = getBookTitleCandidates(book);
-  const showSub = Boolean(subTrim) && !titleCandidates.some((t) => isSubSeriesAlreadyInTitle(t, subTrim));
+  const hidePureVolumeSub = Boolean(subTrim) && isRedundantPureVolumeSubSeries(book, sameSetBooks);
+  const showSub =
+    Boolean(subTrim) && !hidePureVolumeSub && !titleCandidates.some((t) => isSubSeriesAlreadyInTitle(t, subTrim));
   const hideGlobalNum = isSetGlobalNumberRedundantInAutoDisplay(book, { showSub, showVol: baseShowVol });
 
   const setOverride = findSetDisplayOverride(layout, book.set_name);
@@ -779,7 +869,6 @@ export function formatBookDisplayParts(
   if (covDesktop && !isBareCoverageAlreadyInTitles(titleCandidates, covDesktop)) subtitleParts.push(covDesktop);
   if (book.edition && String(book.edition).trim()) subtitleParts.push(`מהדורה: ${String(book.edition).trim()}`);
   if (book.pub_year && String(book.pub_year).trim()) subtitleParts.push(`שנת הוצאה: ${String(book.pub_year).trim()}`);
-  if (book.format_size && String(book.format_size).trim()) subtitleParts.push(String(book.format_size).trim());
   if (book.thickness_mm != null && Number(book.thickness_mm) > 0) subtitleParts.push(`${book.thickness_mm} מ"מ`);
 
   return {

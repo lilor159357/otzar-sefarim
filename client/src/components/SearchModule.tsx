@@ -844,7 +844,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
       )}
 
       {/* Dual-zone Workspace: RTL Filter Sidebar + Results Table */}
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-4 items-stretch overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-3 items-stretch overflow-hidden">
         {sidebarOpen && (
           <SearchFilterSidebar
             isAdmin={isAdmin}

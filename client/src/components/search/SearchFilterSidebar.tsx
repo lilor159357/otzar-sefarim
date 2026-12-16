@@ -115,7 +115,7 @@ export const SearchFilterSidebar: React.FC<SearchFilterSidebarProps> = ({
       : null);
 
   return (
-    <aside className="w-full lg:w-[228px] xl:w-[248px] shrink-0 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3 xl:p-3.5 space-y-3 text-xs lg:h-full max-h-[40vh] lg:max-h-none overflow-y-auto">
+    <aside className="w-full lg:w-[200px] xl:w-[216px] shrink-0 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-2.5 xl:p-3 space-y-3 text-xs lg:h-full max-h-[40vh] lg:max-h-none overflow-y-auto">
       <div className="flex items-center justify-between border-b border-[var(--otzar-border-muted)] pb-2">
         <div className="flex items-center gap-1.5 font-bold text-sm text-[var(--otzar-text)]">
           <Filter className="w-4 h-4 text-[var(--otzar-accent)]" />
