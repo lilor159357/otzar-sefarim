@@ -793,6 +793,7 @@ export default function App() {
                 aiModel={String(settings.ai_model || "gemini-4-hydrogen")}
                 hasApiKey={Boolean(settings.ai_api_key || settings.has_api_key)}
                 volumeNotationRules={volumeNotationRules}
+                bookDisplayLayout={bookDisplayLayout}
                 recycleBinCount={health?.counts.recycleBin ?? 0}
                 onOpenBookByBarcode={(bc, edit) => void handleOpenBookByBarcode(bc, Boolean(edit))}
                 onReload={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}

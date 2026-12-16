@@ -3,7 +3,7 @@ import { Camera, CheckCircle2, Layers, Trash2, X } from "lucide-react";
 import type { AiQueueItem, BookRow, CabinetRow, UnifiedShelfRow, VolumeNotationRule } from "../types.ts";
 import { RecycleBinModal } from "./RecycleBinModal.tsx";
 import { SetPatternBuilderModal } from "./SetPatternBuilderModal.tsx";
-import type { CoverageVolumeSuggestion } from "../lib/torahUtils.ts";
+import type { BookDisplayLayoutConfig, CoverageVolumeSuggestion } from "../lib/torahUtils.ts";
 import { useStrings } from "../lib/stringsContext.tsx";
 import type { CatalogSubTab, MissingSetSummaryItem } from "./catalog/catalogTypes.ts";
 import { CatalogMissingSetsBanner } from "./catalog/CatalogMissingSetsBanner.tsx";
@@ -26,6 +26,7 @@ interface CatalogModuleProps {
   aiModel: string;
   hasApiKey: boolean;
   volumeNotationRules?: VolumeNotationRule[];
+  bookDisplayLayout?: BookDisplayLayoutConfig | null;
   recycleBinCount?: number;
   onOpenBookByBarcode?: (barcode: string, editMode?: boolean) => void;
   onReload: () => Promise<void>;
@@ -42,6 +43,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
   barcodePrefix,
   hasApiKey,
   volumeNotationRules,
+  bookDisplayLayout,
   recycleBinCount = 0,
   onOpenBookByBarcode,
   onReload,
@@ -454,6 +456,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
           onRefreshCabinetShelves={onRefreshCabinetShelves}
           selectedRevCab={review.selectedRevCab}
           volumeNotationRules={volumeNotationRules}
+          bookDisplayLayout={bookDisplayLayout}
           activeImageIndex={review.activeImageIndex}
           setActiveImageIndex={review.setActiveImageIndex}
           imgZoom={review.imgZoom}

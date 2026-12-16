@@ -95,6 +95,48 @@ describe("Systemic display deduplication & ingestion normalization", () => {
     assert.deepEqual(distinctParts.headerParts, ["מועד (חלק א׳)"]);
   });
 
+  it("prevents duplicate global/volume numbering for swallowed titles (#101189) and clean single-volume sub_series (אבי עזרי)", () => {
+    const swallowed101189 = {
+      title: "נשים, קדושה",
+      set_name: "אבי עזרי",
+      sub_series: "נשים, קדושה",
+      volume: "ב׳",
+      set_global_number: 2,
+      category: "רמב״ם",
+    };
+    const swallowedParts = bookDisplayLayout.formatBookDisplayParts(
+      swallowed101189,
+      [swallowed101189],
+      null,
+      { mode: "desktop" }
+    );
+    assert.deepEqual(swallowedParts.prefixParts, []);
+    assert.deepEqual(swallowedParts.headerParts, ["ב׳"]);
+
+    const cleanAviEzriVol1 = {
+      title: "אבי עזרי",
+      set_name: "אבי עזרי",
+      sub_series: "מדע, אהבה",
+      volume: "א׳",
+      set_global_number: 1,
+    };
+    const cleanAviEzriVol2 = {
+      title: "אבי עזרי",
+      set_name: "אבי עזרי",
+      sub_series: "נשים, קדושה",
+      volume: "ב׳",
+      set_global_number: 2,
+    };
+    const cleanParts = bookDisplayLayout.formatBookDisplayParts(
+      cleanAviEzriVol2,
+      [cleanAviEzriVol1, cleanAviEzriVol2],
+      null,
+      { mode: "desktop" }
+    );
+    assert.deepEqual(cleanParts.prefixParts, ["ב׳"]);
+    assert.deepEqual(cleanParts.headerParts, ["נשים, קדושה"]);
+  });
+
   it("splits trailing volume from sub_series and strips overlapping sub_series from title at ingestion", () => {
     const split1 = multiFieldNormalizers.splitTrailingVolumeFromSubSeries("זרעים חלק ג", "ג׳");
     assert.deepEqual(split1, { subSeries: "זרעים", volume: "חלק ג׳" });
@@ -222,6 +264,28 @@ describe("Systemic display deduplication & ingestion normalization", () => {
     const dblParts = mobileLayout.formatBookDisplayParts(sampleDoubleVol, [sampleDoubleVol], null, { mode: "mobile_list" });
     assert.deepEqual(dblParts.headerParts, ["זרעים חלק ג"]);
     assert.deepEqual(dblParts.prefixParts, []);
+
+    const mobileSwallowed = {
+      title: "נשים, קדושה",
+      set_name: "אבי עזרי",
+      sub_series: "נשים, קדושה",
+      volume: "ב׳",
+      set_global_number: 2,
+    };
+    const mobileSwallowedParts = mobileLayout.formatBookDisplayParts(mobileSwallowed, [mobileSwallowed], null, { mode: "mobile_list" });
+    assert.deepEqual(mobileSwallowedParts.prefixParts, []);
+    assert.deepEqual(mobileSwallowedParts.headerParts, ["ב׳"]);
+
+    const mobileCleanAviEzri = {
+      title: "אבי עזרי",
+      set_name: "אבי עזרי",
+      sub_series: "נשים, קדושה",
+      volume: "ב׳",
+      set_global_number: 2,
+    };
+    const mobileCleanParts = mobileLayout.formatBookDisplayParts(mobileCleanAviEzri, [mobileCleanAviEzri], null, { mode: "mobile_list" });
+    assert.deepEqual(mobileCleanParts.prefixParts, ["ב׳"]);
+    assert.deepEqual(mobileCleanParts.headerParts, ["נשים, קדושה"]);
 
     const mobileHits = mobileSearch.searchMobileBooks(
       [

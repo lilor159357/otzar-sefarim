@@ -70,7 +70,7 @@ export interface CsvPatchPreviewResult {
   rows: DiffBookPreview[];
 }
 
-export type PreviewSource = "csv" | "pending";
+export type PreviewSource = "csv" | "pending" | "local_scan";
 
 interface TriStateCheckboxProps {
   checked: boolean;
@@ -247,8 +247,9 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
           if (selectedCells[row.barcode]?.[colStat.key]) allActiveChecked++;
         }
         const rejectedSelectableCount = allActiveAvailable - allActiveChecked;
-        const defaultPending = allActiveChecked === 0 && rejectedSelectableCount > 0;
+        const defaultPending = previewSource !== "local_scan" && allActiveChecked === 0 && rejectedSelectableCount > 0;
         const willMarkPending =
+          previewSource !== "local_scan" &&
           rejectedSelectableCount > 0 &&
           (row.barcode in pendingRejectOverride ? Boolean(pendingRejectOverride[row.barcode]) : defaultPending);
         const isNoDiffRow = Boolean(row.zeroRemainingDiff || row.lockedOnlyDiff);
@@ -282,6 +283,7 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
     diffFilterText,
     diffFieldFilter,
     onlyWarningsFilter,
+    previewSource,
   ]);
 
   // Real-time live summary across ALL active columns in preview.rows
@@ -320,8 +322,9 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
         cells += rowApprovedCells;
       }
       const rejectedSelectable = rowAvailableCells - rowApprovedCells;
-      const defaultPending = rowApprovedCells === 0 && rejectedSelectable > 0;
+      const defaultPending = previewSource !== "local_scan" && rowApprovedCells === 0 && rejectedSelectable > 0;
       const markPending =
+        previewSource !== "local_scan" &&
         rejectedSelectable > 0 &&
         (row.barcode in pendingRejectOverride ? Boolean(pendingRejectOverride[row.barcode]) : defaultPending);
       if (markPending) {
@@ -329,7 +332,7 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
       }
     }
     return { books, zeroDiffApproved, cells, pendingBooks, warnings };
-  }, [preview, selectedCols, protectEmptyByCol, selectedCells, selectedZeroDiff, pendingRejectOverride]);
+  }, [preview, selectedCols, protectEmptyByCol, selectedCells, selectedZeroDiff, pendingRejectOverride, previewSource]);
 
   const filterableColumns = useMemo(
     () => preview.columns.filter((c) => !c.locked && c.changedRowsCount > 0),
@@ -342,7 +345,11 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs tabular-nums">
         <div className="p-2.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
           <div className="text-[var(--otzar-text-muted)]">
-            {previewSource === "pending" ? "ספרים ברשימת ההמתנה" : "שורות שנקראו"}
+            {previewSource === "pending"
+              ? "ספרים ברשימת ההמתנה"
+              : previewSource === "local_scan"
+              ? "ספרים שנסרקו במאגר"
+              : "שורות שנקראו"}
           </div>
           <div className="text-base font-bold">{preview.summary.totalCsvRows}</div>
         </div>
@@ -363,7 +370,9 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
           )}
         </div>
         <div className="p-2.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
-          <div className="text-[var(--otzar-text-muted)]">ללא שינוי</div>
+          <div className="text-[var(--otzar-text-muted)]">
+            {previewSource === "local_scan" ? "תקינים ללא שינוי" : "ללא שינוי"}
+          </div>
           <div className="text-base font-bold">{preview.summary.unchangedCount}</div>
         </div>
         <div className="p-2.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
@@ -750,7 +759,7 @@ export const CsvPatchDiffTable: React.FC<CsvPatchDiffTableProps> = ({
                               {row.bookTitle || "—"}
                             </div>
 
-                            {rejectedSelectableCount > 0 && (
+                            {previewSource !== "local_scan" && rejectedSelectableCount > 0 && (
                               <label className="flex items-start gap-1.5 pt-1 text-[11px] text-amber-800 dark:text-amber-300 cursor-pointer select-none">
                                 <input
                                   type="checkbox"

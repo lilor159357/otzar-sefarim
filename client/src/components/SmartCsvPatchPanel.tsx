@@ -9,6 +9,7 @@ import {
   Lock,
   RefreshCw,
   RotateCcw,
+  Search,
   Unlock,
   Upload,
 } from "lucide-react";
@@ -92,7 +93,14 @@ const AI_CLEANUP_PROMPT_TEMPLATE = [
   "4. בעמודת tags: הפרד תגיות בפסיק (,) ושמור על גרשיים תורניים תקינים (כגון ש\"ס, רמב\"ם, שו\"ת) בלי לחתוך מילים.",
   "5. בעמודת format_size השתמש רק באחד מהערכים: רגיל, גדול (פוליו), בינוני, קטן (כיס).",
   '6. אל תנחש מידע לא ודאי ואל תכתוב "לא צוין" או "לא ידוע" — אם ערך לא ידוע בוודאות, השאר את התא ריק או השאר את הערך המקורי.',
-  "7. החזר לי קובץ CSV תקני להורדה (UTF-8 עם BOM) שמכיל אך ורק את השורות שבהן ביצעת תיקון או השלמה בפועל.",
+  "7. עץ היררכיה של 4 רמות והפרדה נקייה בין title, set_name, sub_series ו-volume:",
+  '   - רמה 1 (שורש — title ו-set_name): אל תדרוס את title בשם החטיבה/תת-הסדרה! אם set_name מכיל את שם החיבור המלא (למשל "אבי עזרי") ו-title זהה ל-sub_series ("נשים, קדושה") — תקן את title ל-"אבי עזרי" והשאר את "נשים, קדושה" רק ב-sub_series.',
+  '   - אל תכפיל את sub_series או את volume בסוף עמודת title כשהם מופיעים בעמודות הייעודיות שלהם (למשל title="תורה שלמה - לך לך" עם sub_series="לך לך" ← תקן את title ל-"תורה שלמה").',
+  "   - רמה 2 (כרך כללי בסט — set_global_number): מספר רציף בסדרה בלבד (כגון ג׳ או טווח ד׳–ה׳), בלי לערבב עם כרך פנימי.",
+  '   - רמה 3 (חטיבה/ענף — sub_series): שם חטיבה או מסכת נקייה ללא אות כרך. אם השתרבבה סיומת כרך לתוך sub_series (למשל sub_series="זרעים חלק ג" ו-volume="ג׳") ← הפרד ל-sub_series="זרעים" ו-volume="חלק ג׳".',
+  '   - רמה 4 (כרך/חלק פנימי — volume): מלא "חלק א׳"/"חלק ב׳" רק כשאותה חטיבה (sub_series) עצמה מפוצלת לכמה כרכים, או כשאין sub_series.',
+  '8. אחידות שמות מחברים (כולל סוגריים): אם מחבר מופיע בעקביות בסט או בקובץ עם כינויו המוכר בסוגריים (למשל "הרב שלמה זלמן אוירבך (הגרש״ז)") — אחד מחברים חסרי סוגריים לאותו נוסח אחיד, אך אל תאחד כאשר מדובר בשני אישים שונים החולקים שם בסיס.',
+  "9. החזר לי קובץ CSV תקני להורדה (UTF-8 עם BOM) שמכיל אך ורק את השורות שבהן ביצעת תיקון או השלמה בפועל.",
 ].join("\n");
 
 export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
@@ -148,6 +156,8 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
   const [previewing, setPreviewing] = useState(false);
   const [preview, setPreview] = useState<CsvPatchPreviewResult | null>(null);
   const [previewSource, setPreviewSource] = useState<PreviewSource>("csv");
+  const [includeAuthorUnification, setIncludeAuthorUnification] = useState(false);
+  const [lastScanIncludeAuthors, setLastScanIncludeAuthors] = useState(false);
   const [pendingSummary, setPendingSummary] = useState<PendingProposalsSummary>({ count: 0, books: [] });
   const [selectedCols, setSelectedCols] = useState<Record<string, boolean>>({});
   const [protectEmptyByCol, setProtectEmptyByCol] = useState<Record<string, boolean>>({});
@@ -451,6 +461,37 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
     [allowOperationalFields, initPreviewSelectionState]
   );
 
+  const handleRunLocalScanPreview = useCallback(
+    async (includeAuthors: boolean = includeAuthorUnification) => {
+      setPreviewing(true);
+      setNotice(null);
+      try {
+        const res = await fetch("/api/maintenance/csv-patch/local-scan/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ includeAuthorUnification: includeAuthors }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "שגיאה בסריקת ליקויי היררכיה במאגר");
+        const scanResult = data as CsvPatchPreviewResult & { scannedBooksCount?: number };
+        setLastScanIncludeAuthors(includeAuthors);
+        initPreviewSelectionState(scanResult, "local_scan");
+        if (scanResult.rows.length === 0) {
+          setNotice({
+            kind: "ok",
+            text: `נסרקו ${Number(scanResult.scannedBooksCount ?? scanResult.summary.totalCsvRows ?? 0)} ספרים במאגר — לא נמצאו ליקויי היררכיה או כפילויות הדורשים תיקון.`,
+          });
+        }
+      } catch (err: any) {
+        setPreview(null);
+        setNotice({ kind: "err", text: err?.message || "שגיאה בסריקת ליקויי היררכיה במאגר" });
+      } finally {
+        setPreviewing(false);
+      }
+    },
+    [includeAuthorUnification, initPreviewSelectionState]
+  );
+
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -668,13 +709,16 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
         }
       }
       const rejectedCount = availableCount - approvedCols.length;
-      const defaultPending = approvedCols.length === 0 && rejectedCount > 0;
+      const defaultPending = previewSource !== "local_scan" && approvedCols.length === 0 && rejectedCount > 0;
       const markPending =
+        previewSource !== "local_scan" &&
         rejectedCount > 0 &&
         (row.barcode in pendingRejectOverride ? Boolean(pendingRejectOverride[row.barcode]) : defaultPending);
 
       selectedCellsByBarcode[row.barcode] = approvedCols;
-      pendingReviewByBarcode[row.barcode] = markPending;
+      if (previewSource !== "local_scan") {
+        pendingReviewByBarcode[row.barcode] = markPending;
+      }
       if (approvedCols.length > 0 || markPending) {
         hasAnyAction = true;
       }
@@ -686,18 +730,30 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
     setNotice(null);
     try {
       const endpoint =
-        previewSource === "pending" ? "/api/maintenance/csv-patch/pending/apply" : "/api/maintenance/csv-patch/apply";
+        previewSource === "pending"
+          ? "/api/maintenance/csv-patch/pending/apply"
+          : previewSource === "local_scan"
+          ? "/api/maintenance/csv-patch/local-scan/apply"
+          : "/api/maintenance/csv-patch/apply";
+      const payload =
+        previewSource === "local_scan"
+          ? {
+              includeAuthorUnification: lastScanIncludeAuthors,
+              selectedCellsByBarcode,
+              protectEmptyByColumn: protectEmptyByCol,
+            }
+          : {
+              ...(previewSource === "csv" ? { csvText } : {}),
+              selectedCellsByBarcode,
+              approvedZeroDiffBarcodes,
+              pendingReviewByBarcode,
+              protectEmptyByColumn: protectEmptyByCol,
+              allowOperationalFields,
+            };
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...(previewSource === "csv" ? { csvText } : {}),
-          selectedCellsByBarcode,
-          approvedZeroDiffBarcodes,
-          pendingReviewByBarcode,
-          protectEmptyByColumn: protectEmptyByCol,
-          allowOperationalFields,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "שגיאה בהחלת העדכונים");
@@ -1369,6 +1425,32 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
+              disabled={previewing}
+              onClick={() => void handleRunLocalScanPreview(includeAuthorUnification)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--otzar-accent)]/50 bg-[var(--otzar-surface-alt)] hover:bg-[var(--otzar-surface)] text-xs font-semibold text-[var(--otzar-accent)] cursor-pointer disabled:opacity-45"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>סרוק ליקויי היררכיה וכפילויות במאגר</span>
+            </button>
+
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeAuthorUnification}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setIncludeAuthorUnification(next);
+                  if (previewSource === "local_scan" && preview) {
+                    void handleRunLocalScanPreview(next);
+                  }
+                }}
+                className="accent-[var(--otzar-accent)]"
+              />
+              <span>כלול איחוד מחברים בסוגריים</span>
+            </label>
+
+            <button
+              type="button"
               disabled={previewing || pendingSummary.count === 0}
               onClick={() => void handleLoadPendingPreview(allowOperationalFields)}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
@@ -1468,6 +1550,26 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
         {/* DIFF PREVIEW WORKSPACE */}
         {preview && (
           <div className="space-y-3">
+            {previewSource === "local_scan" && (
+              <div className="p-2.5 rounded-lg border border-[var(--otzar-accent)]/35 bg-[var(--otzar-surface-alt)] text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[var(--otzar-text)]">
+                  <Search className="w-4 h-4 text-[var(--otzar-accent)] shrink-0" />
+                  <span>
+                    מציג תיקוני היררכיה וכפילויות שזוהו בסריקה מקומית במאגר — ללא שינוי סטטוס בדיקת ה-AI (
+                    <code dir="ltr" className="text-[11px]">ai_csv_status</code>
+                    ), עם גיבוי אוטומטי, אפשרות שחזור וסנכרון לענן.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreview(null)}
+                  className="text-[11px] underline text-[var(--otzar-text-muted)] hover:text-[var(--otzar-text)] cursor-pointer"
+                >
+                  סגור תוצאות סריקה
+                </button>
+              </div>
+            )}
+
             {previewSource === "pending" && (
               <div className="p-2.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50/80 dark:bg-amber-950/25 text-xs flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
@@ -1519,6 +1621,9 @@ export const SmartCsvPatchPanel: React.FC<SmartCsvPatchPanelProps> = ({
               }
               onApply={() => void handleApplyPatch()}
               applyButtonLabel={(booksCount, pendingCount, zeroDiffCount = 0) => {
+                if (previewSource === "local_scan") {
+                  return `החל תיקוני היררכיה נבחרים (${booksCount} ספרים)`;
+                }
                 if (booksCount === 0 && zeroDiffCount > 0 && pendingCount === 0) {
                   return `אשר וסמן כנבדק (${zeroDiffCount} ספרים עם 0 הבדלים)`;
                 }

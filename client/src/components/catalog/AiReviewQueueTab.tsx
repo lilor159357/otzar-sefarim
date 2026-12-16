@@ -1,5 +1,5 @@
 import React from "react";
-import { CheckCircle2, Sparkles, Wand2 } from "lucide-react";
+import { CheckCircle2, Eye, Sparkles, Wand2 } from "lucide-react";
 import { FORMAT_SIZE_OPTIONS, type AiQueueItem, type BookRow, type CabinetRow, type UnifiedShelfRow, type VolumeNotationRule } from "../../types.ts";
 import { resolveRelaySessionMeasuredTarget } from "../../../../shared/torah/measuredShelfStale.ts";
 import { MeasuredShelfWarningBanner } from "../MeasuredShelfWarningBanner.tsx";
@@ -10,10 +10,13 @@ import { CategoriesArrayInput } from "../CategoriesArrayInput.tsx";
 import type { PatternTargetField } from "../SetPatternBuilderModal.tsx";
 import {
   deriveTitleFromSetTemplate,
+  formatBookDisplayParts,
   formatHebrewGlobalRange,
   normalizeAuthorsList,
   normalizeCategoriesList,
+  normalizeTitlesList,
   parseGlobalNumberRangeInput,
+  type BookDisplayLayoutConfig,
 } from "../../lib/torahUtils.ts";
 import type { CatalogSubTab, RevExistingSetInfo, RevVolumeRow } from "./catalogTypes.ts";
 import { SetSyncFieldCheckbox } from "./SetSyncFieldCheckbox.tsx";
@@ -38,6 +41,7 @@ interface AiReviewQueueTabProps {
   onRefreshCabinetShelves?: () => Promise<void>;
   selectedRevCab?: CabinetRow;
   volumeNotationRules?: VolumeNotationRule[];
+  bookDisplayLayout?: BookDisplayLayoutConfig | null;
   activeImageIndex: number;
   setActiveImageIndex: React.Dispatch<React.SetStateAction<number>>;
   imgZoom: number;
@@ -146,6 +150,7 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
   onRefreshCabinetShelves,
   selectedRevCab,
   volumeNotationRules,
+  bookDisplayLayout,
   activeImageIndex,
   setActiveImageIndex,
   imgZoom,
@@ -240,6 +245,64 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
   onRejectReview,
 }) => {
   const showSync = Boolean(revSetName.trim());
+
+  const sameSetExistingBooks = React.useMemo(() => {
+    const sn = revSetName.trim();
+    if (!sn || !Array.isArray(books)) return undefined;
+    return books.filter((b) => String(b.set_name || "").trim() === sn);
+  }, [books, revSetName]);
+
+  const singleBookPreview = React.useMemo(() => {
+    if (!activeReviewItem || activeReviewItem.is_shelf_set) return null;
+    const effectiveTitles = normalizeTitlesList(
+      revTitles.length > 0 && revTitles[0].trim()
+        ? revTitles
+        : [revTitle.trim() || revSetName.trim()]
+    );
+    const effectiveTitle = effectiveTitles[0] || "";
+    if (!effectiveTitle) return null;
+    const parsedGn = revSetGlobalNumber.trim()
+      ? parseGlobalNumberRangeInput(revSetGlobalNumber)
+      : null;
+    const parts = formatBookDisplayParts(
+      {
+        title: effectiveTitle,
+        titles: effectiveTitles,
+        set_name: revSetName.trim(),
+        sub_series: revSubSeries.trim() || undefined,
+        volume: revVolume.trim(),
+        set_global_number: parsedGn ? parsedGn.start : null,
+        set_global_end: parsedGn ? parsedGn.end : null,
+        coverage_range: revCoverageRange.trim() || undefined,
+        category: revCategories[0] || "",
+        categories: revCategories,
+        edition: revEdition.trim(),
+        pub_year: revPubYear.trim(),
+        format_size: revFormatSize.trim(),
+        thickness_mm: revThicknessMm.trim() ? Number(revThicknessMm) : null,
+      },
+      sameSetExistingBooks,
+      bookDisplayLayout,
+      { mode: "desktop" }
+    );
+    return { effectiveTitle, extraTitles: effectiveTitles.slice(1), parts };
+  }, [
+    activeReviewItem,
+    revTitles,
+    revTitle,
+    revSetName,
+    revSubSeries,
+    revVolume,
+    revSetGlobalNumber,
+    revCoverageRange,
+    revCategories,
+    revEdition,
+    revPubYear,
+    revFormatSize,
+    revThicknessMm,
+    sameSetExistingBooks,
+    bookDisplayLayout,
+  ]);
 
   return (
     <div className="space-y-4">
@@ -701,6 +764,8 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
                     uncertainOrder={uncertainShelfOrder}
                     setUncertainOrder={setUncertainShelfOrder}
                     volumeNotationRules={volumeNotationRules}
+                    books={books}
+                    bookDisplayLayout={bookDisplayLayout}
                   />
                 )}
                 <div className="md:col-span-2">
@@ -857,6 +922,38 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
                       </button>
                     )}
                   </div>
+                </div>
+              )}
+
+              {singleBookPreview && (
+                <div className="p-2.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] space-y-1">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--otzar-text-muted)]">
+                    <Eye className="w-3.5 h-3.5 text-[var(--otzar-accent)] shrink-0" />
+                    <span>תצוגה סופית בחיפוש</span>
+                  </div>
+                  <div className="text-sm font-semibold leading-snug text-[var(--otzar-text)]">
+                    {singleBookPreview.parts.prefixParts.length > 0 ? (
+                      <span className="text-[var(--otzar-text-muted)] font-normal tabular-nums">
+                        {singleBookPreview.parts.prefixParts.join(" · ")} ·{" "}
+                      </span>
+                    ) : null}
+                    <span>{singleBookPreview.effectiveTitle}</span>
+                    {singleBookPreview.extraTitles.length > 0 && (
+                      <span className="text-[var(--otzar-text-muted)] font-normal">
+                        {" "}· {singleBookPreview.extraTitles.join(" · ")}
+                      </span>
+                    )}
+                    {singleBookPreview.parts.headerParts.length > 0 ? (
+                      <span className="text-[var(--otzar-text-muted)] font-normal">
+                        {" "}· {singleBookPreview.parts.headerParts.join(" · ")}
+                      </span>
+                    ) : null}
+                  </div>
+                  {singleBookPreview.parts.subtitleParts.length > 0 && (
+                    <div className="text-xs text-[var(--otzar-text-muted)] tabular-nums">
+                      {singleBookPreview.parts.subtitleParts.join(" · ")}
+                    </div>
+                  )}
                 </div>
               )}
 

@@ -34,6 +34,7 @@ import {
   writePendingProposalsMap,
   type PendingProposalsMap,
 } from "./csvPendingProposalsStore.ts";
+import { scanCatalogHierarchyAndAuthors } from "../maintenance/catalogHierarchyScanner.ts";
 
 export interface CsvColumnDef {
   key: string;
@@ -1124,6 +1125,7 @@ export interface ApplyCsvPatchOptions {
   pendingReviewByBarcode?: Record<string, boolean>;
   protectEmptyByColumn?: Record<string, boolean>;
   allowOperationalFields?: boolean;
+  preserveAiStatus?: boolean;
   onCatalogMutated?: () => void;
 }
 
@@ -1142,6 +1144,7 @@ export function applyPreviewWithSelections(
   appliedAt: string;
 } {
   const allowOperationalFields = Boolean(options.allowOperationalFields);
+  const preserveAiStatus = Boolean(options.preserveAiStatus);
   const usePerCell = options.selectedCellsByBarcode !== undefined;
 
   const selectedBarcodeSet = Array.isArray(options.selectedBarcodes)
@@ -1174,7 +1177,7 @@ export function applyPreviewWithSelections(
   interface PlannedBookAction {
     barcode: string;
     patchCols: Record<string, string>;
-    nextAiStatus: "checked" | "pending";
+    nextAiStatus: "checked" | "pending" | null;
     rejectedCellsForPending: Record<string, string>;
   }
 
@@ -1215,10 +1218,11 @@ export function applyPreviewWithSelections(
       }
     }
 
-    const wantPending = Boolean(pendingReviewByBarcode[row.barcode]) && Object.keys(rejectedCellsForPending).length > 0;
+    const wantPending = !preserveAiStatus && Boolean(pendingReviewByBarcode[row.barcode]) && Object.keys(rejectedCellsForPending).length > 0;
     const hasApproved = Object.keys(patchCols).length > 0;
     const isZeroDiffRow = Boolean(row.zeroRemainingDiff || row.lockedOnlyDiff || Object.keys(row.cells).length === 0);
     const approveZeroDiff =
+      !preserveAiStatus &&
       !hasApproved &&
       !wantPending &&
       isZeroDiffRow &&
@@ -1230,7 +1234,7 @@ export function applyPreviewWithSelections(
     plannedActions.push({
       barcode: row.barcode,
       patchCols,
-      nextAiStatus: wantPending ? "pending" : "checked",
+      nextAiStatus: preserveAiStatus ? null : wantPending ? "pending" : "checked",
       rejectedCellsForPending,
     });
   }
@@ -1269,7 +1273,14 @@ export function applyPreviewWithSelections(
 
       const p = item.patchCols;
       const hasFieldPatch = Object.keys(p).length > 0;
-      const nextCheckedAt = item.nextAiStatus === "checked" ? appliedAt : null;
+      const nextAiCsvStatus = preserveAiStatus
+        ? (existing.ai_csv_status != null ? String(existing.ai_csv_status) : null)
+        : item.nextAiStatus;
+      const nextCheckedAt = preserveAiStatus
+        ? (existing.ai_csv_checked_at != null ? String(existing.ai_csv_checked_at) : null)
+        : item.nextAiStatus === "checked"
+        ? appliedAt
+        : null;
 
       if (hasFieldPatch) {
         const nextTitlesArr = "title" in p
@@ -1393,17 +1404,17 @@ export function applyPreviewWithSelections(
           nextThickness,
           nextPages,
           norm,
-          item.nextAiStatus,
+          nextAiCsvStatus,
           nextCheckedAt,
           nextLocationUpdatedAt,
           appliedAt,
           item.barcode
         );
         updatedBooksWithFieldsCount++;
-      } else {
+      } else if (!preserveAiStatus) {
         db.run(
           `UPDATE books SET ai_csv_status = ?, ai_csv_checked_at = ?, updated_at = ? WHERE barcode = ?`,
-          item.nextAiStatus,
+          nextAiCsvStatus,
           nextCheckedAt,
           appliedAt,
           item.barcode
@@ -1413,14 +1424,16 @@ export function applyPreviewWithSelections(
         }
       }
 
-      if (item.nextAiStatus === "pending") {
-        nextPendingProposals[item.barcode] = {
-          savedAt: appliedAt,
-          cells: item.rejectedCellsForPending,
-        };
-        pendingMarkedCount++;
-      } else {
-        delete nextPendingProposals[item.barcode];
+      if (!preserveAiStatus) {
+        if (item.nextAiStatus === "pending") {
+          nextPendingProposals[item.barcode] = {
+            savedAt: appliedAt,
+            cells: item.rejectedCellsForPending,
+          };
+          pendingMarkedCount++;
+        } else {
+          delete nextPendingProposals[item.barcode];
+        }
       }
 
       if (existing.sync_id) {
@@ -1429,7 +1442,9 @@ export function applyPreviewWithSelections(
       updatedBarcodes.push(item.barcode);
     }
 
-    writePendingProposalsMap(db, nextPendingProposals);
+    if (!preserveAiStatus) {
+      writePendingProposalsMap(db, nextPendingProposals);
+    }
 
     const meta = {
       backupPath,
@@ -2078,6 +2093,49 @@ export function registerCsvPatchRoutes(
       res.json(result);
     } catch (err: any) {
       res.status(400).json({ error: err?.message || "שגיאה בסימון ספרים נקיים מחבילת הייצוא" });
+    }
+  });
+
+  app.post("/api/maintenance/csv-patch/local-scan/preview", requireAdmin, (req, res) => {
+    try {
+      const { includeAuthorUnification } = req.body || {};
+      const result = scanCatalogHierarchyAndAuthors(db, {
+        includeAuthorUnification: Boolean(includeAuthorUnification),
+      });
+      res.json(result);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || "שגיאה בסריקת ליקויי היררכיה במאגר" });
+    }
+  });
+
+  app.post("/api/maintenance/csv-patch/local-scan/apply", requireAdmin, (req, res) => {
+    try {
+      const {
+        includeAuthorUnification,
+        selectedBarcodes,
+        selectedColumns,
+        selectedCellsByBarcode,
+        protectEmptyByColumn,
+      } = req.body || {};
+      const scanPreview = scanCatalogHierarchyAndAuthors(db, {
+        includeAuthorUnification: Boolean(includeAuthorUnification),
+      });
+      const result = applyPreviewWithSelections(db, dataDir, scanPreview, {
+        selectedBarcodes: Array.isArray(selectedBarcodes) ? selectedBarcodes : undefined,
+        selectedColumns: Array.isArray(selectedColumns) ? selectedColumns : undefined,
+        selectedCellsByBarcode:
+          selectedCellsByBarcode && typeof selectedCellsByBarcode === "object" && !Array.isArray(selectedCellsByBarcode)
+            ? selectedCellsByBarcode
+            : undefined,
+        protectEmptyByColumn:
+          protectEmptyByColumn && typeof protectEmptyByColumn === "object" ? protectEmptyByColumn : undefined,
+        allowOperationalFields: false,
+        preserveAiStatus: true,
+        onCatalogMutated,
+      });
+      res.json(result);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || "שגיאה בהחלת תיקוני הסריקה המקומית" });
     }
   });
 

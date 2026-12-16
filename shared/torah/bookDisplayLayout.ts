@@ -341,13 +341,25 @@ export function isSubSeriesAlreadyInTitle(
   return false;
 }
 
-export function isSetGlobalNumberRedundantInAutoDisplay(book: DisplayFormatBookInput): boolean {
+export function isSetGlobalNumberRedundantInAutoDisplay(
+  book: DisplayFormatBookInput,
+  options?: {
+    showSub?: boolean;
+    showVol?: boolean;
+  }
+): boolean {
   const n = book.set_global_number != null ? Number(book.set_global_number) : Number.NaN;
   if (!Number.isFinite(n) || n <= 0) return true;
   const gn = Math.round(n);
+  const gnEnd = book.set_global_end != null ? Number(book.set_global_end) : Number.NaN;
+  const hasGlobalRange = Number.isFinite(gnEnd) && Math.round(gnEnd) > gn;
   const vol = String(book.volume || "").trim();
   const sub = String(book.sub_series || "").trim();
   const titleStr = String(book.title || "").trim();
+  const showSub =
+    options?.showSub !== undefined
+      ? options.showSub
+      : Boolean(sub) && !isSubSeriesAlreadyInTitle(titleStr, sub);
   const hebPlain = gn <= 999 ? numberToHebrewGematriya(gn) : String(gn);
   const hebPunct = gn <= 999 ? formatHebrewNumeralWithPunctuation(gn) : String(gn);
 
@@ -360,6 +372,17 @@ export function isSetGlobalNumberRedundantInAutoDisplay(book: DisplayFormatBookI
   const volIdx = vol ? extractPartOrVolumeIndex(vol) : null;
   const hasDistinctInternalVol =
     Boolean(vol) && (volIdx == null ? hasSelfExpressingVolumeNumber(vol) : volIdx !== gn);
+
+  // When sub_series was hidden because it matches/is embedded in title (e.g. #101189),
+  // do not treat raw sub_series as a visible branch: if the displayed volume carries the same
+  // global number (not a distinct internal division), hide the prefix to avoid "ב׳ · נשים, קדושה · ב׳".
+  const showVol =
+    options?.showVol !== undefined
+      ? options.showVol
+      : Boolean(vol) && !isVolumeAlreadyInTitle(titleStr, vol) && !isVolumeAlreadyInTitle(sub, vol);
+  if (!showSub && showVol && vol && !hasDistinctInternalVol && !hasGlobalRange && hasSelfExpressingVolumeNumber(vol)) {
+    return true;
+  }
 
   const hasExplicitGlobalInSegment = (rawText: string): boolean => {
     const candidates = [rawText];
@@ -476,6 +499,62 @@ function resolveRuleFieldGroup(
   return out;
 }
 
+function isSingleSubSeriesVolumeRedundantWithGlobalPrefix(
+  book: DisplayFormatBookInput,
+  sameSetBooks: Array<{
+    sub_series?: string;
+    volume?: string;
+    coverage_range?: string;
+    title?: string;
+    set_global_number?: number | null;
+    set_global_end?: number | null;
+  }> | undefined,
+  showSub: boolean,
+  volTrim: string,
+  hideGlobalNum: boolean
+): boolean {
+  if (!showSub || !volTrim || hideGlobalNum) return false;
+  const n = book.set_global_number != null ? Number(book.set_global_number) : Number.NaN;
+  if (!Number.isFinite(n) || n <= 0) return false;
+  const gn = Math.round(n);
+  if (book.set_global_end != null && Number(book.set_global_end) > gn) return false;
+  if (String(book.coverage_range || "").trim()) return false;
+
+  const volIdx = extractPartOrVolumeIndex(volTrim);
+  if (volIdx == null || volIdx !== gn) return false;
+
+  const normVol = volTrim.replace(/["״]/g, '"').replace(/['׳]/g, "'").trim();
+  if (/^(?:[א-ת]{1,2}'?|\d{1,3})\s*[-–—,/]\s*(?:[א-ת]{1,2}'?|\d{1,3})/.test(normVol)) {
+    return false;
+  }
+
+  const normTargetSub = normalizeCanonInput(String(book.sub_series || "")) || String(book.sub_series || "").trim();
+  if (Array.isArray(sameSetBooks) && sameSetBooks.length > 0) {
+    const distinctVolIndices = new Set<number>();
+    const distinctVolLabels = new Set<string>();
+    const distinctGlobalNums = new Set<number>();
+    for (const s of sameSetBooks) {
+      const sSub = normalizeCanonInput(String(s.sub_series || "")) || String(s.sub_series || "").trim();
+      if (sSub !== normTargetSub) continue;
+      if (String(s.coverage_range || "").trim()) return false;
+      const sv = String(s.volume || "").trim();
+      if (sv) {
+        distinctVolLabels.add(normalizeCanonInput(sv) || sv);
+        const si = extractPartOrVolumeIndex(sv);
+        if (si != null) distinctVolIndices.add(si);
+      }
+      const sgn = s.set_global_number != null ? Number(s.set_global_number) : Number.NaN;
+      if (Number.isFinite(sgn) && sgn > 0) distinctGlobalNums.add(Math.round(sgn));
+    }
+    if (distinctVolIndices.size > 1 || distinctVolLabels.size > 1 || distinctGlobalNums.size > 1) {
+      return false;
+    }
+    return true;
+  }
+
+  return !/^(?:חלק|ח["'״׳])/.test(normVol);
+}
+
 export function formatBookDisplayParts(
   book: DisplayFormatBookInput,
   sameSetBooks?: Array<{
@@ -491,17 +570,31 @@ export function formatBookDisplayParts(
 ): FormattedBookDisplayParts {
   const mode = options?.mode || "desktop";
   const subTrim = String(book.sub_series || "").trim();
-  const showVol =
+  const baseShowVol =
     Boolean(book.volume) &&
     !shouldSuppressSingleVolumeLabel(book, sameSetBooks) &&
     !isVolumeAlreadyInTitle(book.title, book.volume) &&
     !isVolumeAlreadyInTitle(subTrim, book.volume);
-  const volTrim = showVol && book.volume ? String(book.volume).trim() : "";
+  const baseVolTrim = baseShowVol && book.volume ? String(book.volume).trim() : "";
 
   const showSub = Boolean(subTrim) && !isSubSeriesAlreadyInTitle(book.title, subTrim);
-  const hideGlobalNum = isSetGlobalNumberRedundantInAutoDisplay(book);
+  const hideGlobalNum = isSetGlobalNumberRedundantInAutoDisplay(book, { showSub, showVol: baseShowVol });
 
   const setOverride = findSetDisplayOverride(layout, book.set_name);
+  const activeCustomRule = setOverride || (layout?.global?.customized ? layout.global : null);
+  const globalShownInHeadline =
+    !hideGlobalNum &&
+    (activeCustomRule
+      ? (activeCustomRule.prefixFields || []).includes("set_global_number") ||
+        (activeCustomRule.headerFields || []).includes("set_global_number")
+      : true);
+
+  const suppressRedundantSubVol =
+    globalShownInHeadline &&
+    isSingleSubSeriesVolumeRedundantWithGlobalPrefix(book, sameSetBooks, showSub, baseVolTrim, hideGlobalNum);
+  const showVol = baseShowVol && !suppressRedundantSubVol;
+  const volTrim = showVol ? baseVolTrim : "";
+
   if (setOverride) {
     const numberFormat = sanitizeGlobalNumberFormat(setOverride.globalNumberFormat);
     const sharedOpts = {

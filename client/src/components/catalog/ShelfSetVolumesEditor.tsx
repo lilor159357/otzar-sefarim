@@ -8,17 +8,21 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import type { VolumeNotationRule } from "../../types.ts";
+import type { BookRow, VolumeNotationRule } from "../../types.ts";
 import {
   compareSetBooks,
+  formatBookDisplayParts,
   formatHebrewGlobalRange,
   parseGlobalNumberRangeInput,
   suggestNextVolume,
+  type BookDisplayLayoutConfig,
 } from "../../lib/torahUtils.ts";
 import { useStrings } from "../../lib/stringsContext.tsx";
 import {
   ensureRowScanOrder,
   isShelfSetRowTitleRedundant,
+  normalizeShelfSetVolumeRow,
+  resolveShelfSetBookTitle,
   reverseShelfSetRows,
   sortRowsByScanOrder,
 } from "../../../../shared/torah/shelfSetRows.ts";
@@ -35,6 +39,8 @@ interface ShelfSetVolumesEditorProps {
   uncertainOrder?: boolean;
   setUncertainOrder?: React.Dispatch<React.SetStateAction<boolean>>;
   volumeNotationRules?: VolumeNotationRule[];
+  books?: BookRow[];
+  bookDisplayLayout?: BookDisplayLayoutConfig | null;
 }
 
 const SHELF_ROW_GRID_COLS =
@@ -116,12 +122,66 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
   uncertainOrder: controlledUncertainOrder,
   setUncertainOrder: controlledSetUncertainOrder,
   volumeNotationRules,
+  books,
+  bookDisplayLayout,
 }) => {
   const { t } = useStrings();
   const [localUncertainOrder, setLocalUncertainOrder] = React.useState(false);
   const uncertainOrder = controlledUncertainOrder ?? localUncertainOrder;
   const setUncertainOrder = controlledSetUncertainOrder ?? setLocalUncertainOrder;
   const [expandedOverrides, setExpandedOverrides] = React.useState<Record<number, boolean | undefined>>({});
+
+  const effectiveBaseTitle = revTitle.trim() || revSetName.trim();
+
+  const existingSetSiblings = React.useMemo(() => {
+    const sn = revSetName.trim();
+    if (!sn || !Array.isArray(books)) return [];
+    return books.filter((b) => String(b.set_name || "").trim() === sn);
+  }, [books, revSetName]);
+
+  const draftPreviewEntries = React.useMemo(() => {
+    const sn = revSetName.trim();
+    return revVolumes.map((row) => {
+      const sanitized = normalizeShelfSetVolumeRow(row, {
+        setName: sn,
+        baseTitle: effectiveBaseTitle,
+      });
+      const rowSubSeries = String(sanitized.sub_series || revSubSeries || "").trim();
+      const resolvedTitle = resolveShelfSetBookTitle({
+        rowTitle: sanitized.title,
+        setName: sn,
+        baseTitle: effectiveBaseTitle,
+        subSeries: rowSubSeries,
+        volume: sanitized.volume,
+        setGlobalNumber: sanitized.set_global_number,
+        coverageRange: sanitized.coverage_range,
+        notes: sanitized.notes,
+      });
+      return {
+        title: resolvedTitle,
+        set_name: sn,
+        sub_series: rowSubSeries || undefined,
+        volume: sanitized.volume || "",
+        set_global_number: sanitized.set_global_number ?? null,
+        set_global_end: sanitized.set_global_end ?? null,
+        coverage_range: sanitized.coverage_range || undefined,
+      };
+    });
+  }, [revVolumes, revSetName, revSubSeries, effectiveBaseTitle]);
+
+  const sameSetDraft = React.useMemo(
+    () => [...existingSetSiblings, ...draftPreviewEntries],
+    [existingSetSiblings, draftPreviewEntries]
+  );
+
+  const rowPreviews = React.useMemo(
+    () =>
+      draftPreviewEntries.map((entry) => ({
+        title: entry.title,
+        parts: formatBookDisplayParts(entry, sameSetDraft, bookDisplayLayout, { mode: "desktop" }),
+      })),
+    [draftPreviewEntries, sameSetDraft, bookDisplayLayout]
+  );
 
   React.useEffect(() => {
     setExpandedOverrides({});
@@ -306,6 +366,19 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
             {revVolumes.map((row, idx) => {
               const expanded = isRowExpanded(row, idx);
               const hasDetails = rowHasExtraDetails(row);
+              const preview = rowPreviews[idx];
+              const previewHeadline = preview?.title
+                ? [
+                    preview.parts.prefixParts.length > 0 ? preview.parts.prefixParts.join(" · ") : "",
+                    preview.title,
+                    preview.parts.headerParts.length > 0 ? preview.parts.headerParts.join(" · ") : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                : "";
+              const previewSub = preview?.parts.subtitleParts.length
+                ? preview.parts.subtitleParts.join(" · ")
+                : "";
               return (
                 <div
                   key={idx}
@@ -421,6 +494,17 @@ export const ShelfSetVolumesEditor: React.FC<ShelfSetVolumesEditorProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {previewHeadline && (
+                    <div
+                      className="mt-1 px-1 text-[11px] text-[var(--otzar-text-muted)] truncate flex items-center gap-1"
+                      title={previewSub ? `${previewHeadline} · ${previewSub}` : previewHeadline}
+                    >
+                      <span className="shrink-0 opacity-75">תצוגה סופית בחיפוש:</span>
+                      <span className="font-medium text-[var(--otzar-text)] truncate">{previewHeadline}</span>
+                      {previewSub && <span className="shrink-0 opacity-80">· {previewSub}</span>}
+                    </div>
+                  )}
 
                   {expanded && (
                     <div className="grid grid-cols-12 gap-1.5 items-center pt-1.5 mt-1.5 border-t border-dashed border-[var(--otzar-border-muted)]">
