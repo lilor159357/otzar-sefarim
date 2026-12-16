@@ -1,8 +1,11 @@
 import {
   escapeRegExpCanon,
   extractVolumeNumberIndex,
+  getHebrewOrdinalWordsForNumber,
   normalizeCanonInput,
+  numberToHebrewGematriya,
   parseGlobalNumberRangeInput,
+  parseHebrewOrdinalWord,
   torahSubSeriesRank,
 } from "./gematriaAndCanon.ts";
 import {
@@ -813,15 +816,19 @@ function isSymbolicVolumeMarker(vol: string): boolean {
 
 function hasExplicitVolumeNumberSuffix(vol: string): boolean {
   if (extractVolumeNumberIndex(vol, null) != null) return true;
-  const stripped = vol.replace(/^(חלק|כרך|ספר|מסכת|ח['"״׳]|כ['"״׳])\s*/i, "").trim();
-  if (/(?:חלק|כרך|ספר)\s*([א-ת]{1,2}|\d+)['"״׳]?\s*$/.test(stripped)) return true;
+  const stripped = vol.replace(/^(חלק|כרך|ספר|מסכת|שער|פרק|מחברת|מהדורה|ח['"״׳]|כ['"״׳])\s*/i, "").trim();
+  if (/(?:חלק|כרך|ספר|שער|פרק|מחברת)\s*([א-ת]{1,2}|\d+)['"״׳]?\s*$/.test(stripped)) return true;
   if (/\d$/.test(stripped.trimEnd())) return true;
   return false;
 }
 
+const UNIT_KEYWORD_PATTERN = "(?:חלק|כרך|ספר|שער|פרק|מחברת)";
+const VOLUME_UNIT_PREFIX_TEST_RE = /^(?:חלק|כרך|ספר|שער|פרק|מחברת|מהדורה|ח["'״׳]|כ["'״׳])\s+/i;
 const sepEndReCache = new Map<string, RegExp | null>();
 const kwNormEndReCache = new Map<string, RegExp | null>();
 const sepBareEndReCache = new Map<string, RegExp | null>();
+const ordinalUnitEndReCache = new Map<number, RegExp | null>();
+const numeralUnitEndReCache = new Map<number, RegExp | null>();
 
 export function isVolumeAlreadyInTitle(title: string | undefined | null, volume: string | undefined | null): boolean {
   const rawTitle = String(title || "").trim().replace(/["״]/g, '"').replace(/['׳]/g, "'");
@@ -831,23 +838,29 @@ export function isVolumeAlreadyInTitle(title: string | undefined | null, volume:
   const normVol = normalizeCanonInput(rawVol);
   if (!normTitle || !normVol) return false;
   if (normTitle === normVol) return true;
-  let sepEndRe = sepEndReCache.get(rawVol);
-  if (sepEndRe === undefined) {
-    try {
-      sepEndRe = new RegExp("(?:[\\-–—·/(]|^|(?:^|\\s)(?:חלק|כרך|ספר|פרק)\\s+)\\s*" + escapeRegExpCanon(rawVol) + "\\)?\\s*$");
-    } catch {
-      sepEndRe = null;
-    }
-    if (sepEndReCache.size >= 2048) sepEndReCache.clear();
-    sepEndReCache.set(rawVol, sepEndRe);
-  }
-  if (sepEndRe && sepEndRe.test(rawTitle)) return true;
 
-  // Match keyword + quote-stripped numeral token (e.g. "זרעים חלק ג" vs "ג׳", or "מסכת אבות פרק ד" vs "ד׳")
+  // Bare ordinal words (without unit prefix) must never match standalone phrases like "בית שני", "ראשון לציון", or "תורה שלמה - שמיני"
+  const isBareOrdinalVol = !VOLUME_UNIT_PREFIX_TEST_RE.test(rawVol) && parseHebrewOrdinalWord(normVol) != null;
+
+  if (!isBareOrdinalVol) {
+    let sepEndRe = sepEndReCache.get(rawVol);
+    if (sepEndRe === undefined) {
+      try {
+        sepEndRe = new RegExp("(?:[\\-–—·/(]|^|(?:^|\\s)" + UNIT_KEYWORD_PATTERN + "\\s+)\\s*" + escapeRegExpCanon(rawVol) + "\\)?\\s*$");
+      } catch {
+        sepEndRe = null;
+      }
+      if (sepEndReCache.size >= 2048) sepEndReCache.clear();
+      sepEndReCache.set(rawVol, sepEndRe);
+    }
+    if (sepEndRe && sepEndRe.test(rawTitle)) return true;
+  }
+
+  // Match keyword + quote-stripped numeral/ordinal token (e.g. "זרעים חלק ג" vs "ג׳", "חלק שני" vs "שני")
   let kwNormEndRe = kwNormEndReCache.get(normVol);
   if (kwNormEndRe === undefined) {
     try {
-      kwNormEndRe = new RegExp("(?:^|\\s)(?:חלק|כרך|ספר|פרק)\\s+" + escapeRegExpCanon(normVol) + "$");
+      kwNormEndRe = new RegExp("(?:^|[\\s\\-–—·/(])" + UNIT_KEYWORD_PATTERN + "\\s+" + escapeRegExpCanon(normVol) + "\\)?\\s*$");
     } catch {
       kwNormEndRe = null;
     }
@@ -855,6 +868,61 @@ export function isVolumeAlreadyInTitle(title: string | undefined | null, volume:
     kwNormEndReCache.set(normVol, kwNormEndRe);
   }
   if (kwNormEndRe && kwNormEndRe.test(normTitle)) return true;
+
+  // Cross-match equivalent numeric & Hebrew ordinal representations only when preceded by an explicit unit keyword
+  // (e.g. "שו״ת יביע אומר חלק שני" matches "חלק ב׳"/"ב׳"/"2"; "שו״ת מנחת אשר חלק א׳" matches "חלק ראשון")
+  const volIdx = extractVolumeNumberIndex(rawVol, null);
+  if (volIdx != null && volIdx > 0) {
+    if (volIdx <= 10) {
+      let ordRe = ordinalUnitEndReCache.get(volIdx);
+      if (ordRe === undefined) {
+        const ordWords = getHebrewOrdinalWordsForNumber(volIdx);
+        if (ordWords.length > 0) {
+          try {
+            ordRe = new RegExp(
+              "(?:^|[\\s\\-–—·/(])" +
+                UNIT_KEYWORD_PATTERN +
+                "\\s+(?:" +
+                ordWords.map((w) => escapeRegExpCanon(w)).join("|") +
+                ")\\)?\\s*$"
+            );
+          } catch {
+            ordRe = null;
+          }
+        } else {
+          ordRe = null;
+        }
+        ordinalUnitEndReCache.set(volIdx, ordRe);
+      }
+      if (ordRe && ordRe.test(normTitle)) return true;
+    }
+
+    if (volIdx <= 200) {
+      let numUnitRe = numeralUnitEndReCache.get(volIdx);
+      if (numUnitRe === undefined) {
+        const hebPlain = numberToHebrewGematriya(volIdx);
+        const tokens = [String(volIdx), hebPlain].filter(Boolean).map((t) => escapeRegExpCanon(t));
+        try {
+          numUnitRe = new RegExp(
+            "(?:^|[\\s\\-–—·/(])" +
+              UNIT_KEYWORD_PATTERN +
+              "\\s+(?:" +
+              tokens.join("|") +
+              ")\\)?\\s*$"
+          );
+        } catch {
+          numUnitRe = null;
+        }
+        if (numeralUnitEndReCache.size >= 512) numeralUnitEndReCache.clear();
+        numeralUnitEndReCache.set(volIdx, numUnitRe);
+      }
+      if (numUnitRe && numUnitRe.test(normTitle)) return true;
+    }
+  }
+
+  if (isBareOrdinalVol) {
+    return false;
+  }
 
   // Match explicit punctuation separator followed by bare token + optional geresh/gershayim
   let sepBareEndRe = sepBareEndReCache.get(normVol);

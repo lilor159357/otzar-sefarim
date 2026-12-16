@@ -7,6 +7,8 @@ import * as bookDisplayLayout from "../shared/torah/bookDisplayLayout.ts";
 import * as multiFieldNormalizers from "../shared/torah/multiFieldNormalizers.ts";
 import * as coverageInference from "../shared/torah/coverageInference.ts";
 import * as shelfSetRows from "../shared/torah/shelfSetRows.ts";
+import * as gematriaAndCanon from "../shared/torah/gematriaAndCanon.ts";
+import * as setSorting from "../shared/torah/setSorting.ts";
 import { searchBooksOffline } from "../server/search/torahSearch.ts";
 
 describe("Systemic display deduplication & ingestion normalization", () => {
@@ -316,5 +318,148 @@ describe("Systemic display deduplication & ingestion normalization", () => {
       "לך לך"
     );
     assert.equal(mobileHits.length, 1);
+
+    // Mobile ordinal word parity (שו״ת מנחת אשר & false-positive guards)
+    assert.equal(mobileVol.extractVolumeNumberIndex("חלק ראשון"), 1);
+    assert.equal(mobileVol.extractVolumeNumberIndex("חלק שני"), 2);
+    assert.equal(mobileVol.extractVolumeNumberIndex("חלק שמיני"), 8);
+    assert.equal(mobileVol.extractVolumeNumberIndex("תורה שלמה - שמיני"), null);
+    assert.equal(mobileVol.extractVolumeNumberIndex("ראשון לציון"), null);
+    assert.equal(mobileVol.extractVolumeNumberIndex("בית שני"), null);
+    assert.equal(mobileVol.isVolumeAlreadyInTitle("שו״ת יביע אומר חלק שני", "חלק ב׳"), true);
+    assert.equal(mobileVol.isVolumeAlreadyInTitle("בית שני", "שני"), false);
+    assert.equal(mobileVol.isVolumeAlreadyInTitle("תורה שלמה - שמיני", "חלק ח׳"), false);
+
+    const minchatMobile = [
+      { title: "שו״ת מנחת אשר", set_name: "שו״ת מנחת אשר", sub_series: "", volume: "חלק ראשון", set_global_number: 1 },
+      { title: "שו״ת מנחת אשר", set_name: "שו״ת מנחת אשר", sub_series: "", volume: "חלק שני", set_global_number: 2 },
+      { title: "שו״ת מנחת אשר", set_name: "שו״ת מנחת אשר", sub_series: "", volume: "חלק שלישי", set_global_number: 3 },
+    ];
+    for (const b of minchatMobile) {
+      const mParts = mobileLayout.formatBookDisplayParts(b, minchatMobile, null, { mode: "mobile_list" });
+      assert.deepEqual(mParts.prefixParts, []);
+      assert.deepEqual(mParts.headerParts, [b.volume]);
+    }
+  });
+
+  it("parses, sorts, deduplicates, and guards Hebrew ordinal volume words (ראשון..עשירי / ראשונה..עשירית)", () => {
+    // 1. Direct ordinal parsing across masculine, feminine, and full/defective spellings
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("חלק ראשון"), 1);
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("כרך שני"), 2);
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("חלק שניה"), 2);
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("חלק שנייה"), 2);
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("שלישי"), 3);
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("פרק שלישי"), 3);
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("מחברת רביעית"), 4);
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("חלק חמישי"), 5);
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("חלק ששי"), 6);
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("חלק שישית"), 6);
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("שביעי"), 7);
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("חלק שמיני"), 8);
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("שער תשיעית"), 9);
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("מהדורה עשירית"), 10);
+
+    // 2. False-positive protection on multi-word titles and canonical Parasha names
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("תורה שלמה - שמיני"), null);
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("שמיני"), null);
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("ראשון לציון"), null);
+    assert.equal(gematriaAndCanon.extractVolumeNumberIndex("בית שני"), null);
+
+    // 3. Natural sorting ranks ordinals 1..10 in true numerical order (NOT Gematriya 360/557/740)
+    const unsortedVols = [
+      "חלק שמיני",
+      "חלק שלישי",
+      "חלק עשירי",
+      "חלק שני",
+      "חלק ששי",
+      "חלק ראשון",
+    ];
+    assert.deepEqual(
+      [...unsortedVols].sort(gematriaAndCanon.torahNaturalVolumeSort),
+      ["חלק ראשון", "חלק שני", "חלק שלישי", "חלק ששי", "חלק שמיני", "חלק עשירי"]
+    );
+    const ordinalBooks = [
+      { barcode: "3", title: "שו״ת מנחת אשר", volume: "חלק שלישי" },
+      { barcode: "1", title: "שו״ת מנחת אשר", volume: "חלק ראשון" },
+      { barcode: "2", title: "שו״ת מנחת אשר", volume: "חלק שני" },
+      { barcode: "8", title: "שו״ת מנחת אשר", volume: "חלק שמיני" },
+    ];
+    assert.deepEqual(
+      [...ordinalBooks].sort(setSorting.compareSetBooks).map((b) => b.barcode),
+      ["1", "2", "3", "8"]
+    );
+    // Bare "שמיני" keeps Chumash order (after צו, before תזריע), not rank 8
+    assert.deepEqual(
+      ["תזריע", "שמיני", "צו"].sort(gematriaAndCanon.torahNaturalVolumeSort),
+      ["צו", "שמיני", "תזריע"]
+    );
+
+    // 4. Display deduplication on שו״ת מנחת אשר ("חלק ראשון".."חלק שלישי" with set_global_number 1..3)
+    const minchatAsher = [
+      { title: "שו״ת מנחת אשר", set_name: "שו״ת מנחת אשר", sub_series: "", volume: "חלק ראשון", set_global_number: 1 },
+      { title: "שו״ת מנחת אשר", set_name: "שו״ת מנחת אשר", sub_series: "", volume: "חלק שני", set_global_number: 2 },
+      { title: "שו״ת מנחת אשר", set_name: "שו״ת מנחת אשר", sub_series: "", volume: "חלק שלישי", set_global_number: 3 },
+    ];
+    for (const book of minchatAsher) {
+      const parts = bookDisplayLayout.formatBookDisplayParts(book, minchatAsher, null, { mode: "desktop" });
+      assert.deepEqual(parts.prefixParts, []);
+      assert.deepEqual(parts.headerParts, [book.volume]);
+    }
+    const minchatRedundantSub = {
+      title: "שו״ת מנחת אשר",
+      set_name: "שו״ת מנחת אשר",
+      sub_series: "שו״ת מנחת אשר",
+      volume: "חלק שני",
+      set_global_number: 2,
+    };
+    const minchatSubParts = bookDisplayLayout.formatBookDisplayParts(minchatRedundantSub, [minchatRedundantSub], null, { mode: "desktop" });
+    assert.deepEqual(minchatSubParts.prefixParts, []);
+    assert.deepEqual(minchatSubParts.headerParts, ["חלק שני"]);
+
+    // 5. isVolumeAlreadyInTitle positive unit+ordinal cross-matching & false-positive safety
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("שו״ת יביע אומר חלק שני", "חלק שני"), true);
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("שו״ת יביע אומר חלק שני", "חלק ב׳"), true);
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("שו״ת יביע אומר חלק שני", "ב׳"), true);
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("שו״ת יביע אומר חלק שני", "2"), true);
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("שו״ת מנחת אשר - חלק א׳", "חלק ראשון"), true);
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("חובות הלבבות (שער שני)", "ב׳"), true);
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("ספר היצירה - פרק שלישי", "ג׳"), true);
+
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("בית שני", "שני"), false);
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("בית שני", "ב׳"), false);
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("בית שני", "חלק ב׳"), false);
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("ראשון לציון", "ראשון"), false);
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("ראשון לציון", "א׳"), false);
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("ספר ראשון לציון", "א׳"), false);
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("תורה שלמה - שמיני", "שמיני"), false);
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("תורה שלמה - שמיני", "ח׳"), false);
+    assert.equal(coverageInference.isVolumeAlreadyInTitle("תורה שלמה - שמיני", "חלק ח׳"), false);
+
+    // 6. Display guard for "תורה שלמה - שמיני" (כ״ח / ח׳) and "בית שני"
+    const torahShelemaShemini = {
+      title: "תורה שלמה - שמיני",
+      set_name: "תורה שלמה",
+      sub_series: "שמיני",
+      volume: "",
+      set_global_number: 28,
+    };
+    const tssParts = bookDisplayLayout.formatBookDisplayParts(torahShelemaShemini, [torahShelemaShemini], null, { mode: "desktop" });
+    assert.deepEqual(tssParts.prefixParts, ["כ״ח"]);
+    assert.deepEqual(tssParts.headerParts, []);
+
+    const torahShelemaGn8 = { ...torahShelemaShemini, set_global_number: 8 };
+    const tssParts8 = bookDisplayLayout.formatBookDisplayParts(torahShelemaGn8, [torahShelemaGn8], null, { mode: "desktop" });
+    assert.deepEqual(tssParts8.prefixParts, ["ח׳"]);
+
+    const bayitSheni = {
+      title: "בית שני",
+      set_name: "בית שני",
+      sub_series: "",
+      volume: "ב׳",
+      set_global_number: 2,
+    };
+    const bayitParts = bookDisplayLayout.formatBookDisplayParts(bayitSheni, [bayitSheni], null, { mode: "desktop" });
+    assert.deepEqual(bayitParts.prefixParts, []);
+    assert.deepEqual(bayitParts.headerParts, ["ב׳"]);
   });
 });

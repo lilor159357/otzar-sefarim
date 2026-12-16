@@ -257,6 +257,83 @@ export function parseRomanNumeral(raw: string): number {
   return total > 0 && total <= 100 ? total : 0;
 }
 
+export const HEBREW_ORDINAL_WORDS: Record<string, number> = {
+  ראשון: 1,
+  ראשונה: 1,
+  הראשון: 1,
+  הראשונה: 1,
+  שני: 2,
+  שניה: 2,
+  שנייה: 2,
+  השני: 2,
+  השניה: 2,
+  השנייה: 2,
+  שלישי: 3,
+  שלישית: 3,
+  השלישי: 3,
+  השלישית: 3,
+  רביעי: 4,
+  רביעית: 4,
+  הרביעי: 4,
+  הרביעית: 4,
+  חמישי: 5,
+  חמשי: 5,
+  חמישית: 5,
+  חמשית: 5,
+  החמישי: 5,
+  החמשי: 5,
+  החמישית: 5,
+  החמשית: 5,
+  שישי: 6,
+  ששי: 6,
+  שישית: 6,
+  ששית: 6,
+  השישי: 6,
+  הששי: 6,
+  השישית: 6,
+  הששית: 6,
+  שביעי: 7,
+  שביעית: 7,
+  השביעי: 7,
+  השביעית: 7,
+  שמיני: 8,
+  שמינית: 8,
+  השמיני: 8,
+  השמינית: 8,
+  תשיעי: 9,
+  תשיעית: 9,
+  התשיעי: 9,
+  התשיעית: 9,
+  עשירי: 10,
+  עשירית: 10,
+  העשירי: 10,
+  העשירית: 10,
+};
+
+const HEBREW_ORDINAL_WORDS_BY_VALUE = new Map<number, string[]>();
+for (const [word, num] of Object.entries(HEBREW_ORDINAL_WORDS)) {
+  const list = HEBREW_ORDINAL_WORDS_BY_VALUE.get(num) || [];
+  list.push(word);
+  HEBREW_ORDINAL_WORDS_BY_VALUE.set(num, list);
+}
+
+export function getHebrewOrdinalWordsForNumber(num: number): string[] {
+  return HEBREW_ORDINAL_WORDS_BY_VALUE.get(num) || [];
+}
+
+export function parseHebrewOrdinalWord(raw: unknown): number | null {
+  if (raw == null) return null;
+  const token = String(raw)
+    .replace(/[\u0591-\u05C7]/g, "")
+    .replace(/["'״׳()[\]]/g, "")
+    .trim();
+  if (!token || /\s/.test(token)) return null;
+  return HEBREW_ORDINAL_WORDS[token] ?? null;
+}
+
+const VOLUME_UNIT_PREFIX_RE =
+  /^(?:כרך|חלק|ספר|שער|פרק|מחברת|מהדורה|כ['"״׳]|ח['"״׳])\s+/i;
+
 export const TORAH_CANONICAL_ENTRIES: Array<[string, number, boolean?]> = [
   // Combined multi-Seder volumes (exact match, checked BEFORE single Masechet like "טהרות")
   ["זרעים מועד", 11000, true],
@@ -617,10 +694,11 @@ export function torahNaturalVolumeRank(val: unknown, customRules?: VolumeNotatio
 }
 
 function computeTorahNaturalVolumeRank(s: string, customRules?: VolumeNotationRule[]): number {
-
-  const stripped = s
-    .replace(/^(חלק|כרך|ספר|מסכת|ח['"״׳]|כ['"״׳])\s*/i, "")
-    .trim();
+  const prefixMatch = s.match(/^(חלק|כרך|ספר|מסכת|שער|פרק|מחברת|מהדורה|ח['"״׳]|כ['"״׳])\s*/i);
+  const hadVolumeUnitPrefix = Boolean(
+    prefixMatch && /^(?:חלק|כרך|ספר|שער|פרק|מחברת|מהדורה|ח['"״׳]|כ['"״׳])\s*/i.test(prefixMatch[0])
+  );
+  const stripped = prefixMatch ? s.slice(prefixMatch[0].length).trim() : s.trim();
 
   // 1. Custom user-defined notation rules take highest priority
   if (customRules && customRules.length > 0) {
@@ -665,13 +743,24 @@ function computeTorahNaturalVolumeRank(s: string, customRules?: VolumeNotationRu
     return romanVal;
   }
 
+  // 4b. Hebrew ordinal words (ראשון..עשירי / ראשונה..עשירית)
+  // Takes precedence over canonical Torah names when an explicit volume unit prefix is present (e.g. "חלק שמיני" -> 8),
+  // while preserving bare canonical names such as Parashat Shemini ("שמיני").
+  const ordinalVal = parseHebrewOrdinalWord(stripped);
+  if (ordinalVal != null && (hadVolumeUnitPrefix || torahSubSeriesRank(stripped) === 999999)) {
+    return ordinalVal;
+  }
+
   // 5. Canonical Torah / Shas / Tanach / Shulchan Aruch names (check before Gematriya so words like בראשית/שבת are not summed as numbers)
   const canonRank = torahSubSeriesRank(stripped);
   if (canonRank < 999999) {
-    // Check if there is also a trailing volume number or Hebrew letter (e.g., "בראשית / חלק א׳" vs "בראשית / חלק ב׳")
-    const tailMatch = stripped.match(/(?:חלק|כרך|ספר)\s*([א-ת]{1,2}|\d+)['"״׳]?\s*$/);
+    // Check if there is also a trailing volume number, Hebrew letter, or ordinal word (e.g., "בראשית / חלק א׳", "בראשית / חלק שני")
+    const tailMatch = stripped.match(/(?:חלק|כרך|ספר|שער|פרק|מחברת)\s+([^\s\-–—·/()]+)\s*$/);
     if (tailMatch) {
-      const subNum = /^\d+$/.test(tailMatch[1]) ? Number.parseInt(tailMatch[1], 10) : hebrewGematriya(tailMatch[1]);
+      const tok = tailMatch[1].replace(/["'״׳]/g, "");
+      const subNum = /^\d+$/.test(tok)
+        ? Number.parseInt(tok, 10)
+        : (parseHebrewOrdinalWord(tok) ?? (/^[א-ת]{1,2}$/.test(tok) ? hebrewGematriya(tok) : 0));
       if (subNum > 0) {
         return 100000 + canonRank + Math.min(999, subNum) / 1000;
       }
@@ -718,18 +807,23 @@ export function torahNaturalVolumeSort(
 }
 
 function parseVolumeNumberIndexFromText(s: string): number | null {
+  const hasPrefix = VOLUME_UNIT_PREFIX_RE.test(s);
   const cleaned = s
-    .replace(/^(כרך|חלק|ספר|כ['"״׳]|ח['"״׳])\s+/i, "")
+    .replace(VOLUME_UNIT_PREFIX_RE, "")
     .replace(/["'״׳]/g, "")
     .trim();
-  // Avoid matching full tractate / Chumash names as volume numbers
-  const hasPrefix = /^(כרך|חלק|ספר|כ['"״׳]|ח['"״׳])\s+/i.test(s);
   if (/^\d{1,3}$/.test(cleaned)) {
     const n = Number.parseInt(cleaned, 10);
     if (n > 0 && n <= 200) return n;
   }
   const roman = parseRomanNumeral(cleaned);
   if (roman > 0 && roman <= 100) return roman;
+  // Check Hebrew ordinal words (1..10) BEFORE 1..3-letter Gematriya so "חלק שני" -> 2 instead of 360.
+  // Without an explicit unit prefix, never match standalone multi-word titles or canonical entries like "שמיני".
+  const ordVal = parseHebrewOrdinalWord(cleaned);
+  if (ordVal != null && (hasPrefix || torahSubSeriesRank(cleaned) === 999999)) {
+    return ordVal;
+  }
   // Only interpret Hebrew letters as a volume number if <= 3 letters AND (hasPrefix or single/2-letter gematria <= 60)
   if (/^[א-ת]{1,3}$/.test(cleaned)) {
     const g = hebrewGematriya(cleaned);
@@ -737,16 +831,20 @@ function parseVolumeNumberIndexFromText(s: string): number | null {
       return g;
     }
   }
-  // Check explicit trailing volume number after dash e.g. "בראשית / חלק א'" or "מסכת שבת - כרך ג'"
-  const tail = s.match(/(?:כרך|חלק|ספר)\s+([א-ת]{1,3}['"״׳]?|\d{1,3})\s*$/);
+  // Check explicit trailing volume number after dash e.g. "בראשית / חלק א'" or "מסכת שבת - כרך שני"
+  const tail = s.match(/(?:כרך|חלק|ספר|שער|פרק|מחברת)\s+([^\s\-–—·/()]+)\s*$/);
   if (tail) {
     const tok = tail[1].replace(/["'״׳]/g, "");
     if (/^\d+$/.test(tok)) {
       const n = Number.parseInt(tok, 10);
       if (n > 0 && n <= 200) return n;
     }
-    const g = hebrewGematriya(tok);
-    if (g > 0 && g <= 100) return g;
+    const tailOrd = parseHebrewOrdinalWord(tok);
+    if (tailOrd != null) return tailOrd;
+    if (/^[א-ת]{1,3}$/.test(tok)) {
+      const g = hebrewGematriya(tok);
+      if (g > 0 && g <= 100) return g;
+    }
   }
   return null;
 }

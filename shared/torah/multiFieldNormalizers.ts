@@ -2,9 +2,11 @@ import {
   escapeRegExpCanon,
   extractVolumeNumberIndex,
   formatHebrewGlobalNumber,
+  HEBREW_ORDINAL_WORDS,
   hebrewGematriya,
   normalizeCanonInput,
   numberToHebrewGematriya,
+  parseHebrewOrdinalWord,
   torahSubSeriesRank,
 } from "./gematriaAndCanon.ts";
 
@@ -422,40 +424,17 @@ export function pickPreferredUnifiedAuthorLabel(
   return bestLabel;
 }
 
-const HEBREW_ORDINAL_WORDS: Record<string, number> = {
-  ראשון: 1,
-  הראשון: 1,
-  שני: 2,
-  השני: 2,
-  שלישי: 3,
-  השלישי: 3,
-  רביעי: 4,
-  הרביעי: 4,
-  חמישי: 5,
-  החמישי: 5,
-  שישי: 6,
-  ששי: 6,
-  השישי: 6,
-  הששי: 6,
-  שביעי: 7,
-  השביעי: 7,
-  שמיני: 8,
-  השמיני: 8,
-  תשיעי: 9,
-  התשיעי: 9,
-  עשירי: 10,
-  העשירי: 10,
-};
-
 export function extractPartOrVolumeIndex(val: string | undefined | null): number | null {
   const s = String(val || "").trim();
   if (!s) return null;
   const direct = extractVolumeNumberIndex(s, null);
   if (direct != null) return direct;
   const cleaned = s
-    .replace(/^(?:כרך|חלק|ספר|ח["״׳']|כ["״׳'])\s*/i, "")
+    .replace(/^(?:כרך|חלק|ספר|שער|פרק|מחברת|מהדורה|ח["״׳']|כ["״׳'])\s*/i, "")
     .replace(/["'״׳()\[\]]/g, "")
     .trim();
+  const ordVal = parseHebrewOrdinalWord(cleaned);
+  if (ordVal != null) return ordVal;
   if (HEBREW_ORDINAL_WORDS[cleaned] != null) return HEBREW_ORDINAL_WORDS[cleaned];
   const abbrMatch = s.match(/^(?:ח|כ)["״]([א-ת]{1,2})['׳]?$/);
   if (abbrMatch) {
@@ -480,7 +459,7 @@ export function stripOverlappingVolumeFromTitle(
   );
 
   const explicitMatch = rawTitle.match(
-    /(?:[\s,\-–—·•:/]*\(?((?:חלק|כרך)\s+(?:ראשון|הראשון|שני|השני|שלישי|השלישי|רביעי|הרביעי|חמישי|החמישי|שישי|ששי|השישי|הששי|שביעי|השביעי|שמיני|השמיני|תשיעי|התשיעי|עשירי|העשירי|[א-ת]{1,3}["״׳']?|\d{1,3}|[IVXivx]{1,5})|(?:ח|כ)["״][א-ת]{1,2}['׳]?)\)?\s*)$/
+    /(?:[\s,\-–—·•:/]*\(?((?:חלק|כרך)\s+(?:ראשון|ראשונה|הראשון|הראשונה|שני|שניה|שנייה|השני|השניה|השנייה|שלישי|שלישית|השלישי|השלישית|רביעי|רביעית|הרביעי|הרביעית|חמישי|חמשי|חמישית|חמשית|החמישי|החמשי|החמישית|החמשית|שישי|ששי|שישית|ששית|השישי|הששי|השישית|הששית|שביעי|שביעית|השביעי|השביעית|שמיני|שמינית|השמיני|השמינית|תשיעי|תשיעית|התשיעי|התשיעית|עשירי|עשירית|העשירי|העשירית|[א-ת]{1,3}["״׳']?|\d{1,3}|[IVXivx]{1,5})|(?:ח|כ)["״][א-ת]{1,2}['׳]?)\)?\s*)$/
   );
   if (explicitMatch && explicitMatch[1]) {
     const suffixText = explicitMatch[1].trim();
@@ -663,7 +642,7 @@ export function splitTrailingVolumeFromSubSeries(
   if (!rawSub) return { subSeries: rawSub, volume: rawVol };
 
   const m = rawSub.match(
-    /(?:^|[\s,\-–—·•:/]+)\(?((?:חלק|כרך)\s+(?:ראשון|הראשון|שני|השני|שלישי|השלישי|רביעי|הרביעי|חמישי|החמישי|שישי|ששי|השישי|הששי|שביעי|השביעי|שמיני|השמיני|תשיעי|התשיעי|עשירי|העשירי|[א-ת]{1,3}["״׳']?|\d{1,3}(?:\s*[-–—]\s*\d{1,3})?|[IVXivx]{1,5})|(?:ח|כ)["״][א-ת]{1,2}['׳]?)\)?\s*$/
+    /(?:^|[\s,\-–—·•:/]+)\(?((?:חלק|כרך)\s+(?:ראשון|ראשונה|הראשון|הראשונה|שני|שניה|שנייה|השני|השניה|השנייה|שלישי|שלישית|השלישי|השלישית|רביעי|רביעית|הרביעי|הרביעית|חמישי|חמשי|חמישית|חמשית|החמישי|החמשי|החמישית|החמשית|שישי|ששי|שישית|ששית|השישי|הששי|השישית|הששית|שביעי|שביעית|השביעי|השביעית|שמיני|שמינית|השמיני|השמינית|תשיעי|תשיעית|התשיעי|התשיעית|עשירי|עשירית|העשירי|העשירית|[א-ת]{1,3}["״׳']?|\d{1,3}(?:\s*[-–—]\s*\d{1,3})?|[IVXivx]{1,5})|(?:ח|כ)["״][א-ת]{1,2}['׳]?)\)?\s*$/
   );
   if (!m || !m[1]) {
     return { subSeries: rawSub, volume: rawVol };

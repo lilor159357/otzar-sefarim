@@ -288,7 +288,7 @@ function hasSelfExpressingVolumeNumber(vol: string): boolean {
   if (extractVolumeNumberIndex(vol, null) != null) return true;
   const normalized = vol.replace(/["״]/g, '"').replace(/['׳]/g, "'").trim();
   if (/^(\*+|•+|★+|✦+|●+|◆+|▪+|◊+)$/.test(normalized)) return true;
-  if (/^(?:כרך|כרכים|חלק|חלקים|ספר|כ['"]|ח['"])(?:\s+|$)/.test(normalized)) return true;
+  if (/^(?:כרך|כרכים|חלק|חלקים|ספר|שער|פרק|מחברת|מהדורה|כ['"]|ח['"])(?:\s+|$)/.test(normalized)) return true;
   if (/^(?:[א-ת]{1,2}['"]?|\d{1,3})(?:\s*[-–—,/]\s*(?:[א-ת]{1,2}['"]?|\d{1,3}))+$/.test(normalized)) return true;
   return false;
 }
@@ -400,7 +400,13 @@ export function isSetGlobalNumberRedundantInAutoDisplay(
         isVolumeAlreadyInTitle(txt, `ספר ${hebPlain}`) ||
         isVolumeAlreadyInTitle(txt, `פרק ${hebPunct}`) ||
         isVolumeAlreadyInTitle(txt, `פרק ${hebPlain}`) ||
-        isVolumeAlreadyInTitle(txt, `פרק ${gn}`)
+        isVolumeAlreadyInTitle(txt, `פרק ${gn}`) ||
+        isVolumeAlreadyInTitle(txt, `שער ${hebPunct}`) ||
+        isVolumeAlreadyInTitle(txt, `שער ${hebPlain}`) ||
+        isVolumeAlreadyInTitle(txt, `שער ${gn}`) ||
+        isVolumeAlreadyInTitle(txt, `מחברת ${hebPunct}`) ||
+        isVolumeAlreadyInTitle(txt, `מחברת ${hebPlain}`) ||
+        isVolumeAlreadyInTitle(txt, `מחברת ${gn}`)
     );
   };
 
