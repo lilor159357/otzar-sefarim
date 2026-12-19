@@ -117,6 +117,7 @@ export {
   resolveBookTitles,
   isMultiTitleBook,
   formatExtraTitlesDisplay,
+  normalizeCategoryPunctuation,
   normalizeCategoriesList,
   parseCategoriesJson,
   serializeCategoriesJson,

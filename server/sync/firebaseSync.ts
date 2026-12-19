@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { deleteApp, initializeApp, type FirebaseApp } from "firebase/app";
+import { pruneSyncedOutbox } from "../maintenance/backupManager.ts";
 import {
   createUserWithEmailAndPassword,
   getAuth,
@@ -508,6 +509,7 @@ export class OtzarFirebaseSyncService {
         setSyncStateVal(this.db, "spark_writes", "0");
         setSyncStateVal(this.db, "spark_deletes", "0");
       });
+      try { pruneSyncedOutbox(this.db, 30); } catch {}
     }
   }
 
@@ -685,6 +687,7 @@ export class OtzarFirebaseSyncService {
   public async connect(): Promise<{ ok: boolean; error?: string }> {
     if (this.stopped) return { ok: false, error: "stopped" };
     await this.teardownClient();
+    try { pruneSyncedOutbox(this.db, 30); } catch {}
     const cfg = this.loadConfig();
     if (!cfg.enabled) {
       this.lastError = null;

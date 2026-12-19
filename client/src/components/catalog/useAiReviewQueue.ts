@@ -76,7 +76,6 @@ export function useAiReviewQueue({
   const [revCategories, setRevCategories] = useState<string[]>(["הלכה"]);
   const [revCategory, setRevCategory] = useState("הלכה");
   const [revTags, setRevTags] = useState("");
-  const [revFormatSize, setRevFormatSize] = useState("");
   const [revThicknessMm, setRevThicknessMm] = useState("");
   const [revPagesCount, setRevPagesCount] = useState("");
   const [revCabinetId, setRevCabinetId] = useState<string>(() => (cabinets[0] ? String(cabinets[0].id) : ""));
@@ -146,7 +145,6 @@ export function useAiReviewQueue({
           if (d.pub_year) setRevPubYear((prev) => prev.trim() || d.pub_year);
           if (d.edition) setRevEdition((prev) => prev.trim() || d.edition);
           if (d.category) setRevCategory((prev) => (!prev.trim() || prev === "ספרים") ? d.category : prev);
-          if (d.format_size) setRevFormatSize((prev) => prev.trim() || d.format_size);
           if (Array.isArray(d.tags) && d.tags.length > 0) {
             const sharedPulled = filterSharedSetTags(d.tags, { setName: d.set_name || revSetName, targetSubSeries: revSubSeries });
             if (sharedPulled.length > 0) {
@@ -260,7 +258,6 @@ export function useAiReviewQueue({
     setRevCategories(exCats.length > 0 ? exCats : ["הלכה"]);
     setRevCategory(exCats[0] || ex?.category || "הלכה");
     setRevTags(joinTagsDisplay(ex?.tags));
-    setRevFormatSize((ex as any)?.format_size || (rawVols.find((v: any) => v?.format_size) as any)?.format_size || "");
     setRevThicknessMm("");
     setRevPagesCount("");
     setRevNotes(ex?.notes || "");
@@ -455,7 +452,6 @@ export function useAiReviewQueue({
           categories: normalizeCategoriesList(revCategories.length > 0 && revCategories[0].trim() ? revCategories : [revCategory.trim()]),
           default_cabinet_id: revCabinetId ? Number(revCabinetId) : null,
           default_shelf_number: revShelf,
-          format_size: revFormatSize.trim(),
           edition: revEdition.trim(),
           pub_year: revPubYear.trim(),
           tags: filterSharedSetTags(revTags, { setName: revSetName.trim(), targetSubSeries: revSubSeries.trim() }),
@@ -525,7 +521,6 @@ export function useAiReviewQueue({
           category: revCategories.length > 0 && revCategories[0].trim() ? revCategories[0].trim() : revCategory.trim(),
           categories: normalizeCategoriesList(revCategories.length > 0 && revCategories[0].trim() ? revCategories : [revCategory.trim()]),
           tags: parseTagsSafe(revTags),
-          format_size: revFormatSize.trim(),
           thickness_mm: revThicknessMm.trim() ? Number(revThicknessMm) : null,
           pages_count: revPagesCount.trim() ? Number(revPagesCount) : null,
           cabinet_id: revCabinetId ? Number(revCabinetId) : null,
@@ -557,7 +552,6 @@ export function useAiReviewQueue({
         if (revSyncFields.publisher) syncPayloadFields.publisher = revPublisher.trim();
         if (revSyncFields.edition) syncPayloadFields.edition = revEdition.trim();
         if (revSyncFields.pub_year) syncPayloadFields.pub_year = revPubYear.trim();
-        if (revSyncFields.format_size) syncPayloadFields.format_size = revFormatSize.trim();
         if (revSyncFields.thickness_mm) syncPayloadFields.thickness_mm = revThicknessMm.trim() ? Number(revThicknessMm) : null;
         if (revSyncFields.pages_count) syncPayloadFields.pages_count = revPagesCount.trim() ? Number(revPagesCount) : null;
         if (revSyncFields.notes) syncPayloadFields.notes = revNotes.trim();
@@ -659,8 +653,6 @@ export function useAiReviewQueue({
     setRevCategory,
     revTags,
     setRevTags,
-    revFormatSize,
-    setRevFormatSize,
     revThicknessMm,
     setRevThicknessMm,
     revPagesCount,

@@ -270,12 +270,25 @@ export function formatExtraTitlesDisplay(book: {
   return resolveBookTitles(book).slice(1);
 }
 
+/**
+ * Converts ASCII double/single quotes inside Hebrew category tokens to standard
+ * Hebrew gershayim (״) and geresh (׳) to prevent split duplicates like שו\"ת vs שו״ת.
+ */
+export function normalizeCategoryPunctuation(raw: string): string {
+  return String(raw ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/([\u0590-\u05FF])"([\u0590-\u05FF])/g, "$1״$2")
+    .replace(/([\u0590-\u05FF])'([\u0590-\u05FF])/g, "$1׳$2")
+    .replace(/([\u0590-\u05FF])'(?=\s|$|[,;|)\]])/g, "$1׳");
+}
+
 export function normalizeCategoriesList(rawCategories: unknown[]): string[] {
   if (!Array.isArray(rawCategories)) return [];
   const out: string[] = [];
   const seen = new Set<string>();
   for (const item of rawCategories) {
-    const val = String(item ?? "").replace(/\s+/g, " ").trim();
+    const val = normalizeCategoryPunctuation(String(item ?? ""));
     if (!val) continue;
     const dedupKey = val.toLowerCase();
     if (seen.has(dedupKey)) continue;

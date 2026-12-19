@@ -6,6 +6,7 @@ import { openDatabase, type DbClient } from "../db/adapter.ts";
 import { requireAdmin } from "../auth/adminAuth.ts";
 import { buildNormalizedBookSearch, enqueueSyncOutbox } from "../db/schema.ts";
 import { createBackupFile } from "./updater.ts";
+import { buildBookEmbeddingText, float32ToBlob, generateTextEmbedding, getAiConfig } from "../ai/geminiService.ts";
 import { fallbackT, type StringsTranslateFn } from "../../shared/strings/engine.ts";
 import {
   inferDominantCoverageUnit,
@@ -1464,6 +1465,45 @@ export function applyPreviewWithSelections(
   });
 
   options.onCatalogMutated?.();
+
+  // Trigger non-blocking background embedding refresh when searchable identity fields changed
+  const EMB_TRIGGER_COLS = new Set(["title", "author", "tags", "sub_series", "set_name"]);
+  const needsEmbRefresh = Array.from(actuallyUpdatedCols).some((c) => EMB_TRIGGER_COLS.has(c));
+  if (needsEmbRefresh && updatedBarcodes.length > 0 && getAiConfig(db).hasAnyKey) {
+    const targets = updatedBarcodes.slice();
+    void (async () => {
+      for (const bc of targets) {
+        try {
+          const row = db.get<Record<string, any>>("SELECT * FROM books WHERE barcode = ? AND deleted_at IS NULL", bc);
+          if (!row) continue;
+          const embText = buildBookEmbeddingText({
+            title: String(row.title || ""),
+            titles: resolveBookTitles({ title: String(row.title || ""), titles_json: String(row.titles_json || "[]") }),
+            set_name: String(row.set_name || ""),
+            sub_series: String(row.sub_series || ""),
+            coverage_range: String(row.coverage_range || ""),
+            author: String(row.author || ""),
+            authors: resolveBookAuthors({ author: String(row.author || ""), authors_json: String(row.authors_json || "[]") }),
+            volume: String(row.volume || ""),
+            publisher: String(row.publisher || ""),
+            pub_year: String(row.pub_year || ""),
+            edition: String(row.edition || ""),
+            category: String(row.category || ""),
+            categories: resolveBookCategories({ category: String(row.category || ""), categories_json: String(row.categories_json || "[]") }),
+            tags: parseTagsSafe(row.tags),
+            notes: String(row.notes || ""),
+          });
+          const vec = await generateTextEmbedding(db, embText);
+          const embNow = new Date().toISOString();
+          db.run("UPDATE books SET embedding = ?, updated_at = ? WHERE barcode = ?", float32ToBlob(vec), embNow, bc);
+          if (row.sync_id) enqueueSyncOutbox(db, "book", String(row.sync_id), "upsert", { barcode: bc });
+        } catch {
+          // Preserve existing embedding on failure
+        }
+      }
+      options.onCatalogMutated?.();
+    })();
+  }
 
   return {
     ok: true,

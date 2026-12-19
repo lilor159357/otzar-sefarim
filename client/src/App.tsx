@@ -13,18 +13,24 @@ import {
   RefreshCw,
   Trash2,
   Bug,
+  Map as MapIcon,
+  Wrench,
 } from "lucide-react";
 import type { BookRow, CabinetRow, HealthData, ModuleKey, RoomDimensions, UnifiedShelfRow, VolumeNotationRule } from "./types.ts";
 import { parseVolumeNotationRules, sanitizeBookDisplayLayoutConfig, type BookDisplayLayoutConfig } from "./lib/torahUtils.ts";
 import type { SettingsSubTabKey } from "./components/settings/SettingsTab.tsx";
 import { useStrings } from "./lib/stringsContext.tsx";
 import type { RecentUpdateInfo } from "./components/WhatsNewModal.tsx";
+import type { LabelsInitialFilter } from "./components/LabelsModule.tsx";
 
 const SearchModule = lazy(() =>
   import("./components/SearchModule.tsx").then((m) => ({ default: m.SearchModule }))
 );
-const MapEditorModule = lazy(() =>
-  import("./components/MapEditorModule.tsx").then((m) => ({ default: m.MapEditorModule }))
+const MapAndCabinetsModule = lazy(() =>
+  import("./components/map/MapAndCabinetsModule.tsx").then((m) => ({ default: m.MapAndCabinetsModule }))
+);
+const ToolsModule = lazy(() =>
+  import("./components/tools/ToolsModule.tsx").then((m) => ({ default: m.ToolsModule }))
 );
 const CirculationModule = lazy(() =>
   import("./components/CirculationModule.tsx").then((m) => ({ default: m.CirculationModule }))
@@ -54,12 +60,14 @@ import { installFetchAdminInterceptor, setAdminToken } from "./lib/adminSession.
 
 installFetchAdminInterceptor();
 
-const NAV_ITEMS: Array<{ key: ModuleKey; labelKey: "nav.searchTab" | "nav.circulationTab" | "nav.catalogAiTab" | "nav.labelsTab" | "nav.adminAndMapTab"; icon: React.ComponentType<{ className?: string }> }> = [
+const NAV_ITEMS: Array<{ key: ModuleKey; labelKey: "nav.searchTab" | "nav.circulationTab" | "nav.catalogAiTab" | "nav.labelsTab" | "nav.toolsTab" | "nav.mapAndCabinetsTab" | "nav.settingsShortTab"; icon: React.ComponentType<{ className?: string }> }> = [
   { key: "search", labelKey: "nav.searchTab", icon: Search },
   { key: "circulation", labelKey: "nav.circulationTab", icon: ArrowLeftRight },
   { key: "catalog", labelKey: "nav.catalogAiTab", icon: PlusSquare },
   { key: "labels", labelKey: "nav.labelsTab", icon: Printer },
-  { key: "admin", labelKey: "nav.adminAndMapTab", icon: Settings },
+  { key: "tools", labelKey: "nav.toolsTab", icon: Wrench },
+  { key: "map", labelKey: "nav.mapAndCabinetsTab", icon: MapIcon },
+  { key: "settings", labelKey: "nav.settingsShortTab", icon: Settings },
 ];
 
 export default function App() {
@@ -68,8 +76,8 @@ export default function App() {
   const [sessionResetKey, setSessionResetKey] = useState(0);
   const [catalogRefreshTick, setCatalogRefreshTick] = useState(0);
   const [quickEditBook, setQuickEditBook] = useState<{ book: BookRow; editMode: boolean } | null>(null);
-  const [adminSubTab, setAdminSubTab] = useState<"settings" | "map">("settings");
   const [settingsTab, setSettingsTab] = useState<SettingsSubTabKey>("general");
+  const [labelsInitialFilter, setLabelsInitialFilter] = useState<LabelsInitialFilter | null>(null);
   const { overrides: activeStringOverrides, t } = useStrings();
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [health, setHealth] = useState<HealthData | null>(null);
@@ -382,10 +390,10 @@ export default function App() {
       didMountTabRefresh.current = true;
       return;
     }
-    if (effectiveTab === "search" || (effectiveTab === "admin" && adminSubTab === "map")) {
+    if (effectiveTab === "search" || effectiveTab === "map") {
       void refreshSettingsAndCabinetsIfChanged();
     }
-  }, [effectiveTab, adminSubTab]);
+  }, [effectiveTab]);
 
   useEffect(() => {
     setVisitedTabs((prev) => {
@@ -499,10 +507,7 @@ export default function App() {
                 <button
                   key={item.key}
                   type="button"
-                  onClick={() => {
-                    setActiveTab(item.key);
-                    if (item.key === "admin") setAdminSubTab("settings");
-                  }}
+                  onClick={() => setActiveTab(item.key)}
                   className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
                     isActive
                       ? "bg-[var(--otzar-accent)] text-white"
@@ -581,7 +586,7 @@ export default function App() {
             </div>
           )}
 
-          {isAdmin && updateBehindCount > 0 && !dismissUpdateBanner && !(effectiveTab === "admin" && adminSubTab === "settings") && (
+          {isAdmin && updateBehindCount > 0 && !dismissUpdateBanner && effectiveTab !== "settings" && (
             <div className="fixed bottom-4 left-4 z-40 max-w-md p-3 rounded-xl border border-[var(--otzar-accent)]/40 bg-[var(--otzar-surface)] shadow-lg flex flex-wrap items-center justify-between gap-2 text-sm">
               <div className="flex items-center gap-2 font-medium">
                 <RefreshCw className="w-4 h-4 text-[var(--otzar-accent)] shrink-0" />
@@ -617,8 +622,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      setActiveTab("admin");
-                      setAdminSubTab("settings");
+                      setActiveTab("settings");
                       setSettingsTab("updates");
                     }}
                     className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[var(--otzar-accent)] hover:bg-[var(--otzar-accent-hover)] cursor-pointer whitespace-nowrap shrink-0"
@@ -688,84 +692,70 @@ export default function App() {
                 onOpenSmartCsv={(barcodes) => {
                   setSmartCsvFilteredBarcodes(barcodes);
                   setSmartCsvFocusNonce((n) => n + 1);
-                  setActiveTab("admin");
-                  setAdminSubTab("settings");
-                  setSettingsTab("maintenance");
+                  setActiveTab("tools");
+                }}
+                onOpenLabelsForShelf={(cabinetCode, shelfNumber) => {
+                  setLabelsInitialFilter({ cabinetCode, shelfNumber, nonce: Date.now() });
+                  setActiveTab("labels");
                 }}
                 onReload={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
               />
             </div>
           )}
 
-          {isAdmin && effectiveTab === "admin" && (
-            <div className="space-y-6 max-w-6xl">
-              <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--otzar-surface-alt)] border border-[var(--otzar-border-muted)] w-fit">
-                <button
-                  type="button"
-                  onClick={() => setAdminSubTab("settings")}
-                  className={`px-4 py-1.5 rounded-md text-sm font-medium cursor-pointer ${
-                    adminSubTab === "settings" ? "bg-[var(--otzar-accent)] text-white" : "text-[var(--otzar-text-muted)]"
-                  }`}
-                >
-                  הגדרות תצוגה ומערכת
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAdminSubTab("map")}
-                  className={`px-4 py-1.5 rounded-md text-sm font-medium cursor-pointer ${
-                    adminSubTab === "map" ? "bg-[var(--otzar-accent)] text-white" : "text-[var(--otzar-text-muted)]"
-                  }`}
-                >
-                  עורך מפה דו-ממדית
-                </button>
-              </div>
+          {isAdmin && effectiveTab === "tools" && (
+            <ToolsModule
+              smartCsvFilteredBarcodes={smartCsvFilteredBarcodes}
+              smartCsvFocusNonce={smartCsvFocusNonce}
+              onOpenBookByBarcode={(bc, edit) => void handleOpenBookByBarcode(bc, Boolean(edit))}
+              onCatalogUpdated={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
+            />
+          )}
 
-              {adminSubTab === "map" ? (
-                <MapEditorModule
-                  cabinets={cabinets}
-                  entrance={settings.map_entrance}
-                  roomDimensions={roomDimensions}
-                  thicknessDefaults={{
-                    default_wall_thickness_cm:
-                      settings.default_wall_thickness_cm != null && String(settings.default_wall_thickness_cm).trim() !== ""
-                        ? Number(settings.default_wall_thickness_cm)
-                        : 2,
-                    default_shelf_thickness_cm:
-                      settings.default_shelf_thickness_cm != null && String(settings.default_shelf_thickness_cm).trim() !== ""
-                        ? Number(settings.default_shelf_thickness_cm)
-                        : 2,
-                    default_cabinet_height_cm:
-                      settings.default_cabinet_height_cm != null && String(settings.default_cabinet_height_cm).trim() !== ""
-                        ? Number(settings.default_cabinet_height_cm)
-                        : null,
-                  }}
-                  onReload={() => loadAll(searchQuery, statusFilter, categoryFilter)}
-                  onReloadMap={refreshMapReload}
-                />
-              ) : (
-                <SettingsTab
-                  settingsTab={settingsTab}
-                  setSettingsTab={setSettingsTab}
-                  updateBehindCount={updateBehindCount}
-                  setUpdateBehindCount={setUpdateBehindCount}
-                  activeStringOverridesCount={Object.keys(activeStringOverrides).length}
-                  settings={settings}
-                  setSettings={setSettings}
-                  updateThemeSetting={updateThemeSetting}
-                  volumeNotationRules={volumeNotationRules}
-                  bookDisplayLayout={bookDisplayLayout}
-                  books={books}
-                  health={health}
-                  smartCsvFilteredBarcodes={smartCsvFilteredBarcodes}
-                  smartCsvFocusNonce={smartCsvFocusNonce}
-                  onOpenLabelsTab={() => setActiveTab("labels")}
-                  onRequireAdmin={() => setShowPinModal(true)}
-                  onReloadGeneral={() => loadAll(searchQuery, statusFilter, categoryFilter)}
-                  onReloadWithSemantic={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
-                  t={t}
-                />
-              )}
-            </div>
+          {isAdmin && effectiveTab === "map" && (
+            <MapAndCabinetsModule
+              cabinets={cabinets}
+              entrance={settings.map_entrance}
+              roomDimensions={roomDimensions}
+              thicknessDefaults={{
+                default_wall_thickness_cm:
+                  settings.default_wall_thickness_cm != null && String(settings.default_wall_thickness_cm).trim() !== ""
+                    ? Number(settings.default_wall_thickness_cm)
+                    : 2,
+                default_shelf_thickness_cm:
+                  settings.default_shelf_thickness_cm != null && String(settings.default_shelf_thickness_cm).trim() !== ""
+                    ? Number(settings.default_shelf_thickness_cm)
+                    : 2,
+                default_cabinet_height_cm:
+                  settings.default_cabinet_height_cm != null && String(settings.default_cabinet_height_cm).trim() !== ""
+                    ? Number(settings.default_cabinet_height_cm)
+                    : null,
+              }}
+              onReload={() => loadAll(searchQuery, statusFilter, categoryFilter)}
+              onReloadMap={refreshMapReload}
+            />
+          )}
+
+          {isAdmin && effectiveTab === "settings" && (
+            <SettingsTab
+              settingsTab={settingsTab}
+              setSettingsTab={setSettingsTab}
+              updateBehindCount={updateBehindCount}
+              setUpdateBehindCount={setUpdateBehindCount}
+              activeStringOverridesCount={Object.keys(activeStringOverrides).length}
+              settings={settings}
+              setSettings={setSettings}
+              updateThemeSetting={updateThemeSetting}
+              volumeNotationRules={volumeNotationRules}
+              bookDisplayLayout={bookDisplayLayout}
+              books={books}
+              health={health}
+              onOpenLabelsTab={() => setActiveTab("labels")}
+              onRequireAdmin={() => setShowPinModal(true)}
+              onReloadGeneral={() => loadAll(searchQuery, statusFilter, categoryFilter)}
+              onReloadWithSemantic={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
+              t={t}
+            />
           )}
 
           {effectiveTab === "circulation" && (
@@ -805,6 +795,7 @@ export default function App() {
             <LabelsModule
               books={books}
               settings={settings}
+              initialFilter={labelsInitialFilter}
               onReload={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
             />
           )}

@@ -41,7 +41,7 @@ export const BookAiCsvStatusBadge: React.FC<BookAiCsvStatusBadgeProps> = ({
     }
   };
 
-  if (status === "unchecked") return null;
+  if (!isAdmin || status === "unchecked") return null;
 
   if (status === "pending") {
     return (

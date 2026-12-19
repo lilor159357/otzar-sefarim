@@ -2,7 +2,7 @@ import type { SideWallMode } from "../../shared/torah/cabinetCapacity.ts";
 import type { LibraryPlanningSummary } from "../../shared/torah/libraryPlanning.ts";
 import type { ShelfType } from "../../shared/torah/shelfModel.ts";
 
-export type ModuleKey = "search" | "circulation" | "catalog" | "labels" | "admin";
+export type ModuleKey = "search" | "circulation" | "catalog" | "labels" | "tools" | "map" | "settings";
 
 export interface MapEntrance {
   wall: "bottom" | "top" | "left" | "right";

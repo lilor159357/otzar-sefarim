@@ -74,6 +74,7 @@ interface SearchModuleProps {
   semanticNotice?: string | null;
   isAdmin?: boolean;
   onOpenSmartCsv?: (filteredBarcodes: string[]) => void;
+  onOpenLabelsForShelf?: (cabinetCode: string, shelfNumber: number) => void;
   onReload: () => Promise<void>;
 }
 
@@ -99,6 +100,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
   semanticNotice,
   isAdmin = false,
   onOpenSmartCsv,
+  onOpenLabelsForShelf,
   onReload,
 }) => {
   const { t } = useStrings();
@@ -894,6 +896,7 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
                 setShowBulkModal(true);
               }}
               onBulkSendToQueue={() => void handleBulkSendToQueue()}
+              onOpenLabelsForShelf={onOpenLabelsForShelf}
             />
           )}
 

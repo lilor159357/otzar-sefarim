@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   Download,
@@ -14,9 +14,16 @@ import type { BookRow } from "../types.ts";
 import { useStrings } from "../lib/stringsContext.tsx";
 import { isSubSeriesAlreadyInTitle, isVolumeAlreadyInTitle } from "../lib/torahUtils.ts";
 
+export interface LabelsInitialFilter {
+  cabinetCode?: string;
+  shelfNumber?: number;
+  nonce: number;
+}
+
 interface LabelsModuleProps {
   books: BookRow[];
   settings: Record<string, any>;
+  initialFilter?: LabelsInitialFilter | null;
   onReload: () => Promise<void>;
 }
 
@@ -49,7 +56,11 @@ function formatLabelListRowParts(title: string, subSeries?: string | null, volum
   };
 }
 
-export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, onReload }) => {
+export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, initialFilter, onReload }) => {
+  const [filterCabinet, setFilterCabinet] = useState<string>("all");
+  const [filterShelf, setFilterShelf] = useState<string>("all");
+  const [filterSet, setFilterSet] = useState<string>("all");
+  const [queueSearch, setQueueSearch] = useState<string>("");
   const { t } = useStrings();
   const [queue, setQueue] = useState<LabelQueueRow[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -96,21 +107,94 @@ export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, onR
   }, []);
 
   useEffect(() => {
+    if (!initialFilter) return;
+    setFilterCabinet(initialFilter.cabinetCode ? initialFilter.cabinetCode : "all");
+    setFilterShelf(initialFilter.shelfNumber != null ? String(initialFilter.shelfNumber) : "all");
+    setFilterSet("all");
+    setQueueSearch("");
+  }, [initialFilter?.nonce]);
+
+  useEffect(() => {
     return () => {
       if (pdfUrl) URL.revokeObjectURL(pdfUrl);
     };
   }, [pdfUrl]);
 
+  const cabinetCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const q of queue) {
+      const key = q.cabinet_code ? q.cabinet_code : "__unassigned__";
+      map.set(key, (map.get(key) || 0) + 1);
+    }
+    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+  }, [queue]);
+
+  const shelfOptions = useMemo(() => {
+    const set = new Set<number>();
+    for (const q of queue) {
+      if (filterCabinet !== "all") {
+        const key = q.cabinet_code ? q.cabinet_code : "__unassigned__";
+        if (key !== filterCabinet) continue;
+      }
+      if (q.shelf_number != null) set.add(q.shelf_number);
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [queue, filterCabinet]);
+
+  const setOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const q of queue) {
+      const sn = String(q.set_name || "").trim();
+      if (sn) set.add(sn);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "he"));
+  }, [queue]);
+
+  const filteredQueue = useMemo(() => {
+    const qText = queueSearch.trim().toLowerCase();
+    return queue.filter((row) => {
+      const cabKey = row.cabinet_code ? row.cabinet_code : "__unassigned__";
+      if (filterCabinet !== "all" && cabKey !== filterCabinet) return false;
+      if (filterShelf !== "all" && String(row.shelf_number ?? "") !== filterShelf) return false;
+      if (filterSet !== "all" && String(row.set_name || "").trim() !== filterSet) return false;
+      if (qText) {
+        const hay = [row.barcode, row.title, row.set_name, row.sub_series, row.volume, row.author]
+          .map((x) => String(x || "").toLowerCase())
+          .join(" ");
+        if (!hay.includes(qText)) return false;
+      }
+      return true;
+    });
+  }, [queue, filterCabinet, filterShelf, filterSet, queueSearch]);
+
   const totalSlotsPerPage = Math.max(1, rows * cols);
   const clampedStart = Math.max(1, Math.min(totalSlotsPerPage, startPosition));
   const selectedBarcodes = queue.filter((q) => selected.has(q.barcode)).map((q) => q.barcode);
+  const allFilteredSelected = filteredQueue.length > 0 && filteredQueue.every((q) => selected.has(q.barcode));
 
   const toggleAll = () => {
-    if (selected.size === queue.length) {
-      setSelected(new Set());
+    if (allFilteredSelected) {
+      setSelected((prev) => {
+        const next = new Set(prev);
+        for (const q of filteredQueue) next.delete(q.barcode);
+        return next;
+      });
     } else {
-      setSelected(new Set(queue.map((q) => q.barcode)));
+      setSelected((prev) => {
+        const next = new Set(prev);
+        for (const q of filteredQueue) next.add(q.barcode);
+        return next;
+      });
     }
+  };
+
+  const selectFilteredOnly = () => {
+    setSelected(new Set(filteredQueue.map((q) => q.barcode)));
+  };
+
+  const selectFirstPage = () => {
+    const pageSize = Math.max(1, totalSlotsPerPage - clampedStart + 1);
+    setSelected(new Set(filteredQueue.slice(0, pageSize).map((q) => q.barcode)));
   };
 
   const toggleOne = (bc: string) => {
@@ -295,27 +379,120 @@ export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, onR
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Queue Table */}
         <div className="lg:col-span-7 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] overflow-hidden">
-          <div className="px-4 py-3 border-b border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] flex items-center justify-between">
-            <div className="flex items-center gap-3 text-sm font-semibold">
-              <label className="inline-flex items-center gap-2 cursor-pointer">
+          <div className="px-4 py-3 border-b border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-2 cursor-pointer text-sm font-semibold">
                 <input
                   type="checkbox"
-                  checked={queue.length > 0 && selected.size === queue.length}
+                  checked={allFilteredSelected}
                   onChange={toggleAll}
                   className="accent-[var(--otzar-accent)]"
                 />
-                <span>ממתינים להדפסה ({queue.length})</span>
+                <span className="tabular-nums">
+                  ממתינים להדפסה ({filteredQueue.length}{filteredQueue.length !== queue.length ? ` מתוך ${queue.length}` : ""})
+                </span>
               </label>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={selectFilteredOnly}
+                  disabled={filteredQueue.length === 0}
+                  className="px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[11px] font-semibold hover:bg-[var(--otzar-surface)] cursor-pointer disabled:opacity-40"
+                >
+                  בחר מדף זה
+                </button>
+                <button
+                  type="button"
+                  onClick={selectFirstPage}
+                  disabled={filteredQueue.length === 0}
+                  className="px-2 py-1 rounded border border-[var(--otzar-accent)]/50 bg-[var(--otzar-bg)] text-[var(--otzar-accent)] text-[11px] font-semibold hover:bg-[var(--otzar-surface)] cursor-pointer disabled:opacity-40 tabular-nums"
+                >
+                  בחר {Math.max(1, totalSlotsPerPage - clampedStart + 1)} ראשונים (עמוד A4)
+                </button>
+                {selectedBarcodes.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleMarkPrinted(selectedBarcodes)}
+                    className="inline-flex items-center gap-1 text-xs text-[var(--otzar-text-muted)] hover:text-red-600 cursor-pointer mr-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    נקה מסומנים ({selectedBarcodes.length})
+                  </button>
+                )}
+              </div>
             </div>
-            {selectedBarcodes.length > 0 && (
-              <button
-                type="button"
-                onClick={() => handleMarkPrinted(selectedBarcodes)}
-                className="inline-flex items-center gap-1 text-xs text-[var(--otzar-text-muted)] hover:text-red-600 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                נקה מסומנים מהתור
-              </button>
+
+            {queue.length > 0 && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+                  <div className="relative sm:col-span-1">
+                    <Search className="w-3.5 h-3.5 text-[var(--otzar-text-muted)] absolute right-2 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={queueSearch}
+                      onChange={(e) => setQueueSearch(e.target.value)}
+                      placeholder="חיפוש בתור..."
+                      className="w-full pr-7 pl-2 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
+                    />
+                  </div>
+                  <select
+                    value={filterCabinet}
+                    onChange={(e) => {
+                      setFilterCabinet(e.target.value);
+                      setFilterShelf("all");
+                    }}
+                    className="px-2 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
+                  >
+                    <option value="all">כל הארונות ({queue.length})</option>
+                    {cabinetCounts.map(([key, cnt]) => (
+                      <option key={key} value={key}>
+                        {key === "__unassigned__" ? "ללא מיקום" : `ארון ${key}`} ({cnt})
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={filterShelf}
+                    onChange={(e) => setFilterShelf(e.target.value)}
+                    className="px-2 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
+                  >
+                    <option value="all">כל המדפים</option>
+                    {shelfOptions.map((n) => (
+                      <option key={n} value={String(n)}>מדף {n}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={filterSet}
+                    onChange={(e) => setFilterSet(e.target.value)}
+                    className="px-2 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
+                  >
+                    <option value="all">כל הסטים</option>
+                    {setOptions.map((sn) => (
+                      <option key={sn} value={sn}>{sn}</option>
+                    ))}
+                  </select>
+                </div>
+                {cabinetCounts.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => { setFilterCabinet("all"); setFilterShelf("all"); }}
+                      className={`px-2 py-0.5 rounded border cursor-pointer tabular-nums ${filterCabinet === "all" ? "bg-[var(--otzar-accent)] text-white border-[var(--otzar-accent)]" : "border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text-muted)]"}`}
+                    >
+                      הכל ({queue.length})
+                    </button>
+                    {cabinetCounts.slice(0, 12).map(([key, cnt]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => { setFilterCabinet(key); setFilterShelf("all"); }}
+                        className={`px-2 py-0.5 rounded border cursor-pointer tabular-nums ${filterCabinet === key ? "bg-[var(--otzar-accent)] text-white border-[var(--otzar-accent)]" : "border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text-muted)]"}`}
+                      >
+                        {key === "__unassigned__" ? "ללא מיקום" : key} ({cnt})
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
@@ -323,9 +500,13 @@ export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, onR
             <div className="p-8 text-center text-sm text-[var(--otzar-text-muted)]">
               אין כרגע ספרים שממתינים להדפסת מדבקה. הוסף ספרים בקטלוג או בחר ספר להדפסה חוזרת.
             </div>
+          ) : filteredQueue.length === 0 ? (
+            <div className="p-8 text-center text-sm text-[var(--otzar-text-muted)]">
+              אין ספרים בתור התואמים לסינון הנוכחי.
+            </div>
           ) : (
             <div className="max-h-[460px] overflow-y-auto divide-y divide-[var(--otzar-border-muted)]">
-              {queue.map((q) => {
+              {filteredQueue.map((q) => {
                 const parts = formatLabelListRowParts(q.title, q.sub_series, q.volume);
                 return (
                 <label

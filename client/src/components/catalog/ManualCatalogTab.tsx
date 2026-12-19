@@ -1,6 +1,6 @@
 import React from "react";
 import { Barcode, CheckCircle2, Layers, Save, Sparkles } from "lucide-react";
-import { FORMAT_SIZE_OPTIONS, type BookRow, type CabinetRow, type UnifiedShelfRow } from "../../types.ts";
+import { type BookRow, type CabinetRow, type UnifiedShelfRow } from "../../types.ts";
 import { AutocompleteInput } from "../AutocompleteInput.tsx";
 import { MeasuredShelfWarningBanner } from "../MeasuredShelfWarningBanner.tsx";
 import { AuthorsArrayInput } from "../AuthorsArrayInput.tsx";
@@ -52,8 +52,6 @@ interface ManualCatalogTabProps {
   setPubYear: React.Dispatch<React.SetStateAction<string>>;
   tagsText: string;
   setTagsText: React.Dispatch<React.SetStateAction<string>>;
-  formatSize: string;
-  setFormatSize: React.Dispatch<React.SetStateAction<string>>;
   thicknessMm: string;
   setThicknessMm: React.Dispatch<React.SetStateAction<string>>;
   pagesCount: string;
@@ -116,8 +114,6 @@ export const ManualCatalogTab: React.FC<ManualCatalogTabProps> = ({
   setPubYear,
   tagsText,
   setTagsText,
-  formatSize,
-  setFormatSize,
   thicknessMm,
   setThicknessMm,
   pagesCount,
@@ -352,22 +348,6 @@ export const ManualCatalogTab: React.FC<ManualCatalogTabProps> = ({
           />
         </div>
 
-        <div className="md:col-span-4">
-          <label htmlFor="cat-manual-format-size" className="block text-xs font-medium mb-1">גודל / פורמט (אופציונלי — למידוף)</label>
-          <input
-            id="cat-manual-format-size"
-            list="otzar-format-sizes-cat"
-            value={formatSize}
-            onChange={(e) => setFormatSize(e.target.value)}
-            placeholder="רגיל / גדול (פוליו) / כיס"
-            className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-          />
-          <datalist id="otzar-format-sizes-cat">
-            {FORMAT_SIZE_OPTIONS.map((opt) => (
-              <option key={opt} value={opt} />
-            ))}
-          </datalist>
-        </div>
 
         <div className="md:col-span-4">
           <label htmlFor="cat-manual-thickness-mm" className="block text-xs font-medium mb-1">עובי שדרה במ״מ (אופציונלי)</label>

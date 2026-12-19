@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from "react";
-import { Bot, Cloud, RefreshCw, ShieldCheck, SlidersHorizontal, Smartphone, Type } from "lucide-react";
+import { Bot, Cloud, RefreshCw, ShieldCheck, SlidersHorizontal, Type } from "lucide-react";
 import type { StringsTranslateFn } from "../../../../shared/strings/engine.ts";
 import type { BookRow, HealthData, VolumeNotationRule } from "../../types.ts";
 import type { BookDisplayLayoutConfig } from "../../lib/torahUtils.ts";
@@ -11,9 +11,6 @@ const AiSettingsPanel = lazy(() =>
 const FirebaseSyncPanel = lazy(() =>
   import("../FirebaseSyncPanel.tsx").then((m) => ({ default: m.FirebaseSyncPanel }))
 );
-const SetupTransferPanel = lazy(() =>
-  import("../SetupTransferPanel.tsx").then((m) => ({ default: m.SetupTransferPanel }))
-);
 const UpdaterPanel = lazy(() =>
   import("../UpdaterPanel.tsx").then((m) => ({ default: m.UpdaterPanel }))
 );
@@ -24,7 +21,7 @@ const MaintenanceSettingsSection = lazy(() =>
   import("./MaintenanceSettingsSection.tsx").then((m) => ({ default: m.MaintenanceSettingsSection }))
 );
 
-export type SettingsSubTabKey = "general" | "ai" | "cloud" | "updates" | "strings" | "transfer" | "maintenance";
+export type SettingsSubTabKey = "general" | "ai" | "cloud" | "updates" | "strings" | "backup";
 
 interface SettingsTabProps {
   settingsTab: SettingsSubTabKey;
@@ -39,8 +36,6 @@ interface SettingsTabProps {
   bookDisplayLayout: BookDisplayLayoutConfig;
   books: BookRow[];
   health: HealthData | null;
-  smartCsvFilteredBarcodes: string[] | null;
-  smartCsvFocusNonce: number;
   onOpenLabelsTab: () => void;
   onRequireAdmin: () => void;
   onReloadGeneral: () => Promise<void>;
@@ -61,8 +56,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   bookDisplayLayout,
   books,
   health,
-  smartCsvFilteredBarcodes,
-  smartCsvFocusNonce,
   onOpenLabelsTab,
   onRequireAdmin,
   onReloadGeneral,
@@ -79,8 +72,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           { id: "cloud", label: t("settings.syncTab"), icon: Cloud },
           { id: "updates", label: t("settings.updaterTab"), icon: RefreshCw, badge: updateBehindCount > 0 ? updateBehindCount : 0 },
           { id: "strings", label: t("settings.stringsTab"), icon: Type, badge: activeStringOverridesCount || 0 },
-          { id: "transfer", label: t("settings.transferTab"), icon: Smartphone },
-          { id: "maintenance", label: t("settings.maintenanceTab"), icon: ShieldCheck },
+          { id: "backup", label: t("settings.backupTab"), icon: ShieldCheck },
         ].map((tabItem) => {
           const TabIcon = tabItem.icon;
           const active = settingsTab === tabItem.id;
@@ -157,22 +149,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </div>
         )}
 
-        {/* TAB 5: TRANSFER TO ANOTHER DEVICE */}
-        {settingsTab === "transfer" && (
-          <div className="max-w-3xl">
-            <SetupTransferPanel
-              section="transfer"
-              onReload={onReloadWithSemantic}
-            />
-          </div>
-        )}
-
-        {/* TAB 6: MAINTENANCE & RESET */}
-        {settingsTab === "maintenance" && (
+        {/* TAB 6: UNIFIED BACKUP, RESTORE & TRANSFER */}
+        {settingsTab === "backup" && (
           <MaintenanceSettingsSection
             health={health}
-            smartCsvFilteredBarcodes={smartCsvFilteredBarcodes}
-            smartCsvFocusNonce={smartCsvFocusNonce}
             onReloadWithSemantic={onReloadWithSemantic}
           />
         )}

@@ -42,7 +42,6 @@ export function useManualCatalog({
   const [categories, setCategories] = useState<string[]>(["הלכה"]);
   const [category, setCategory] = useState("הלכה");
   const [tagsText, setTagsText] = useState("");
-  const [formatSize, setFormatSize] = useState("");
   const [thicknessMm, setThicknessMm] = useState("");
   const [pagesCount, setPagesCount] = useState("");
   const [cabinetId, setCabinetId] = useState<string>(() => (cabinets[0] ? String(cabinets[0].id) : ""));
@@ -104,7 +103,6 @@ export function useManualCatalog({
         setCategory(d.category);
       }
     }
-    if (d.format_size) setFormatSize(d.format_size);
     if (d.status) setStatus(d.status === "reference_only" ? "reference_only" : "available");
     if (includeLocationInManualPull) {
       if (d.cabinet_id) setCabinetId(String(d.cabinet_id));
@@ -168,7 +166,6 @@ export function useManualCatalog({
           category: categories.length > 0 && categories[0].trim() ? categories[0].trim() : category.trim(),
           categories: normalizeCategoriesList(categories.length > 0 && categories[0].trim() ? categories : [category.trim()]),
           tags: parseTagsSafe(tagsText),
-          format_size: formatSize.trim(),
           thickness_mm: thicknessMm.trim() ? Number(thicknessMm) : null,
           pages_count: pagesCount.trim() ? Number(pagesCount) : null,
           cabinet_id: cabinetId ? Number(cabinetId) : null,
@@ -204,7 +201,6 @@ export function useManualCatalog({
         setPubYear("");
         setEdition("");
         setTagsText("");
-        setFormatSize("");
         setThicknessMm("");
         setPagesCount("");
         setNotes("");
@@ -248,8 +244,6 @@ export function useManualCatalog({
     setCategory,
     tagsText,
     setTagsText,
-    formatSize,
-    setFormatSize,
     thicknessMm,
     setThicknessMm,
     pagesCount,

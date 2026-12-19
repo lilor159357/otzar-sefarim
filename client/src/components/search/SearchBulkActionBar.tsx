@@ -1,5 +1,5 @@
 import React from "react";
-import { CheckSquare, Layers, Send } from "lucide-react";
+import { CheckSquare, Layers, Printer, Send } from "lucide-react";
 import type { CabinetRow } from "../../types.ts";
 
 interface SearchBulkActionBarProps {
@@ -15,6 +15,7 @@ interface SearchBulkActionBarProps {
   onQuickAssignShelfBulk: () => void;
   onOpenBulkEditModal: () => void;
   onBulkSendToQueue: () => void;
+  onOpenLabelsForShelf?: (cabinetCode: string, shelfNumber: number) => void;
 }
 
 export const SearchBulkActionBar: React.FC<SearchBulkActionBarProps> = ({
@@ -30,7 +31,9 @@ export const SearchBulkActionBar: React.FC<SearchBulkActionBarProps> = ({
   onQuickAssignShelfBulk,
   onOpenBulkEditModal,
   onBulkSendToQueue,
+  onOpenLabelsForShelf,
 }) => {
+  const quickShelfCab = cabinets.find((c) => String(c.id) === quickShelfCabId) || null;
   return (
     <div className="shrink-0 p-3 rounded-xl border border-[var(--otzar-accent)]/50 bg-[var(--otzar-surface)] flex flex-wrap items-center justify-between gap-3 text-xs">
       <div className="flex items-center gap-2 font-bold text-[var(--otzar-accent)] tabular-nums">
@@ -82,6 +85,17 @@ export const SearchBulkActionBar: React.FC<SearchBulkActionBarProps> = ({
           >
             {applyingBulk ? "משבץ..." : "החל מיקום"}
           </button>
+          {onOpenLabelsForShelf && quickShelfCab?.code && (
+            <button
+              type="button"
+              onClick={() => onOpenLabelsForShelf(quickShelfCab.code, quickShelfNum)}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] text-[var(--otzar-text)] font-semibold hover:bg-[var(--otzar-surface-alt)] cursor-pointer"
+              title="פתח את מסך הדפסת המדבקות מסונן לארון ומדף זה"
+            >
+              <Printer className="w-3 h-3 text-[var(--otzar-accent)]" />
+              <span>הדפס מדבקות למדף זה</span>
+            </button>
+          )}
         </div>
 
         {/* Full Selective Bulk Edit */}

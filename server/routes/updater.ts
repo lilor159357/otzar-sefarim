@@ -5,6 +5,7 @@ import fs from "fs";
 import path from "path";
 import { promisify } from "util";
 import type { DbClient } from "../db/adapter.ts";
+import { createRotatedBackupFile } from "../maintenance/backupManager.ts";
 import { requireAdmin } from "../auth/adminAuth.ts";
 import { fallbackT, type StringsTranslateFn } from "../../shared/strings/engine.ts";
 import {
@@ -174,12 +175,7 @@ function setSetting(db: DbClient, key: string, value: string): void {
 }
 
 export function createBackupFile(db: DbClient, dataDir: string, prefix = "pre-update"): string {
-  const backupsDir = path.join(dataDir, "backups");
-  fs.mkdirSync(backupsDir, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  const backupPath = path.join(backupsDir, `${prefix}-${stamp}.db`);
-  db.backupTo(backupPath);
-  return backupPath;
+  return createRotatedBackupFile(db, dataDir, prefix);
 }
 
 async function getRepoInfo(rootDir: string) {

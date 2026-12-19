@@ -491,7 +491,7 @@ export function registerBookRoutes(
       }
     });
 
-    db.run("UPDATE books SET embedding = NULL WHERE barcode = ?", barcode);
+    // Keep the previous embedding intact until the refreshed vector succeeds.
     const cfg = getAiConfig(db);
     if (cfg.hasAnyKey) {
       const embText = buildBookEmbeddingText({

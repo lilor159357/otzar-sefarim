@@ -18,6 +18,8 @@ import { registerShelfAuditRoutes } from "./routes/shelfAudits.ts";
 import { registerNormalizationRoutes } from "./routes/normalization.ts";
 import { registerCsvPatchRoutes } from "./routes/csvPatch.ts";
 import { registerCsvPendingProposalRoutes } from "./routes/csvPendingProposals.ts";
+import { registerDataQualityRoutes } from "./routes/dataQuality.ts";
+import { pruneBackupsDir, pruneSyncedOutbox } from "./maintenance/backupManager.ts";
 import { registerSyncRoutes } from "./routes/sync.ts";
 import { registerStringsRoutes } from "./routes/strings.ts";
 import { DesktopStringsStore } from "./strings/stringsStore.ts";
@@ -170,6 +172,10 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
   registerNormalizationRoutes(app, db, notifyLocalMutation);
   registerCsvPatchRoutes(app, db, DATA_DIR, notifyLocalMutation, stringsStore.t);
   registerCsvPendingProposalRoutes(app, db, DATA_DIR, notifyLocalMutation);
+  registerDataQualityRoutes(app, db);
+
+  try { pruneBackupsDir(path.join(DATA_DIR, "backups")); } catch {}
+  try { pruneSyncedOutbox(db, 30); } catch {}
 
   // Stage 6: Auto-Update & GitHub Sync
   const updaterHooks: UpdaterRestartHooks = {};

@@ -1,6 +1,6 @@
 import React from "react";
 import { CheckCircle2, Eye, Sparkles, Wand2 } from "lucide-react";
-import { FORMAT_SIZE_OPTIONS, type AiQueueItem, type BookRow, type CabinetRow, type UnifiedShelfRow, type VolumeNotationRule } from "../../types.ts";
+import { type AiQueueItem, type BookRow, type CabinetRow, type UnifiedShelfRow, type VolumeNotationRule } from "../../types.ts";
 import { resolveRelaySessionMeasuredTarget } from "../../../../shared/torah/measuredShelfStale.ts";
 import { MeasuredShelfWarningBanner } from "../MeasuredShelfWarningBanner.tsx";
 import { AutocompleteInput } from "../AutocompleteInput.tsx";
@@ -103,8 +103,6 @@ interface AiReviewQueueTabProps {
   setRevEdition: React.Dispatch<React.SetStateAction<string>>;
   revPubYear: string;
   setRevPubYear: React.Dispatch<React.SetStateAction<string>>;
-  revFormatSize: string;
-  setRevFormatSize: React.Dispatch<React.SetStateAction<string>>;
   revThicknessMm: string;
   setRevThicknessMm: React.Dispatch<React.SetStateAction<string>>;
   revPagesCount: string;
@@ -212,8 +210,6 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
   setRevEdition,
   revPubYear,
   setRevPubYear,
-  revFormatSize,
-  setRevFormatSize,
   revThicknessMm,
   setRevThicknessMm,
   revPagesCount,
@@ -306,7 +302,6 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
         categories: revCategories,
         edition: revEdition.trim(),
         pub_year: revPubYear.trim(),
-        format_size: revFormatSize.trim(),
         thickness_mm: revThicknessMm.trim() ? Number(revThicknessMm) : null,
       },
       sameSetExistingBooks,
@@ -326,7 +321,6 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
     revCategories,
     revEdition,
     revPubYear,
-    revFormatSize,
     revThicknessMm,
     sameSetExistingBooks,
     bookDisplayLayout,
@@ -493,7 +487,6 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
                               if (pulledCats.length > 0) { setRevCategories(pulledCats); setRevCategory(pulledCats[0]); }
                               else if (revExistingSet.category) setRevCategory(revExistingSet.category);
                             }
-                            if (revExistingSet.format_size) setRevFormatSize(revExistingSet.format_size);
                             if (revExistingSet.status) setRevStatus(revExistingSet.status === "reference_only" ? "reference_only" : "available");
                             if (revIncludeLocation) {
                               if (revExistingSet.cabinet_id) setRevCabinetId(String(revExistingSet.cabinet_id));
@@ -715,30 +708,7 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
                     className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
                   />
                 </div>
-                <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <label htmlFor="cat-rev-format-size" className="block text-xs font-medium">גודל / פורמט</label>
-                      <SetSyncFieldCheckbox
-                        visible={showSync}
-                        checked={Boolean(revSyncFields.format_size)}
-                        onToggle={(c) => onToggleRevSyncField("format_size", c)}
-                      />
-                    </div>
-                    <input
-                      id="cat-rev-format-size"
-                      list="otzar-format-sizes-rev"
-                      value={revFormatSize}
-                      onChange={(e) => setRevFormatSize(e.target.value)}
-                      placeholder="רגיל / גדול / כיס"
-                      className="w-full px-3 py-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
-                    />
-                    <datalist id="otzar-format-sizes-rev">
-                      {FORMAT_SIZE_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt} />
-                      ))}
-                    </datalist>
-                  </div>
+                <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <label htmlFor="cat-rev-thickness-mm" className="block text-xs font-medium">עובי (מ״מ)</label>
@@ -933,7 +903,6 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
                           publisher: true,
                           edition: true,
                           pub_year: true,
-                          format_size: true,
                           location: true,
                         })
                       }

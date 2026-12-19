@@ -99,7 +99,7 @@ describe("Release 1.0.86 pure-volume sub_series, format_size & flat layout check
       { mode: "desktop" }
     );
     assert.equal(res.subtitleParts.some((p) => p.includes("רגיל")), false);
-    assert.ok(res.subtitleParts.includes('שו"ת'));
+    assert.ok(res.subtitleParts.includes("שו״ת"));
   });
 
   it("uses flat layout for Torah Shleima (no explicit volumes) and boxed layout for Schottenstein", () => {

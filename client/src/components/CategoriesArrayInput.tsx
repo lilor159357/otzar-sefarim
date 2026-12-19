@@ -1,6 +1,7 @@
 import React from "react";
 import { Plus, X } from "lucide-react";
 import { AutocompleteInput } from "./AutocompleteInput.tsx";
+import { normalizeCategoryPunctuation } from "../../../shared/torah/multiFieldNormalizers.ts";
 
 interface CategoriesArrayInputProps {
   label?: string;
@@ -29,6 +30,16 @@ export const CategoriesArrayInput: React.FC<CategoriesArrayInputProps> = ({
     const next = [...rows];
     next[idx] = val;
     onChange(next);
+  };
+
+  const handleRowBlur = (idx: number) => {
+    const raw = rows[idx] || "";
+    const normalized = normalizeCategoryPunctuation(raw);
+    if (normalized !== raw) {
+      const next = [...rows];
+      next[idx] = normalized;
+      onChange(next);
+    }
   };
 
   const handleAddRow = () => {
@@ -63,6 +74,7 @@ export const CategoriesArrayInput: React.FC<CategoriesArrayInputProps> = ({
               field="category"
               value={val}
               onChange={(nextVal) => handleRowChange(idx, nextVal)}
+              onBlur={() => handleRowBlur(idx)}
               placeholder={rows.length > 1 ? `קטגוריה ${idx + 1}...` : placeholder}
               disabled={disabled}
               className="flex-1"

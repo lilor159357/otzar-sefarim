@@ -54,7 +54,6 @@ export interface ExtractedBookMetadata {
   set_global_number?: number | null;
   set_global_end?: number | null;
   coverage_range?: string;
-  format_size?: string;
   author: string;
   authors?: string[];
   volume: string;
@@ -77,7 +76,6 @@ export interface ExtractedShelfSetVolume {
   set_global_number?: number | null;
   set_global_end?: number | null;
   coverage_range?: string;
-  format_size?: string;
   pub_year?: string;
   copiesCount: number;
   notes?: string;
@@ -976,7 +974,6 @@ export async function analyzeBookCoverImage(
               publisher: { type: Type.STRING, description: "הוצאה לאור או מכון" },
               pub_year: { type: Type.STRING, description: "שנת הוצאה (עברי או לועזי) אם מופיעה בשער" },
               edition: { type: Type.STRING, description: "מהדורה אם מופיעה בשער" },
-              format_size: { type: Type.STRING, description: "פורמט/גודל הספר אם ניתן לזהות (כיס / רגיל / גדול / מוגדל)" },
               category: { type: Type.STRING, description: "קטגוריה ראשית באוצר הספרים" },
               categories: {
                 type: Type.ARRAY,
@@ -1056,7 +1053,6 @@ export async function analyzeBookCoverImage(
     publisher: String(parsed.publisher || "").trim(),
     pub_year: String(parsed.pub_year || "").trim(),
     edition: String(parsed.edition || "").trim(),
-    format_size: String((parsed as any).format_size || "").trim() || undefined,
     category: primaryCategory,
     categories: normalizedCategories.length > 0 ? normalizedCategories : [primaryCategory],
     notes: String(parsed.notes || "").trim(),
@@ -1215,8 +1211,7 @@ export async function analyzeShelfSetImages(
                     set_global_number: { type: Type.INTEGER, description: "מספר הכרך הכללי הרציף בסדרה כולה (מספר שלם 1, 2, 3...; ואם שדרה מאגדת רצף כגון ד–ה, מספר ההתחלה 4; או 0 אם אין)" },
                     set_global_end: { type: Type.INTEGER, description: "רק אם שדרה אחת מאגדת טווח רציף של כרכים ממוספרים יחד (כגון 'ד–ה' או '4-5'): מספר הסיום (5), אחרת 0" },
                     coverage_range: { type: Type.STRING, description: "טווח סימנים, דפים, פרשות או פרקים אם נראה על השדרה" },
-                    format_size: { type: Type.STRING, description: "גודל/פורמט הכרך (כיס / רגיל / גדול / מוגדל)" },
-                    pub_year: { type: Type.STRING, description: "שנת הוצאה אם מופיעה" },
+                          pub_year: { type: Type.STRING, description: "שנת הוצאה אם מופיעה" },
                     copiesCount: { type: Type.INTEGER, description: "מספר העותקים של כרך זה שנראים על המדף (ברירת מחדל 1)" },
                     notes: { type: Type.STRING, description: "הערה על הכרך במידה ויש (כאן יש לכתוב הסבר כגון \"השדרה קרועה וחסרה\" כשהכיתוב אינו קריא)" },
                   },
@@ -1261,7 +1256,6 @@ export async function analyzeShelfSetImages(
       set_global_number: cleaned.set_global_number ?? null,
       set_global_end: cleaned.set_global_end ?? null,
       coverage_range: normalizeCoverageRange(v.coverage_range ? String(v.coverage_range).trim() : "", prefUnit),
-      format_size: v.format_size ? String(v.format_size).trim() : undefined,
       pub_year: v.pub_year ? String(v.pub_year).trim() : undefined,
       copiesCount: Math.max(1, Number(v.copiesCount) || 1),
       notes: cleaned.notes ? String(cleaned.notes).trim() : undefined,
@@ -1473,7 +1467,6 @@ ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPromp
               publisher: { type: Type.STRING },
               pub_year: { type: Type.STRING },
               edition: { type: Type.STRING },
-              format_size: { type: Type.STRING },
               category: { type: Type.STRING },
               categories: { type: Type.ARRAY, items: { type: Type.STRING } },
               notes: { type: Type.STRING },
@@ -1545,7 +1538,6 @@ ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPromp
     publisher: String(parsed.publisher || "").trim(),
     pub_year: String(parsed.pub_year || "").trim(),
     edition: String(parsed.edition || "").trim(),
-    format_size: String((parsed as any).format_size || "").trim() || undefined,
     category: rePrimaryCategory,
     categories: reCategories.length > 0 ? reCategories : [rePrimaryCategory],
     notes: String(parsed.notes || "").trim(),

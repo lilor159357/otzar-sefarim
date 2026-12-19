@@ -2,6 +2,7 @@ import type { Express } from "express";
 import fs from "fs";
 import path from "path";
 import type { DbClient } from "../db/adapter.ts";
+import { resolveQueueRetryDecision } from "../ai/aiQueueRetry.ts";
 import { requireAdmin } from "../auth/adminAuth.ts";
 import { buildNormalizedBookSearch, enqueueSyncOutbox, newSyncId } from "../db/schema.ts";
 import { fallbackT, type StringsTranslateFn } from "../../shared/strings/engine.ts";
@@ -1018,11 +1019,27 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
               nextItem.id
             );
           } else if (abortEntry.reason !== "deleted" && !curRow?.deleted_at) {
-            db.run(
-              "UPDATE ai_catalog_queue SET processing_status = 'error', processing_started_at = NULL, error_message = ? WHERE id = ?",
-              formatGeminiError(err),
-              nextItem.id
-            );
+            const formattedMsg = formatGeminiError(err);
+            let metaObj: Record<string, any> = {};
+            try { metaObj = JSON.parse(nextItem.extracted_json || "{}"); } catch {}
+            const curAttempts = Number(metaObj._retry_quota_attempts || 0);
+            const decision = resolveQueueRetryDecision(formattedMsg, curAttempts);
+            if (decision.shouldRetry) {
+              metaObj._retry_quota_attempts = decision.nextAttempts;
+              db.run(
+                "UPDATE ai_catalog_queue SET processing_status = 'pending', processing_started_at = NULL, extracted_json = ?, error_message = ? WHERE id = ?",
+                JSON.stringify(metaObj),
+                `ממתין לשחרור מכסה (ניסיון ${decision.nextAttempts}/5): ${formattedMsg}`,
+                nextItem.id
+              );
+              await sleep(decision.waitMs);
+            } else {
+              db.run(
+                "UPDATE ai_catalog_queue SET processing_status = 'error', processing_started_at = NULL, error_message = ? WHERE id = ?",
+                formattedMsg,
+                nextItem.id
+              );
+            }
           }
         } finally {
           activeQueueAborts.delete(nextItem.id);

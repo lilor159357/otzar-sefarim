@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import * as XLSX from "xlsx";
 import type { DbClient } from "../db/adapter.ts";
+import { createRotatedBackupFile, removeSqliteSidecars } from "../maintenance/backupManager.ts";
 import { enqueueSyncOutbox, newSyncId } from "../db/schema.ts";
 import { extractTokenFromRequest, isAdminRequest, issueAdminToken, requireAdmin, revokeAdminToken } from "../auth/adminAuth.ts";
 import { generateLabelsPdfBuffer, type A4TemplateConfig, type LabelBookInput, type LabelDesignConfig } from "../pdf/labelsPdf.ts";
@@ -1079,20 +1080,19 @@ export function registerLabelsAndAdminRoutes(app: Express, db: DbClient, dataDir
     fs.mkdirSync(backupsDir, { recursive: true });
     const stamp = new Date().toISOString().slice(0, 10);
     const tmpDest = path.join(backupsDir, `download_tmp_${Date.now()}.db`);
+    try { db.checkpoint(); } catch {}
     db.backupTo(tmpDest);
+    removeSqliteSidecars(tmpDest);
     res.download(tmpDest, `otzar-backup-${stamp}.db`, () => {
       try {
         if (fs.existsSync(tmpDest)) fs.unlinkSync(tmpDest);
+        removeSqliteSidecars(tmpDest);
       } catch {}
     });
   });
 
   app.post("/api/backup/save-local", requireAdmin, (_req, res) => {
-    const backupsDir = path.join(dataDir, "backups");
-    fs.mkdirSync(backupsDir, { recursive: true });
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const dest = path.join(backupsDir, `otzar-backup-${stamp}.db`);
-    db.backupTo(dest);
+    const dest = createRotatedBackupFile(db, dataDir, "otzar-backup");
     res.json({ ok: true, path: dest });
   });
 }

@@ -1,0 +1,55 @@
+import React, { Suspense, lazy } from "react";
+import { Wrench } from "lucide-react";
+import { EmbeddingBackfillCard } from "./EmbeddingBackfillCard.tsx";
+import { DataQualityPanel } from "./DataQualityPanel.tsx";
+
+const SmartCsvPatchPanel = lazy(() =>
+  import("../SmartCsvPatchPanel.tsx").then((m) => ({ default: m.SmartCsvPatchPanel }))
+);
+const NormalizationCenterPanel = lazy(() =>
+  import("../NormalizationCenterPanel.tsx").then((m) => ({ default: m.NormalizationCenterPanel }))
+);
+
+interface ToolsModuleProps {
+  smartCsvFilteredBarcodes: string[] | null;
+  smartCsvFocusNonce: number;
+  onOpenBookByBarcode: (barcode: string, edit?: boolean) => void;
+  onCatalogUpdated: () => Promise<void>;
+}
+
+export const ToolsModule: React.FC<ToolsModuleProps> = ({
+  smartCsvFilteredBarcodes,
+  smartCsvFocusNonce,
+  onOpenBookByBarcode,
+  onCatalogUpdated,
+}) => {
+  return (
+    <div className="space-y-5 max-w-5xl">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
+          <Wrench className="w-6 h-6 text-[var(--otzar-accent)]" />
+          <span>כלים וטיוב נתונים</span>
+        </h1>
+        <p className="text-sm text-[var(--otzar-text-muted)] mt-0.5">
+          בדיקת כפילויות ומיקומים חסרים, השלמת חתימות חיפוש סמנטי, סריקה ועדכון CSV חכם, ומרכז האחדת ערכים.
+        </p>
+      </div>
+
+      <EmbeddingBackfillCard />
+
+      <DataQualityPanel
+        onOpenBookByBarcode={onOpenBookByBarcode}
+        onCatalogUpdated={onCatalogUpdated}
+      />
+
+      <Suspense fallback={<div className="py-4 text-sm text-[var(--otzar-text-muted)]">טוען כלי טיוב...</div>}>
+        <SmartCsvPatchPanel
+          initialFilteredBarcodes={smartCsvFilteredBarcodes}
+          focusNonce={smartCsvFocusNonce}
+          onCatalogUpdated={onCatalogUpdated}
+        />
+        <NormalizationCenterPanel onCatalogUpdated={onCatalogUpdated} />
+      </Suspense>
+    </div>
+  );
+};

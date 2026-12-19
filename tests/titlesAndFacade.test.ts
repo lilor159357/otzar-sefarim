@@ -69,7 +69,7 @@ describe("Multi-value fields, title deduplication & display layout", () => {
     );
     assert.deepEqual(
       multiFieldNormalizers.resolveBookCategories({ category: "הלכה", categories_json: JSON.stringify(['שו"ת']) }),
-      ["הלכה", 'שו"ת']
+      ["הלכה", "שו״ת"]
     );
   });
 
