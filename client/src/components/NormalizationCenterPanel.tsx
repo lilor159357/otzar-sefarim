@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, EyeOff, GitMerge, RefreshCw, RotateCcw, Search } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, EyeOff, GitMerge, RefreshCw, RotateCcw, Search } from "lucide-react";
 import { hasAuthorHonorificOrGenericPrefix } from "../lib/torahUtils.ts";
 
 export type NormalizationField = "author" | "publisher" | "category";
@@ -33,9 +33,27 @@ const FIELD_TABS: Array<{ id: NormalizationField; label: string; singular: strin
   { id: "category", label: "קטגוריות", singular: "קטגוריה" },
 ];
 
+const PANEL_EXPANDED_KEY = "otzar_norm_panel_expanded_v1";
+
 export const NormalizationCenterPanel: React.FC<NormalizationCenterPanelProps> = ({
   onCatalogUpdated,
 }) => {
+  const [expanded, setExpanded] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(PANEL_EXPANDED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleExpanded = () => {
+    setExpanded((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(PANEL_EXPANDED_KEY, next ? "1" : "0");
+      } catch {}
+      return next;
+    });
+  };
   const [field, setField] = useState<NormalizationField>("author");
   const [viewMode, setViewMode] = useState<"clusters" | "all">("clusters");
   const [honorificOnly, setHonorificOnly] = useState(false);
@@ -240,17 +258,31 @@ export const NormalizationCenterPanel: React.FC<NormalizationCenterPanelProps> =
   return (
     <div className="p-5 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] space-y-4" dir="rtl">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 font-semibold text-base">
+        <button
+          type="button"
+          onClick={toggleExpanded}
+          aria-expanded={expanded}
+          className="text-right cursor-pointer group flex-1 min-w-[220px]"
+        >
+          <div className="flex flex-wrap items-center gap-2 font-semibold text-base">
             <GitMerge className="w-4 h-4 text-[var(--otzar-accent)] shrink-0" />
-            <span>מרכז האחדת ערכים וזיהוי כפילויות</span>
+            <span className="group-hover:text-[var(--otzar-accent)] transition-colors">מרכז האחדת ערכים וזיהוי כפילויות</span>
+            {!loading && (
+              <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums ${
+                clusters.length > 0
+                  ? "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+                  : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+              }`}>
+                {clusters.length > 0 ? `${clusters.length} אשכולות` : "ללא כפילויות"}
+              </span>
+            )}
           </div>
           <p className="text-xs text-[var(--otzar-text-muted)] mt-1">
             איתור ומיזוג כפילויות כתיב, פיסוק והבדלי תארים (כגון הרב/רבי) לרוחב הקטלוג, כולל סנכרון אוטומטי לענן ולמובייל.
           </p>
-        </div>
+        </button>
         <div className="flex items-center gap-2 shrink-0">
-          {ignoredCount > 0 && (
+          {expanded && ignoredCount > 0 && (
             <button
               type="button"
               disabled={busyId !== null}
@@ -261,18 +293,30 @@ export const NormalizationCenterPanel: React.FC<NormalizationCenterPanelProps> =
               <span>הצג התעלמויות (<span className="tabular-nums">{ignoredCount}</span>)</span>
             </button>
           )}
+          {expanded && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void loadScan(field, precision)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] text-xs font-semibold hover:bg-[var(--otzar-surface)] cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              <span>סרוק מחדש</span>
+            </button>
+          )}
           <button
             type="button"
-            disabled={loading}
-            onClick={() => void loadScan(field, precision)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] text-xs font-semibold hover:bg-[var(--otzar-surface)] cursor-pointer disabled:opacity-50"
+            onClick={toggleExpanded}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] text-xs font-semibold hover:bg-[var(--otzar-surface)] cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-            <span>סרוק מחדש</span>
+            {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            <span>{expanded ? "קפל" : "פתח"}</span>
           </button>
         </div>
       </div>
 
+      {expanded && (
+        <div className="space-y-4">
       {/* Field Tabs + View Switcher + Filter Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--otzar-border-muted)] pb-3">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -438,7 +482,7 @@ export const NormalizationCenterPanel: React.FC<NormalizationCenterPanelProps> =
             </div>
           </div>
         ) : (
-          <div className="divide-y divide-[var(--otzar-border-muted)] border border-[var(--otzar-border-muted)] rounded-xl overflow-hidden">
+          <div className="divide-y divide-[var(--otzar-border-muted)] border border-[var(--otzar-border-muted)] rounded-xl max-h-[520px] overflow-y-auto">
             {filteredClusters.map((cl) => {
               const targetVal = targetByCluster[cl.id] ?? cl.suggestedTarget;
               const selectedSet = new Set(selectedByCluster[cl.id] || []);
@@ -675,6 +719,8 @@ export const NormalizationCenterPanel: React.FC<NormalizationCenterPanelProps> =
             )}
           </div>
         )
+      )}
+        </div>
       )}
     </div>
   );
