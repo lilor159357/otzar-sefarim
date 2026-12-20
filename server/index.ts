@@ -20,7 +20,7 @@ import { registerCsvPatchRoutes } from "./routes/csvPatch.ts";
 import { registerCsvPendingProposalRoutes } from "./routes/csvPendingProposals.ts";
 import { registerDataQualityRoutes } from "./routes/dataQuality.ts";
 import { registerBugReportRoutes } from "./routes/bugReports.ts";
-import { processPendingBugReports } from "./maintenance/bugReportOutbox.ts";
+import { isDesktopNotifyEnabled, processPendingBugReports } from "./maintenance/bugReportOutbox.ts";
 import { pruneBackupsDir, pruneSyncedOutbox } from "./maintenance/backupManager.ts";
 import { registerSyncRoutes } from "./routes/sync.ts";
 import { registerStringsRoutes } from "./routes/strings.ts";
@@ -48,6 +48,13 @@ export interface OtzarServerOptions {
   certSummary?: { loadedCount: number; mode: string };
   desktopUpdater?: DesktopUpdaterBridge;
   onStartupProgress?: (stage: "db_opening" | "routes_ready" | "server_listening", port?: number) => void;
+  onNewBugReport?: (report: {
+    reportId: string;
+    reportType: "bug" | "idea";
+    title: string;
+    platform: string;
+    createdAt: string;
+  }) => void;
 }
 
 export interface StartedOtzarServer {
@@ -195,6 +202,16 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
     }
   );
   registerSyncRoutes(app, db, syncService, stringsStore.t);
+  syncService.setOnNewBugReport((report) => {
+    if (!isDesktopNotifyEnabled(db)) return;
+    options.onNewBugReport?.({
+      reportId: report.reportId,
+      reportType: report.reportType,
+      title: report.title,
+      platform: report.platform,
+      createdAt: report.createdAt,
+    });
+  });
   registerBugReportRoutes(app, db, syncService, appVersion);
   const bugOutboxTimer = setInterval(() => {
     void processPendingBugReports(db, syncService).catch(() => {});

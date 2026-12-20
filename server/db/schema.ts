@@ -277,6 +277,8 @@ export function initSchemaAndSeed(db: DbClient): void {
       firestore_status TEXT NOT NULL DEFAULT 'pending',
       email_status TEXT NOT NULL DEFAULT 'pending',
       github_issue_url TEXT,
+      triage_status TEXT NOT NULL DEFAULT 'open',
+      resolved_at TEXT,
       attempts INTEGER NOT NULL DEFAULT 0,
       last_error TEXT,
       next_retry_at TEXT,

@@ -3,6 +3,7 @@ import { CheckCircle2, Mail, Send, AlertTriangle } from "lucide-react";
 
 export const BugReportWebhookSettings: React.FC = () => {
   const [enabled, setEnabled] = useState(false);
+  const [desktopNotifyEnabled, setDesktopNotifyEnabled] = useState(true);
   const [url, setUrl] = useState("");
   const [secretInput, setSecretInput] = useState("");
   const [hasSecret, setHasSecret] = useState(false);
@@ -17,6 +18,7 @@ export const BugReportWebhookSettings: React.FC = () => {
       .then((d) => {
         if (!d) return;
         setEnabled(Boolean(d.enabled));
+        setDesktopNotifyEnabled(d.desktopNotifyEnabled !== false);
         setUrl(String(d.url || ""));
         setHasSecret(Boolean(d.hasSecret));
       })
@@ -33,6 +35,7 @@ export const BugReportWebhookSettings: React.FC = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           enabled,
+          desktopNotifyEnabled,
           url: url.trim(),
           secret: secretInput.trim() || undefined,
         }),
@@ -90,6 +93,15 @@ export const BugReportWebhookSettings: React.FC = () => {
           <span>הפעל שליחה מיידית</span>
         </label>
       </div>
+      <label className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-xs cursor-pointer">
+        <span className="font-semibold">התראת Windows בזמן אמת על באג או רעיון חדש</span>
+        <input
+          type="checkbox"
+          checked={desktopNotifyEnabled}
+          onChange={(e) => setDesktopNotifyEnabled(e.target.checked)}
+          className="accent-[var(--otzar-accent)]"
+        />
+      </label>
       <p className="text-xs text-[var(--otzar-text-muted)]">
         נשמר מקומית בלבד (לעולם אינו נשלח ל-Firestore ציבורי או ל-Git). מתאים ל-Google Apps Script Web App.
       </p>

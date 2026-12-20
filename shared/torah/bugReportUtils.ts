@@ -1,6 +1,7 @@
 export type BugReportType = "bug" | "idea";
 export type BugReportPlatform = "desktop" | "mobile";
 export type BugReportDeliveryStatus = "pending" | "sent" | "failed" | "disabled";
+export type BugReportTriageStatus = "open" | "resolved";
 
 export const MAX_SCREENSHOT_BASE64_LENGTH = 420_000;
 export const MAX_ERROR_BUFFER_SIZE = 10;
@@ -32,7 +33,185 @@ export interface BugReportListItem {
   attempts: number;
   lastError: string | null;
   createdAt: string;
+  triageStatus: BugReportTriageStatus;
+  resolvedAt: string | null;
   source: "local" | "firestore" | "merged";
+}
+
+export interface LocalBugReportRowLike {
+  report_id: string;
+  report_type: string;
+  title: string;
+  category: string;
+  description: string;
+  context_text: string;
+  platform: string;
+  app_version: string;
+  screenshot_base64: string | null;
+  firestore_status: BugReportDeliveryStatus;
+  email_status: BugReportDeliveryStatus;
+  github_issue_url: string | null;
+  attempts: number;
+  last_error: string | null;
+  created_at: string;
+  triage_status?: string | null;
+  resolved_at?: string | null;
+}
+
+export interface RemoteBugReportLike {
+  reportId: string;
+  reportType: BugReportType;
+  title: string;
+  category: string;
+  description: string;
+  contextText: string;
+  platform: string;
+  appVersion: string;
+  screenshotBase64: string | null;
+  status: string;
+  triageStatus?: string | null;
+  resolvedAt?: string | null;
+  githubIssueUrl: string | null;
+  createdAt: string;
+}
+
+export function normalizeTriageStatus(raw: unknown): BugReportTriageStatus {
+  return String(raw || "").trim().toLowerCase() === "resolved" ? "resolved" : "open";
+}
+
+export function mergeBugReportsList(
+  localRows: LocalBugReportRowLike[],
+  remoteRows: RemoteBugReportLike[]
+): { reports: BugReportListItem[]; openCount: number } {
+  const byId = new Map<string, BugReportListItem>();
+  for (const row of localRows) {
+    byId.set(row.report_id, {
+      reportId: row.report_id,
+      reportType: normalizeReportType(row.report_type),
+      title: row.title,
+      category: row.category,
+      description: row.description,
+      contextText: row.context_text,
+      platform: row.platform,
+      appVersion: row.app_version,
+      screenshotBase64: row.screenshot_base64,
+      firestoreStatus: row.firestore_status,
+      emailStatus: row.email_status,
+      githubIssueUrl: row.github_issue_url,
+      attempts: row.attempts,
+      lastError: row.last_error,
+      createdAt: row.created_at,
+      triageStatus: normalizeTriageStatus(row.triage_status),
+      resolvedAt: row.resolved_at || null,
+      source: "local",
+    });
+  }
+  for (const r of remoteRows) {
+    const remoteTriage = normalizeTriageStatus(r.triageStatus);
+    const remoteResolvedAt = r.resolvedAt || null;
+    const existing = byId.get(r.reportId);
+    if (existing) {
+      existing.source = "merged";
+      existing.firestoreStatus = r.status === "processed" ? "processed" : "sent";
+      if (r.githubIssueUrl) existing.githubIssueUrl = r.githubIssueUrl;
+      if (!existing.screenshotBase64 && r.screenshotBase64) existing.screenshotBase64 = r.screenshotBase64;
+      // Remote Firestore triage is the shared source of truth once synced
+      if (r.triageStatus === "resolved" || r.triageStatus === "open") {
+        existing.triageStatus = remoteTriage;
+        existing.resolvedAt = remoteTriage === "resolved" ? (remoteResolvedAt || existing.resolvedAt) : null;
+      }
+    } else {
+      byId.set(r.reportId, {
+        reportId: r.reportId,
+        reportType: normalizeReportType(r.reportType),
+        title: r.title,
+        category: r.category,
+        description: r.description,
+        contextText: r.contextText,
+        platform: r.platform,
+        appVersion: r.appVersion,
+        screenshotBase64: r.screenshotBase64,
+        firestoreStatus: r.status === "processed" ? "processed" : "open",
+        emailStatus: "disabled",
+        githubIssueUrl: r.githubIssueUrl,
+        attempts: 0,
+        lastError: null,
+        createdAt: r.createdAt,
+        triageStatus: remoteTriage,
+        resolvedAt: remoteTriage === "resolved" ? remoteResolvedAt : null,
+        source: "firestore",
+      });
+    }
+  }
+  const reports = Array.from(byId.values()).sort((a, b) =>
+    (b.createdAt || "").localeCompare(a.createdAt || "")
+  );
+  const openCount = reports.filter((r) => r.triageStatus !== "resolved").length;
+  return { reports, openCount };
+}
+
+/**
+ * Tracks real-time Firestore bug_reports snapshots without firing notification
+ * storms on initial load. Emits ONLY reports not seen before whose createdAt
+ * is at or after listenerStartedAt.
+ */
+export class BugReportSnapshotTracker<T extends { reportId: string; createdAt: string; triageStatus?: string | null; resolvedAt?: string | null }> {
+  private listenerStartedAtMs: number;
+  private initialized = false;
+  private seenIds = new Set<string>();
+  private cache: T[] = [];
+
+  constructor(listenerStartedAtMs: number = Date.now()) {
+    this.listenerStartedAtMs = listenerStartedAtMs;
+  }
+
+  public reset(listenerStartedAtMs: number = Date.now()): void {
+    this.listenerStartedAtMs = listenerStartedAtMs;
+    this.initialized = false;
+    this.seenIds.clear();
+    this.cache = [];
+  }
+
+  public isInitialized(): boolean {
+    return this.initialized;
+  }
+
+  public getCached(): T[] {
+    return this.cache.slice();
+  }
+
+  public getListenerStartedAtMs(): number {
+    return this.listenerStartedAtMs;
+  }
+
+  public updateCachedTriage(reportId: string, triageStatus: BugReportTriageStatus, resolvedAt: string | null): void {
+    this.cache = this.cache.map((item) =>
+      item.reportId === reportId
+        ? { ...item, triageStatus, resolvedAt: triageStatus === "resolved" ? resolvedAt : null }
+        : item
+    );
+  }
+
+  public ingestSnapshot(items: T[]): T[] {
+    this.cache = items.slice();
+    if (!this.initialized) {
+      for (const item of items) {
+        if (item.reportId) this.seenIds.add(item.reportId);
+      }
+      this.initialized = true;
+      return [];
+    }
+    const newlyCreated: T[] = [];
+    for (const item of items) {
+      if (!item.reportId || this.seenIds.has(item.reportId)) continue;
+      this.seenIds.add(item.reportId);
+      const createdMs = Date.parse(item.createdAt || "");
+      if (Number.isFinite(createdMs) && createdMs >= this.listenerStartedAtMs) {
+        newlyCreated.push(item);
+      }
+    }
+    return newlyCreated;
+  }
 }
 
 export function normalizeReportType(raw: unknown): BugReportType {

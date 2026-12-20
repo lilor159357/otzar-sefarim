@@ -23,6 +23,7 @@ import {
   query,
   setDoc,
   startAfter,
+  updateDoc,
   where,
   writeBatch,
   type DocumentData,
@@ -35,6 +36,12 @@ import {
 import type { DbClient } from "../db/adapter.ts";
 import { RelayChunkAssembler, type RelayAssemblyCompletion } from "./relayChunkAssembler.ts";
 import { parseTagsSafe } from "../../shared/torah/tags.ts";
+import {
+  BugReportSnapshotTracker,
+  normalizeTriageStatus,
+  type BugReportTriageStatus,
+  type RemoteBugReportLike,
+} from "../../shared/torah/bugReportUtils.ts";
 import { applyInitialRelayCopiesCount } from "../../shared/torah/relayCopies.ts";
 import {
   applyInitialRelayShelfMeasuredMeta,
@@ -482,6 +489,8 @@ export class OtzarFirebaseSyncService {
   private deviceId: string;
   private appVersion: string;
   private onConnected?: () => void;
+  private onNewBugReport?: (report: RemoteBugReportLike) => void;
+  private bugReportTracker = new BugReportSnapshotTracker<RemoteBugReportLike>();
   private stopped = false;
 
   constructor(db: DbClient, dataDir: string, onRelayArrived: () => void, stringsStore?: DesktopStringsStore, appVersion = "", onConnected?: () => void) {
@@ -607,6 +616,10 @@ export class OtzarFirebaseSyncService {
     await this.teardownClient();
   }
 
+  public setOnNewBugReport(cb: (report: RemoteBugReportLike) => void): void {
+    this.onNewBugReport = cb;
+  }
+
   public getStatus(): FirebaseSyncStatus {
     const cfg = this.loadConfig();
     const configured = Boolean(cfg.config && cfg.email && cfg.password);
@@ -652,6 +665,7 @@ export class OtzarFirebaseSyncService {
     this.relayChunkAssembler.clearAll();
     this.connected = false;
     this.uid = null;
+    this.bugReportTracker.reset();
     if (this.periodicTimer) {
       clearInterval(this.periodicTimer);
       this.periodicTimer = null;
@@ -897,6 +911,32 @@ export class OtzarFirebaseSyncService {
       }
     );
     this.unsubscribers.push(unsubRelay);
+
+    // 1b. Real-time listener on bug_reports (limit 25, newest first)
+    this.bugReportTracker.reset(Date.now());
+    const bugReportsQuery = query(
+      collection(fsClient, "bug_reports"),
+      orderBy("created_at", "desc"),
+      limit(25)
+    );
+    const unsubBugReports = onSnapshot(
+      bugReportsQuery,
+      (snap) => {
+        const docs: RemoteBugReportLike[] = snap.docs.map((d) => this.mapBugReportDoc(d.id, d.data()));
+        const newlyCreated = this.bugReportTracker.ingestSnapshot(docs);
+        if (newlyCreated.length > 0 && this.onNewBugReport) {
+          for (const rep of newlyCreated) {
+            try {
+              this.onNewBugReport(rep);
+            } catch {}
+          }
+        }
+      },
+      (err) => {
+        console.warn("[BugReports] onSnapshot error:", formatFirebaseErrorHe(err));
+      }
+    );
+    this.unsubscribers.push(unsubBugReports);
 
     // 2. Economical incremental listeners (only documents changed AFTER current cursor -> 0 idle reads)
     const entities: Array<{ col: string; entity: "cabinet" | "cabinet_shelf" | "book" | "borrower" | "loan" }> = [
@@ -1227,48 +1267,75 @@ export class OtzarFirebaseSyncService {
       screenshot_base64: safeShot,
       user_email: params.userEmail || "desktop-user",
       status: "open",
+      triage_status: "open",
+      resolved_at: null,
       created_at: nowIso,
     });
     return { ok: true, reportId };
   }
 
-  public async listRecentBugReports(maxItems = 50): Promise<Array<{
-    reportId: string;
-    reportType: "bug" | "idea";
-    title: string;
-    category: string;
-    description: string;
-    contextText: string;
-    platform: string;
-    appVersion: string;
-    screenshotBase64: string | null;
-    status: string;
-    githubIssueUrl: string | null;
-    createdAt: string;
-  }>> {
+  private mapBugReportDoc(docId: string, rawData: Record<string, unknown> | undefined): RemoteBugReportLike {
+    const data = rawData || {};
+    return {
+      reportId: String(data.report_id || docId),
+      reportType: String(data.report_type || "") === "idea" ? "idea" : "bug",
+      title: String(data.title || ""),
+      category: String(data.category || "כללי"),
+      description: String(data.description || ""),
+      contextText: String(data.context_text || ""),
+      platform: String(data.platform || "Desktop"),
+      appVersion: String(data.app_version || ""),
+      screenshotBase64: typeof data.screenshot_base64 === "string" ? data.screenshot_base64 : null,
+      status: String(data.status || "open"),
+      triageStatus: normalizeTriageStatus(data.triage_status),
+      resolvedAt: typeof data.resolved_at === "string" && data.resolved_at ? data.resolved_at : null,
+      githubIssueUrl: typeof data.github_issue_url === "string" ? data.github_issue_url : null,
+      createdAt: String(data.created_at || ""),
+    };
+  }
+
+  public async listRecentBugReports(maxItems = 50, options?: { forceRefresh?: boolean }): Promise<RemoteBugReportLike[]> {
     if (!this.firestore || !this.connected) return [];
+    // Prefer live onSnapshot cache to avoid duplicate Firestore reads
+    if (!options?.forceRefresh && this.bugReportTracker.isInitialized()) {
+      return this.bugReportTracker.getCached().slice(0, maxItems);
+    }
     try {
       const q = query(collection(this.firestore, "bug_reports"), orderBy("created_at", "desc"), limit(maxItems));
       const snap = await getDocs(q);
-      return snap.docs.map((d) => {
-        const data = d.data() || {};
-        return {
-          reportId: String(data.report_id || d.id),
-          reportType: String(data.report_type || "") === "idea" ? "idea" : "bug",
-          title: String(data.title || ""),
-          category: String(data.category || "כללי"),
-          description: String(data.description || ""),
-          contextText: String(data.context_text || ""),
-          platform: String(data.platform || "Desktop"),
-          appVersion: String(data.app_version || ""),
-          screenshotBase64: typeof data.screenshot_base64 === "string" ? data.screenshot_base64 : null,
-          status: String(data.status || "open"),
-          githubIssueUrl: typeof data.github_issue_url === "string" ? data.github_issue_url : null,
-          createdAt: String(data.created_at || ""),
-        };
-      });
+      return snap.docs.map((d) => this.mapBugReportDoc(d.id, d.data()));
     } catch {
-      return [];
+      return this.bugReportTracker.getCached().slice(0, maxItems);
+    }
+  }
+
+  /**
+   * Updates ONLY triage_status + resolved_at in Firestore without touching status
+   * (which is owned by scripts/process-bug-reports.mjs).
+   */
+  public async updateBugReportTriage(
+    reportId: string,
+    triageStatus: BugReportTriageStatus,
+    resolvedAtIso: string | null = triageStatus === "resolved" ? new Date().toISOString() : null
+  ): Promise<{ ok: boolean; updatedFirestore: boolean; resolvedAt: string | null; error?: string }> {
+    const nextResolvedAt = triageStatus === "resolved" ? resolvedAtIso || new Date().toISOString() : null;
+    this.bugReportTracker.updateCachedTriage(reportId, triageStatus, nextResolvedAt);
+    if (!this.firestore || !this.connected) {
+      return { ok: true, updatedFirestore: false, resolvedAt: nextResolvedAt };
+    }
+    try {
+      const ref = doc(this.firestore, "bug_reports", reportId);
+      await updateDoc(ref, {
+        triage_status: triageStatus,
+        resolved_at: nextResolvedAt,
+      });
+      return { ok: true, updatedFirestore: true, resolvedAt: nextResolvedAt };
+    } catch (err: any) {
+      const code = String(err?.code || "");
+      if (code === "not-found" || String(err?.message || "").includes("No document to update")) {
+        return { ok: true, updatedFirestore: false, resolvedAt: nextResolvedAt };
+      }
+      return { ok: false, updatedFirestore: false, resolvedAt: nextResolvedAt, error: formatFirebaseErrorHe(err) };
     }
   }
 

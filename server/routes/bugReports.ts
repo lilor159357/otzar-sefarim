@@ -5,15 +5,18 @@ import type { OtzarFirebaseSyncService } from "../sync/firebaseSync.ts";
 import {
   enqueueBugReport,
   getBugReportWebhookConfig,
+  isDesktopNotifyEnabled,
   listLocalBugReports,
   processPendingBugReports,
   saveBugReportWebhookConfig,
+  saveDesktopNotifyEnabled,
   sendWebhookReport,
+  updateLocalBugReportTriage,
 } from "../maintenance/bugReportOutbox.ts";
 import {
   buildWebhookPayload,
-  normalizeReportType,
-  type BugReportListItem,
+  mergeBugReportsList,
+  type BugReportTriageStatus,
 } from "../../shared/torah/bugReportUtils.ts";
 
 export function registerBugReportRoutes(
@@ -64,69 +67,66 @@ export function registerBugReportRoutes(
     }
   });
 
-  // Admin-only: unified view of local outbox + recent Firestore reports
+  // Admin-only: unified view of local outbox + live Firestore cache
   app.get("/api/bug-reports", requireAdmin, async (_req, res) => {
     try {
       const localRows = listLocalBugReports(db, 60);
       const remoteRows = await syncService.listRecentBugReports(60).catch(() => []);
-      const byId = new Map<string, BugReportListItem>();
-
-      for (const row of localRows) {
-        byId.set(row.report_id, {
-          reportId: row.report_id,
-          reportType: normalizeReportType(row.report_type),
-          title: row.title,
-          category: row.category,
-          description: row.description,
-          contextText: row.context_text,
-          platform: row.platform,
-          appVersion: row.app_version,
-          screenshotBase64: row.screenshot_base64,
-          firestoreStatus: row.firestore_status,
-          emailStatus: row.email_status,
-          githubIssueUrl: row.github_issue_url,
-          attempts: row.attempts,
-          lastError: row.last_error,
-          createdAt: row.created_at,
-          source: "local",
-        });
-      }
-
-      for (const r of remoteRows) {
-        const existing = byId.get(r.reportId);
-        if (existing) {
-          existing.source = "merged";
-          existing.firestoreStatus = r.status === "processed" ? "processed" : "sent";
-          if (r.githubIssueUrl) existing.githubIssueUrl = r.githubIssueUrl;
-          if (!existing.screenshotBase64 && r.screenshotBase64) existing.screenshotBase64 = r.screenshotBase64;
-        } else {
-          byId.set(r.reportId, {
-            reportId: r.reportId,
-            reportType: normalizeReportType(r.reportType),
-            title: r.title,
-            category: r.category,
-            description: r.description,
-            contextText: r.contextText,
-            platform: r.platform,
-            appVersion: r.appVersion,
-            screenshotBase64: r.screenshotBase64,
-            firestoreStatus: r.status === "processed" ? "processed" : "open",
-            emailStatus: "disabled",
-            githubIssueUrl: r.githubIssueUrl,
-            attempts: 0,
-            lastError: null,
-            createdAt: r.createdAt,
-            source: "firestore",
-          });
-        }
-      }
-
-      const reports = Array.from(byId.values()).sort((a, b) =>
-        (b.createdAt || "").localeCompare(a.createdAt || "")
-      );
-      res.json({ ok: true, reports });
+      const { reports, openCount } = mergeBugReportsList(localRows, remoteRows);
+      res.json({ ok: true, reports, openCount });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || "שגיאה בטעינת הדיווחים" });
+    }
+  });
+
+  // Lightweight summary for extension badge polling (no base64 screenshots)
+  app.get("/api/bug-reports/summary", requireAdmin, async (_req, res) => {
+    try {
+      const localRows = listLocalBugReports(db, 60);
+      const remoteRows = await syncService.listRecentBugReports(60).catch(() => []);
+      const { reports, openCount } = mergeBugReportsList(localRows, remoteRows);
+      res.json({ ok: true, openCount, totalCount: reports.length });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || "שגיאה בטעינת סיכום הדיווחים" });
+    }
+  });
+
+  // Shared triage status update (updates triage_status + resolved_at only; NEVER touches status)
+  app.patch("/api/bug-reports/:id/triage", requireAdmin, async (req, res) => {
+    try {
+      const reportId = String(req.params.id || "").trim();
+      if (!reportId) {
+        return res.status(400).json({ error: "מזהה דיווח חסר" });
+      }
+      const rawStatus = String(req.body?.triageStatus || "").trim().toLowerCase();
+      if (rawStatus !== "open" && rawStatus !== "resolved") {
+        return res.status(400).json({ error: "ערך triageStatus לא תקין (חובה open או resolved)" });
+      }
+      const triageStatus: BugReportTriageStatus = rawStatus;
+      const resolvedAt = triageStatus === "resolved" ? new Date().toISOString() : null;
+
+      const localRes = updateLocalBugReportTriage(db, reportId, triageStatus, resolvedAt);
+      const remoteRes = await syncService.updateBugReportTriage(reportId, triageStatus, resolvedAt);
+      if (!remoteRes.ok && !localRes.updated) {
+        return res.status(502).json({ ok: false, error: remoteRes.error || "שגיאה בעדכון סטטוס הדיווח" });
+      }
+
+      const localRows = listLocalBugReports(db, 60);
+      const remoteRows = await syncService.listRecentBugReports(60).catch(() => []);
+      const { openCount } = mergeBugReportsList(localRows, remoteRows);
+
+      res.json({
+        ok: true,
+        reportId,
+        triageStatus,
+        resolvedAt: remoteRes.resolvedAt ?? localRes.resolvedAt,
+        updatedLocal: localRes.updated,
+        updatedFirestore: remoteRes.updatedFirestore,
+        openCount,
+        warning: remoteRes.ok ? undefined : remoteRes.error,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || "שגיאה בעדכון סטטוס הדיווח" });
     }
   });
 
@@ -145,23 +145,29 @@ export function registerBugReportRoutes(
       enabled: cfg.enabled,
       url: cfg.url,
       hasSecret: Boolean(cfg.secret),
+      desktopNotifyEnabled: isDesktopNotifyEnabled(db),
     });
   });
 
   app.put("/api/bug-reports/webhook-config", requireAdmin, (req, res) => {
     try {
-      const { enabled, url, secret, clearSecret } = req.body || {};
+      const { enabled, url, secret, clearSecret, desktopNotifyEnabled } = req.body || {};
       const next = saveBugReportWebhookConfig(db, {
         enabled: typeof enabled === "boolean" ? enabled : undefined,
         url: typeof url === "string" ? url : undefined,
         secret: typeof secret === "string" ? secret : undefined,
         clearSecret: Boolean(clearSecret),
       });
+      const notifyEnabled =
+        typeof desktopNotifyEnabled === "boolean"
+          ? saveDesktopNotifyEnabled(db, desktopNotifyEnabled)
+          : isDesktopNotifyEnabled(db);
       res.json({
         ok: true,
         enabled: next.enabled,
         url: next.url,
         hasSecret: Boolean(next.secret),
+        desktopNotifyEnabled: notifyEnabled,
       });
     } catch (err: any) {
       res.status(400).json({ error: err?.message || "שגיאה בשמירת הגדרות Webhook" });

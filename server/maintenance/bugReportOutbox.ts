@@ -6,6 +6,7 @@ import {
   sanitizeErrorEntry,
   sanitizeScreenshotBase64,
   type BugReportDeliveryStatus,
+  type BugReportTriageStatus,
   type BugReportType,
   type BugReportWebhookPayload,
 } from "../../shared/torah/bugReportUtils.ts";
@@ -13,6 +14,7 @@ import {
 export const WEBHOOK_SETTING_URL = "bug_report_webhook_url";
 export const WEBHOOK_SETTING_SECRET = "bug_report_webhook_secret";
 export const WEBHOOK_SETTING_ENABLED = "bug_report_webhook_enabled";
+export const SETTING_DESKTOP_NOTIFY_ENABLED = "bug_report_desktop_notify";
 const MAX_OUTBOX_ATTEMPTS = 10;
 
 export interface BugReportOutboxRow {
@@ -30,6 +32,8 @@ export interface BugReportOutboxRow {
   firestore_status: BugReportDeliveryStatus;
   email_status: BugReportDeliveryStatus;
   github_issue_url: string | null;
+  triage_status?: BugReportTriageStatus;
+  resolved_at?: string | null;
   attempts: number;
   last_error: string | null;
   next_retry_at: string | null;
@@ -314,7 +318,59 @@ export async function processPendingBugReports(
   }
 }
 
+export function ensureBugReportOutboxColumns(db: DbClient): void {
+  try {
+    const cols = db.all<{ name: string }>("PRAGMA table_info(bug_report_outbox)");
+    if (!Array.isArray(cols) || cols.length === 0) return;
+    const names = new Set(cols.map((c) => c.name));
+    if (!names.has("triage_status")) {
+      db.run("ALTER TABLE bug_report_outbox ADD COLUMN triage_status TEXT NOT NULL DEFAULT 'open'");
+    }
+    if (!names.has("resolved_at")) {
+      db.run("ALTER TABLE bug_report_outbox ADD COLUMN resolved_at TEXT");
+    }
+  } catch {
+    // Non-fatal for minimal test stubs or already-migrated schemas
+  }
+}
+
+export function isDesktopNotifyEnabled(db: DbClient): boolean {
+  const val = getSetting(db, SETTING_DESKTOP_NOTIFY_ENABLED);
+  if (val === "") return true; // default: enabled
+  return val === "1" || val === "true";
+}
+
+export function saveDesktopNotifyEnabled(db: DbClient, enabled: boolean): boolean {
+  setSetting(db, SETTING_DESKTOP_NOTIFY_ENABLED, enabled ? "1" : "0");
+  return isDesktopNotifyEnabled(db);
+}
+
+export function updateLocalBugReportTriage(
+  db: DbClient,
+  reportId: string,
+  triageStatus: BugReportTriageStatus,
+  resolvedAtIso: string | null = triageStatus === "resolved" ? new Date().toISOString() : null
+): { updated: boolean; resolvedAt: string | null } {
+  ensureBugReportOutboxColumns(db);
+  const existing = db.get<{ report_id: string }>(
+    "SELECT report_id FROM bug_report_outbox WHERE report_id = ?",
+    reportId
+  );
+  if (!existing) return { updated: false, resolvedAt: resolvedAtIso };
+  const nowIso = new Date().toISOString();
+  const nextResolvedAt = triageStatus === "resolved" ? resolvedAtIso || nowIso : null;
+  db.run(
+    "UPDATE bug_report_outbox SET triage_status = ?, resolved_at = ?, updated_at = ? WHERE report_id = ?",
+    triageStatus,
+    nextResolvedAt,
+    nowIso,
+    reportId
+  );
+  return { updated: true, resolvedAt: nextResolvedAt };
+}
+
 export function listLocalBugReports(db: DbClient, maxItems = 50): BugReportOutboxRow[] {
+  ensureBugReportOutboxColumns(db);
   return db.all<BugReportOutboxRow>(
     "SELECT * FROM bug_report_outbox ORDER BY created_at DESC LIMIT ?",
     maxItems

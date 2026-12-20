@@ -96,6 +96,8 @@ export default function App() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [showPinModal, setShowPinModal] = useState(false);
   const [showBugReportModal, setShowBugReportModal] = useState(false);
+  const [bugModalInitialTab, setBugModalInitialTab] = useState<"compose" | "sent">("compose");
+  const [bugModalFocusId, setBugModalFocusId] = useState<string | null>(null);
   const [bugReportToast, setBugReportToast] = useState<string | null>(null);
   const [updateBehindCount, setUpdateBehindCount] = useState(0);
   const [updateReadyToInstall, setUpdateReadyToInstall] = useState(false);
@@ -408,6 +410,17 @@ export default function App() {
       void refreshSettingsAndCabinetsIfChanged();
     }
   }, [effectiveTab]);
+
+  // Open BugReportModal on "sent" tab when clicking a Windows real-time notification
+  useEffect(() => {
+    const desktop = (window as any)?.otzarDesktop;
+    if (!desktop?.onOpenBugReports) return;
+    return desktop.onOpenBugReports((payload: { reportId?: string }) => {
+      setBugModalInitialTab("sent");
+      setBugModalFocusId(payload?.reportId || null);
+      setShowBugReportModal(true);
+    });
+  }, []);
 
   useEffect(() => {
     setBugContextTab(effectiveTab);
@@ -866,7 +879,13 @@ export default function App() {
         <Suspense fallback={null}>
           <BugReportModal
             isOpen={showBugReportModal}
-            onClose={() => setShowBugReportModal(false)}
+            initialTab={bugModalInitialTab}
+            focusReportId={bugModalFocusId}
+            onClose={() => {
+              setShowBugReportModal(false);
+              setBugModalInitialTab("compose");
+              setBugModalFocusId(null);
+            }}
             onSubmittedToast={(msg) => {
               setBugReportToast(msg);
               setTimeout(() => setBugReportToast(null), 3500);

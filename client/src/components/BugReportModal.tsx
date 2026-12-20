@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Bug,
   Check,
+  CheckCircle2,
   Copy,
+  RotateCcw,
   ExternalLink,
   ImagePlus,
   Lightbulb,
@@ -34,6 +36,8 @@ interface BugReportModalProps {
   lastSearchQuery?: string | null;
   totalBooks?: number;
   totalCabinets?: number;
+  initialTab?: "compose" | "sent";
+  focusReportId?: string | null;
 }
 
 function statusPill(label: string, status: string) {
@@ -75,8 +79,10 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
   lastSearchQuery,
   totalBooks = 0,
   totalCabinets = 0,
+  initialTab = "compose",
+  focusReportId = null,
 }) => {
-  const [modalTab, setModalTab] = useState<"compose" | "sent">("compose");
+  const [modalTab, setModalTab] = useState<"compose" | "sent">(initialTab);
   const [reportType, setReportType] = useState<BugReportType>("bug");
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState("פענוח AI");
@@ -92,8 +98,25 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
   const [reports, setReports] = useState<BugReportListItem[]>([]);
   const [loadingReports, setLoadingReports] = useState(false);
   const [flushing, setFlushing] = useState(false);
+  const [triageFilter, setTriageFilter] = useState<"open" | "resolved" | "all">("open");
+  const [triageBusyId, setTriageBusyId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setModalTab(isAdmin && initialTab === "sent" ? "sent" : "compose");
+      if (focusReportId) {
+        setTriageFilter("all");
+      }
+    }
+  }, [isOpen, initialTab, focusReportId, isAdmin]);
+
+  useEffect(() => {
+    if (!isOpen || modalTab !== "sent" || !focusReportId || reports.length === 0) return;
+    const el = document.getElementById(`bug-report-card-${focusReportId}`);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [isOpen, modalTab, focusReportId, reports]);
 
   const loadReports = async () => {
     if (!isAdmin) return;
@@ -212,6 +235,39 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
       setSubmitting(false);
     }
   };
+
+  const handleToggleTriage = async (r: BugReportListItem) => {
+    const nextStatus = r.triageStatus === "resolved" ? "open" : "resolved";
+    setTriageBusyId(r.reportId);
+    try {
+      const res = await fetch(`/api/bug-reports/${encodeURIComponent(r.reportId)}/triage`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ triageStatus: nextStatus }),
+      });
+      if (res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setReports((prev) =>
+          prev.map((item) =>
+            item.reportId === r.reportId
+              ? { ...item, triageStatus: nextStatus, resolvedAt: d.resolvedAt ?? (nextStatus === "resolved" ? new Date().toISOString() : null) }
+              : item
+          )
+        );
+      }
+    } catch {}
+    finally {
+      setTriageBusyId(null);
+    }
+  };
+
+  const openReportsCount = reports.filter((r) => r.triageStatus !== "resolved").length;
+  const resolvedReportsCount = reports.filter((r) => r.triageStatus === "resolved").length;
+  const filteredReports = reports.filter((r) => {
+    if (triageFilter === "open") return r.triageStatus !== "resolved";
+    if (triageFilter === "resolved") return r.triageStatus === "resolved";
+    return true;
+  });
 
   const handleCopyPrompt = async (r: BugReportListItem) => {
     try {
@@ -487,16 +543,49 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
               </div>
             </div>
 
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ["open", `פתוחים (${openReportsCount})`],
+                  ["resolved", `טופלו (${resolvedReportsCount})`],
+                  ["all", `הכול (${reports.length})`],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setTriageFilter(key)}
+                  className={
+                    "px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer " +
+                    (triageFilter === key
+                      ? "bg-[var(--otzar-accent)] text-white border-[var(--otzar-accent)]"
+                      : "border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)] hover:bg-[var(--otzar-surface-alt)]")
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             {loadingReports ? (
               <div className="py-8 text-center text-sm text-[var(--otzar-text-muted)]">טוען דיווחים...</div>
-            ) : reports.length === 0 ? (
-              <div className="py-8 text-center text-sm text-[var(--otzar-text-muted)]">לא נמצאו דיווחים שנשלחו.</div>
+            ) : filteredReports.length === 0 ? (
+              <div className="py-8 text-center text-sm text-[var(--otzar-text-muted)]">
+                {triageFilter === "open" ? "אין דיווחים פתוחים." : triageFilter === "resolved" ? "אין דיווחים שסומנו כטופלו." : "לא נמצאו דיווחים שנשלחו."}
+              </div>
             ) : (
               <div className="space-y-2.5">
-                {reports.map((r) => (
+                {filteredReports.map((r) => (
                   <div
                     key={r.reportId}
-                    className="p-3.5 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] space-y-2"
+                    id={`bug-report-card-${r.reportId}`}
+                    className={
+                      "p-3.5 rounded-xl border bg-[var(--otzar-bg)] space-y-2 " +
+                      (focusReportId === r.reportId
+                        ? "border-[var(--otzar-accent)] ring-2 ring-[var(--otzar-accent)]/30"
+                        : r.triageStatus === "resolved"
+                        ? "border-emerald-300/60 dark:border-emerald-900/60 opacity-85"
+                        : "border-[var(--otzar-border-muted)]")
+                    }
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0 space-y-0.5">
@@ -534,6 +623,20 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
                     )}
 
                     <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={triageBusyId === r.reportId}
+                        onClick={() => void handleToggleTriage(r)}
+                        className={
+                          "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer disabled:opacity-50 " +
+                          (r.triageStatus === "resolved"
+                            ? "border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)] hover:bg-[var(--otzar-surface-alt)]"
+                            : "border-emerald-400 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300")
+                        }
+                      >
+                        {r.triageStatus === "resolved" ? <RotateCcw className="w-3 h-3" /> : <CheckCircle2 className="w-3 h-3" />}
+                        <span>{triageBusyId === r.reportId ? "מעדכן..." : r.triageStatus === "resolved" ? "החזר לפתוח" : "סמן כטופל"}</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => void handleCopyPrompt(r)}

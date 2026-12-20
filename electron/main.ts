@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, shell } from "electron";
+import { app, BrowserWindow, dialog, Menu, Notification, shell } from "electron";
 import { autoUpdater } from "electron-updater";
 import fs from "fs";
 import path from "path";
@@ -497,6 +497,31 @@ if (!gotSingleInstanceLock) {
         migratedFrom: migration.sourceDir,
         certSummary,
         desktopUpdater,
+        onNewBugReport: (report) => {
+          try {
+            if (!Notification.isSupported()) return;
+            const kindLabel = report.reportType === "idea" ? "רעיון חדש" : "באג חדש";
+            const platRaw = String(report.platform || "").toLowerCase();
+            const platLabel = platRaw.includes("mobile") || platRaw.includes("android") ? "מובייל" : "מחשב";
+            const iconPath = resolveAppIconPath(appRoot);
+            const notif = new Notification({
+              title: `${kindLabel} (${platLabel})`,
+              body: report.title || "התקבל דיווח חדש במערכת אוצר ספרים",
+              icon: iconPath,
+            });
+            notif.on("click", () => {
+              if (mainWindow && !mainWindow.isDestroyed()) {
+                if (mainWindow.isMinimized()) mainWindow.restore();
+                mainWindow.show();
+                mainWindow.focus();
+                mainWindow.webContents.send("otzar:open-bug-reports", { reportId: report.reportId });
+              }
+            });
+            notif.show();
+          } catch (err) {
+            console.warn("[OtzarDesktop] Failed to show bug report notification:", err);
+          }
+        },
         onStartupProgress: (stage, port) => {
           if (!activeHandoff) return;
           if (stage === "db_opening") {
