@@ -20,6 +20,7 @@ import type { BookRow, CabinetRow, HealthData, ModuleKey, RoomDimensions, Unifie
 import { parseVolumeNotationRules, sanitizeBookDisplayLayoutConfig, type BookDisplayLayoutConfig } from "./lib/torahUtils.ts";
 import type { SettingsSubTabKey } from "./components/settings/SettingsTab.tsx";
 import { useStrings } from "./lib/stringsContext.tsx";
+import { setBugContextBarcode, setBugContextSearch, setBugContextTab } from "./lib/bugReportContext.ts";
 import type { RecentUpdateInfo } from "./components/WhatsNewModal.tsx";
 import type { LabelsInitialFilter } from "./components/LabelsModule.tsx";
 
@@ -95,6 +96,7 @@ export default function App() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [showPinModal, setShowPinModal] = useState(false);
   const [showBugReportModal, setShowBugReportModal] = useState(false);
+  const [bugReportToast, setBugReportToast] = useState<string | null>(null);
   const [updateBehindCount, setUpdateBehindCount] = useState(0);
   const [updateReadyToInstall, setUpdateReadyToInstall] = useState(false);
   const [updateAvailableVer, setUpdateAvailableVer] = useState<string | null>(null);
@@ -284,6 +286,10 @@ export default function App() {
           setShowPinModal(true);
         }
       }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.code === "KeyB" || e.key.toLowerCase() === "b")) {
+        e.preventDefault();
+        setShowBugReportModal(true);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -386,6 +392,14 @@ export default function App() {
 
   const didMountTabRefresh = React.useRef(false);
   useEffect(() => {
+    setBugContextBarcode(quickEditBook?.book?.barcode || null);
+  }, [quickEditBook]);
+
+  useEffect(() => {
+    setBugContextSearch(searchQuery || null);
+  }, [searchQuery]);
+
+  useEffect(() => {
     if (!didMountTabRefresh.current) {
       didMountTabRefresh.current = true;
       return;
@@ -396,6 +410,7 @@ export default function App() {
   }, [effectiveTab]);
 
   useEffect(() => {
+    setBugContextTab(effectiveTab);
     setVisitedTabs((prev) => {
       if (prev.has(effectiveTab)) return prev;
       const next = new Set(prev);
@@ -838,11 +853,28 @@ export default function App() {
           />
         </Suspense>
       )}
+      {bugReportToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[110] rounded-xl bg-emerald-700 text-white px-4 py-2.5 text-sm font-bold shadow-lg"
+        >
+          {bugReportToast}
+        </div>
+      )}
       {showBugReportModal && (
         <Suspense fallback={null}>
           <BugReportModal
             isOpen={showBugReportModal}
             onClose={() => setShowBugReportModal(false)}
+            onSubmittedToast={(msg) => {
+              setBugReportToast(msg);
+              setTimeout(() => setBugReportToast(null), 3500);
+            }}
+            isAdmin={isAdmin}
+            activeTab={effectiveTab}
+            openBookBarcode={quickEditBook?.book?.barcode || null}
+            lastSearchQuery={searchQuery || null}
             appVersion={
               health?.appVersion
                 ? health.appVersion.startsWith("v")

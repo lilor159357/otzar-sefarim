@@ -261,6 +261,29 @@ export function initSchemaAndSeed(db: DbClient): void {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_cabinet_shelves_sync_id ON cabinet_shelves(sync_id);
     CREATE INDEX IF NOT EXISTS idx_cabinet_shelves_cab ON cabinet_shelves(cabinet_id, shelf_number);
+
+    CREATE TABLE IF NOT EXISTS bug_report_outbox (
+      report_id TEXT PRIMARY KEY,
+      report_type TEXT NOT NULL DEFAULT 'bug',
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'כללי',
+      description TEXT NOT NULL DEFAULT '',
+      context_text TEXT NOT NULL DEFAULT '',
+      diagnostics_json TEXT NOT NULL DEFAULT '{}',
+      screenshot_base64 TEXT,
+      platform TEXT NOT NULL DEFAULT 'desktop',
+      app_version TEXT NOT NULL DEFAULT '',
+      user_email TEXT NOT NULL DEFAULT 'desktop-user',
+      firestore_status TEXT NOT NULL DEFAULT 'pending',
+      email_status TEXT NOT NULL DEFAULT 'pending',
+      github_issue_url TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      next_retry_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_bug_report_outbox_status ON bug_report_outbox(firestore_status, email_status, created_at);
   `);
 
   // Safe idempotent migrations for existing databases

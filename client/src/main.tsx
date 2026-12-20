@@ -3,6 +3,9 @@ import { createRoot } from "react-dom/client";
 import App from "./App.tsx";
 import { StringsProvider } from "./lib/stringsContext.tsx";
 import "./index.css";
+import { installBugReportContextCapture } from "./lib/bugReportContext.ts";
+
+installBugReportContextCapture();
 
 interface ErrorBoundaryState {
   error: Error | null;

@@ -19,6 +19,8 @@ import { registerNormalizationRoutes } from "./routes/normalization.ts";
 import { registerCsvPatchRoutes } from "./routes/csvPatch.ts";
 import { registerCsvPendingProposalRoutes } from "./routes/csvPendingProposals.ts";
 import { registerDataQualityRoutes } from "./routes/dataQuality.ts";
+import { registerBugReportRoutes } from "./routes/bugReports.ts";
+import { processPendingBugReports } from "./maintenance/bugReportOutbox.ts";
 import { pruneBackupsDir, pruneSyncedOutbox } from "./maintenance/backupManager.ts";
 import { registerSyncRoutes } from "./routes/sync.ts";
 import { registerStringsRoutes } from "./routes/strings.ts";
@@ -182,8 +184,22 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
   registerUpdaterRoutes(app, db, ROOT_DIR, DATA_DIR, updaterHooks, options.desktopUpdater, appVersion, stringsStore.t);
 
   // Stage 7: Bidirectional Firebase Firestore Delta Sync & Mobile Relay Listener
-  syncService = new OtzarFirebaseSyncService(db, DATA_DIR, () => aiHooks.triggerQueueProcessing(), stringsStore);
+  syncService = new OtzarFirebaseSyncService(
+    db,
+    DATA_DIR,
+    () => aiHooks.triggerQueueProcessing(),
+    stringsStore,
+    appVersion,
+    () => {
+      void processPendingBugReports(db, syncService, { forceIgnoreSchedule: true }).catch(() => {});
+    }
+  );
   registerSyncRoutes(app, db, syncService, stringsStore.t);
+  registerBugReportRoutes(app, db, syncService, appVersion);
+  const bugOutboxTimer = setInterval(() => {
+    void processPendingBugReports(db, syncService).catch(() => {});
+  }, 60_000);
+  bugOutboxTimer.unref?.();
 
   // Central Strings & Hot Overrides API
   registerStringsRoutes(app, stringsStore, syncService);

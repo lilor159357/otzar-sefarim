@@ -2,8 +2,8 @@ name: Process Bug Reports
 
 on:
   schedule:
-    # Runs every 4 hours
-    - cron: '0 */4 * * *'
+    # Runs every hour (backup for GitHub Issues; emails arrive immediately via webhook)
+    - cron: '0 * * * *'
   workflow_dispatch:
 
 permissions:

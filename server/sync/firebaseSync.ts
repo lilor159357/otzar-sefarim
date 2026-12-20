@@ -480,13 +480,17 @@ export class OtzarFirebaseSyncService {
   private uid: string | null = null;
   private lastError: string | null = null;
   private deviceId: string;
+  private appVersion: string;
+  private onConnected?: () => void;
   private stopped = false;
 
-  constructor(db: DbClient, dataDir: string, onRelayArrived: () => void, stringsStore?: DesktopStringsStore) {
+  constructor(db: DbClient, dataDir: string, onRelayArrived: () => void, stringsStore?: DesktopStringsStore, appVersion = "", onConnected?: () => void) {
     this.db = db;
     this.dataDir = dataDir;
     this.onRelayArrived = onRelayArrived;
     this.stringsStore = stringsStore ?? null;
+    this.appVersion = appVersion;
+    this.onConnected = onConnected;
     let devId = getSyncStateVal(db, "device_id", "");
     if (!devId) {
       devId = `desktop-${crypto.randomUUID().slice(0, 8)}`;
@@ -716,6 +720,7 @@ export class OtzarFirebaseSyncService {
       this.offline = false;
       this.lastError = null;
 
+      this.onConnected?.();
       void this.syncUiStrings().catch(() => {});
       // Immediate delta sync / reconciliation BEFORE attaching incremental listeners so cursors are aligned
       await this.syncNow();
@@ -1179,37 +1184,92 @@ export class OtzarFirebaseSyncService {
     this.onRelayArrived();
   }
 
+  public isConnected(): boolean {
+    return Boolean(this.firestore && this.connected);
+  }
+
   public async submitBugReport(params: {
+    reportId?: string;
+    reportType?: "bug" | "idea";
     title: string;
     description: string;
     category: string;
     platform: string;
     appVersion: string;
     diagnostics?: string;
+    contextText?: string;
     screenshotBase64?: string;
     userEmail?: string;
   }): Promise<{ ok: boolean; reportId: string }> {
-    const reportId = `rep_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
-    const nowIso = new Date().toISOString();
-
-    if (this.firestore && this.connected) {
-      await setDoc(doc(this.firestore, "bug_reports", reportId), {
-        report_id: reportId,
-        title: params.title,
-        description: params.description,
-        category: params.category || "כללי",
-        platform: params.platform || "Desktop",
-        app_version: params.appVersion || "v1.0.17",
-        diagnostics: params.diagnostics || "{}",
-        screenshot_base64: params.screenshotBase64 ? params.screenshotBase64.substring(0, 500000) : null,
-        user_email: params.userEmail || "anonymous",
-        status: "open",
-        created_at: nowIso,
-      });
-      return { ok: true, reportId };
+    if (!this.firestore || !this.connected) {
+      throw new Error("אין חיבור פעיל ל-Firestore לשליחת הדיווח");
     }
+    const reportId = params.reportId?.trim() || `rep_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+    const nowIso = new Date().toISOString();
+    const resolvedVersion = (params.appVersion || this.appVersion || "").trim();
+    const formattedVersion = resolvedVersion
+      ? (resolvedVersion.startsWith("v") ? resolvedVersion : `v${resolvedVersion}`)
+      : "unknown";
+    const safeShot = params.screenshotBase64 && params.screenshotBase64.length <= 420_000
+      ? params.screenshotBase64
+      : null;
 
+    await setDoc(doc(this.firestore, "bug_reports", reportId), {
+      report_id: reportId,
+      report_type: params.reportType === "idea" ? "idea" : "bug",
+      title: params.title,
+      description: params.description,
+      category: params.category || "כללי",
+      platform: params.platform || "Desktop",
+      app_version: formattedVersion,
+      diagnostics: params.diagnostics || "{}",
+      context_text: params.contextText || "",
+      screenshot_base64: safeShot,
+      user_email: params.userEmail || "desktop-user",
+      status: "open",
+      created_at: nowIso,
+    });
     return { ok: true, reportId };
+  }
+
+  public async listRecentBugReports(maxItems = 50): Promise<Array<{
+    reportId: string;
+    reportType: "bug" | "idea";
+    title: string;
+    category: string;
+    description: string;
+    contextText: string;
+    platform: string;
+    appVersion: string;
+    screenshotBase64: string | null;
+    status: string;
+    githubIssueUrl: string | null;
+    createdAt: string;
+  }>> {
+    if (!this.firestore || !this.connected) return [];
+    try {
+      const q = query(collection(this.firestore, "bug_reports"), orderBy("created_at", "desc"), limit(maxItems));
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => {
+        const data = d.data() || {};
+        return {
+          reportId: String(data.report_id || d.id),
+          reportType: String(data.report_type || "") === "idea" ? "idea" : "bug",
+          title: String(data.title || ""),
+          category: String(data.category || "כללי"),
+          description: String(data.description || ""),
+          contextText: String(data.context_text || ""),
+          platform: String(data.platform || "Desktop"),
+          appVersion: String(data.app_version || ""),
+          screenshotBase64: typeof data.screenshot_base64 === "string" ? data.screenshot_base64 : null,
+          status: String(data.status || "open"),
+          githubIssueUrl: typeof data.github_issue_url === "string" ? data.github_issue_url : null,
+          createdAt: String(data.created_at || ""),
+        };
+      });
+    } catch {
+      return [];
+    }
   }
 
   private async processRelayDocument(relayId: string, data: Record<string, unknown>): Promise<void> {

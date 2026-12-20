@@ -56,6 +56,7 @@ export function registerHealthAndSettingsRoutes(app: Express, deps: HealthAndSet
       if (r.key === "ai_keys_pool") continue;
       if (r.key === "admin_pin") continue;
       if (r.key === "firebase_password") continue;
+      if (r.key === "bug_report_webhook_secret") continue;
       if (!admin && !publicKeys.has(r.key)) continue;
       try {
         if (r.value.startsWith("{") || r.value.startsWith("[")) {

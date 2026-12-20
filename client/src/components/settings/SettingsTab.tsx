@@ -4,6 +4,7 @@ import type { StringsTranslateFn } from "../../../../shared/strings/engine.ts";
 import type { BookRow, HealthData, VolumeNotationRule } from "../../types.ts";
 import type { BookDisplayLayoutConfig } from "../../lib/torahUtils.ts";
 import { GeneralSettingsSection } from "./GeneralSettingsSection.tsx";
+import { BugReportWebhookSettings } from "./BugReportWebhookSettings.tsx";
 
 const AiSettingsPanel = lazy(() =>
   import("../AiSettingsPanel.tsx").then((m) => ({ default: m.AiSettingsPanel }))
@@ -101,17 +102,20 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
       {/* TAB 1: GENERAL & LIBRARY */}
       {settingsTab === "general" && (
-        <GeneralSettingsSection
-          settings={settings}
-          setSettings={setSettings}
-          updateThemeSetting={updateThemeSetting}
-          volumeNotationRules={volumeNotationRules}
-          bookDisplayLayout={bookDisplayLayout}
-          books={books}
-          onOpenLabelsTab={onOpenLabelsTab}
-          onReloadGeneral={onReloadGeneral}
-          onReloadWithSemantic={onReloadWithSemantic}
-        />
+        <div className="space-y-5">
+          <GeneralSettingsSection
+            settings={settings}
+            setSettings={setSettings}
+            updateThemeSetting={updateThemeSetting}
+            volumeNotationRules={volumeNotationRules}
+            bookDisplayLayout={bookDisplayLayout}
+            books={books}
+            onOpenLabelsTab={onOpenLabelsTab}
+            onReloadGeneral={onReloadGeneral}
+            onReloadWithSemantic={onReloadWithSemantic}
+          />
+          <BugReportWebhookSettings />
+        </div>
       )}
 
       <Suspense fallback={<div className="py-6 text-sm text-[var(--otzar-text-muted)]">טוען...</div>}>
