@@ -918,7 +918,8 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
-        <MapCanvasStage
+        <div className="lg:col-span-2 lg:sticky lg:top-3 lg:self-start min-w-0">
+          <MapCanvasStage
           svgRef={svgRef}
           canvasW={canvasW}
           canvasH={canvasH}
@@ -940,7 +941,9 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
           t={t}
         />
 
-        <CabinetInspectorPanel
+        </div>
+        <div className="lg:sticky lg:top-3 lg:self-start lg:max-h-[calc(100vh-124px)] lg:overflow-y-auto lg:pl-1 lg:pb-2 min-w-0">
+          <CabinetInspectorPanel
           selectedCab={selectedCab}
           selectedPosLocked={selectedPosLocked}
           selectedDimLocked={selectedDimLocked}
@@ -991,7 +994,8 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
           handleRunShelfAction={handleRunShelfAction}
           handleDeleteCabinet={handleDeleteCabinet}
           t={t}
-        />
+          />
+        </div>
       </div>
 
       {overlappingIds.size > 0 && (
