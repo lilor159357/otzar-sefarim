@@ -634,6 +634,7 @@ export const SetDisplayLayoutModal: React.FC<SetDisplayLayoutModalProps> = ({
   const existingOverride = findSetDisplayOverride(baseConfig, setName);
 
   const [useCustomForSet, setUseCustomForSet] = useState<boolean>(Boolean(existingOverride));
+  const [disableAutoDedupe, setDisableAutoDedupe] = useState<boolean>(Boolean(existingOverride?.disableAutoDedupe));
   const [rule, setRule] = useState<DisplayLayoutRule>(() =>
     existingOverride
       ? {
@@ -668,10 +669,11 @@ export const SetDisplayLayoutModal: React.FC<SetDisplayLayoutModalProps> = ({
           headerFields: rule.headerFields,
           subtitleFields: rule.subtitleFields,
           globalNumberFormat: rule.globalNumberFormat,
+          ...(disableAutoDedupe ? { disableAutoDedupe: true } : {}),
         },
       },
     };
-  }, [baseConfig, normKey, setName, useCustomForSet, rule]);
+  }, [baseConfig, normKey, setName, useCustomForSet, rule, disableAutoDedupe]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -757,14 +759,15 @@ export const SetDisplayLayoutModal: React.FC<SetDisplayLayoutModalProps> = ({
           {useCustomForSet && (
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                setDisableAutoDedupe(false);
                 setRule({
                   prefixFields: [...DEFAULT_DISPLAY_LAYOUT_RULE.prefixFields],
                   headerFields: [...DEFAULT_DISPLAY_LAYOUT_RULE.headerFields],
                   subtitleFields: [...DEFAULT_DISPLAY_LAYOUT_RULE.subtitleFields],
                   globalNumberFormat: DEFAULT_DISPLAY_LAYOUT_RULE.globalNumberFormat,
-                })
-              }
+                });
+              }}
               className="inline-flex items-center gap-1 mr-auto px-2.5 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] hover:bg-[var(--otzar-surface)] cursor-pointer font-medium"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -772,6 +775,25 @@ export const SetDisplayLayoutModal: React.FC<SetDisplayLayoutModalProps> = ({
             </button>
           )}
         </div>
+
+        {useCustomForSet && (
+          <label className="flex items-start gap-2.5 p-3 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] text-xs cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={disableAutoDedupe}
+              onChange={(e) => setDisableAutoDedupe(e.target.checked)}
+              className="mt-0.5 rounded accent-[var(--otzar-accent)] cursor-pointer"
+            />
+            <span>
+              <span className="font-semibold text-[var(--otzar-text)] block">
+                החרג מהסתרת כפילויות אוטומטית (לסט זה בלבד)
+              </span>
+              <span className="text-[var(--otzar-text-muted)]">
+                מציג תמיד את המספר הכללי, שם החלק והכרך לפי הבחירה למטה — גם כשיש חפיפה ביניהם (למשל: א׳ · דבר אברהם · חלק א׳).
+              </span>
+            </span>
+          </label>
+        )}
 
         <RuleEditorPanel
           rule={useCustomForSet ? rule : baseConfig.global}

@@ -74,6 +74,7 @@ export interface DisplayLayoutRule {
 
 export interface SetDisplayOverrideRule extends DisplayLayoutRule {
   setName: string;
+  disableAutoDedupe?: boolean;
 }
 
 export interface BookDisplayLayoutConfig {
@@ -194,6 +195,7 @@ export function sanitizeBookDisplayLayoutConfig(raw: unknown): BookDisplayLayout
         headerFields,
         subtitleFields,
         globalNumberFormat: sanitizeGlobalNumberFormat(ov.globalNumberFormat),
+        ...(ov.disableAutoDedupe ? { disableAutoDedupe: true } : {}),
       };
     }
   }
@@ -747,21 +749,27 @@ export function formatBookDisplayParts(
   options?: { mode?: "desktop" | "mobile_list" | "mobile_detail" }
 ): FormattedBookDisplayParts {
   const mode = options?.mode || "desktop";
+  const setOverride = findSetDisplayOverride(layout, book.set_name);
+  const disableAutoDedupe = Boolean(setOverride?.disableAutoDedupe);
   const subTrim = String(book.sub_series || "").trim();
   const baseShowVol =
     Boolean(book.volume) &&
-    !shouldSuppressSingleVolumeLabel(book, sameSetBooks) &&
-    !isVolumeAlreadyInTitle(book.title, book.volume) &&
-    !isVolumeAlreadyInTitle(subTrim, book.volume);
+    (disableAutoDedupe ||
+      (!shouldSuppressSingleVolumeLabel(book, sameSetBooks) &&
+        !isVolumeAlreadyInTitle(book.title, book.volume) &&
+        !isVolumeAlreadyInTitle(subTrim, book.volume)));
   const baseVolTrim = baseShowVol && book.volume ? String(book.volume).trim() : "";
 
   const titleCandidates = getBookTitleCandidates(book);
-  const hidePureVolumeSub = Boolean(subTrim) && isRedundantPureVolumeSubSeries(book, sameSetBooks);
+  const hidePureVolumeSub =
+    !disableAutoDedupe && Boolean(subTrim) && isRedundantPureVolumeSubSeries(book, sameSetBooks);
   const showSub =
-    Boolean(subTrim) && !hidePureVolumeSub && !titleCandidates.some((t) => isSubSeriesAlreadyInTitle(t, subTrim));
-  const hideGlobalNum = isSetGlobalNumberRedundantInAutoDisplay(book, { showSub, showVol: baseShowVol });
+    Boolean(subTrim) &&
+    (disableAutoDedupe || (!hidePureVolumeSub && !titleCandidates.some((t) => isSubSeriesAlreadyInTitle(t, subTrim))));
+  const hideGlobalNum = disableAutoDedupe
+    ? false
+    : isSetGlobalNumberRedundantInAutoDisplay(book, { showSub, showVol: baseShowVol });
 
-  const setOverride = findSetDisplayOverride(layout, book.set_name);
   const activeCustomRule = setOverride || (layout?.global?.customized ? layout.global : null);
   const globalShownInHeadline =
     !hideGlobalNum &&
@@ -771,11 +779,13 @@ export function formatBookDisplayParts(
       : true);
 
   const suppressRedundantDirectVol =
+    !disableAutoDedupe &&
     globalShownInHeadline &&
     !showSub &&
     Boolean(baseVolTrim) &&
     isVolumeRedundantWithGlobalRange(baseVolTrim, book.set_global_number, book.set_global_end);
   const suppressRedundantSubVol =
+    !disableAutoDedupe &&
     globalShownInHeadline &&
     isSingleSubSeriesVolumeRedundantWithGlobalPrefix(book, sameSetBooks, showSub, baseVolTrim, hideGlobalNum);
   const showVol = baseShowVol && !suppressRedundantDirectVol && !suppressRedundantSubVol;
