@@ -37,6 +37,12 @@ import type { DbClient } from "../db/adapter.ts";
 import { RelayChunkAssembler, type RelayAssemblyCompletion } from "./relayChunkAssembler.ts";
 import { parseTagsSafe } from "../../shared/torah/tags.ts";
 import {
+  processLegacyVerifyRequest,
+  serializeLegacyItemForFirestore,
+  type LegacyImportItemDto,
+  type LegacyVerifyAction,
+} from "../legacyImport/legacyImportRepo.ts";
+import {
   BugReportSnapshotTracker,
   normalizeTriageStatus,
   type BugReportTriageStatus,
@@ -297,6 +303,23 @@ service cloud.firestore {
         && request.resource.data.created_at is string;
     }
 
+    match /legacy_import_items/{itemId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && request.resource.data.id is string
+        && request.resource.data.updated_at is string;
+      allow delete: if isSignedIn();
+    }
+
+    match /legacy_verify_requests/{requestId} {
+      allow read, delete: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && request.resource.data.request_id is string
+        && request.resource.data.item_id is string
+        && request.resource.data.action is string
+        && request.resource.data.created_at is string;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
@@ -470,6 +493,8 @@ export class OtzarFirebaseSyncService {
   private appSeq = 0;
   private unsubscribers: Unsubscribe[] = [];
   private relayProcessing = new Set<string>();
+  private legacyVerifyProcessing = new Set<string>();
+  private legacyPendingRequestCount = 0;
   private relayChunkAssembler = new RelayChunkAssembler({
     onLegacyTimeoutComplete: (completion) => {
       void this.finalizeAssembledRelay(completion);
@@ -912,6 +937,24 @@ export class OtzarFirebaseSyncService {
     );
     this.unsubscribers.push(unsubRelay);
 
+    // 1a. Real-time listener on legacy_verify_requests (Mobile -> Desktop shelf verification queue)
+    const legacyVerifyQuery = query(collection(fsClient, "legacy_verify_requests"), orderBy("created_at", "asc"), limit(50));
+    const unsubLegacyVerify = onSnapshot(
+      legacyVerifyQuery,
+      (snap) => {
+        this.legacyPendingRequestCount = snap.size;
+        if (snap.empty) return;
+        this.addSparkUsage({ reads: snap.docChanges().filter((c) => c.type === "added" || c.type === "modified").length || 1 });
+        for (const d of snap.docs) {
+          void this.processLegacyVerifyDoc(d.id, d.data());
+        }
+      },
+      (err) => {
+        console.warn("[LegacyVerify] onSnapshot error:", formatFirebaseErrorHe(err));
+      }
+    );
+    this.unsubscribers.push(unsubLegacyVerify);
+
     // 1b. Real-time listener on bug_reports (limit 25, newest first)
     this.bugReportTracker.reset(Date.now());
     const bugReportsQuery = query(
@@ -1205,18 +1248,25 @@ export class OtzarFirebaseSyncService {
     });
     const initialExtractedJson = Object.keys(initialMeta).length > 0 ? JSON.stringify(initialMeta) : "";
 
+    const legacyItemId = data.legacy_item_id ? String(data.legacy_item_id).trim() || null : null;
+    const sourceBookBarcode = data.source_book_barcode ? String(data.source_book_barcode).trim() || null : null;
+    if (legacyItemId) initialMeta._legacy_item_id = legacyItemId;
+    const finalAssembledExtractedJson = Object.keys(initialMeta).length > 0 ? JSON.stringify(initialMeta) : "";
+
     this.db.run(
       `INSERT INTO ai_catalog_queue 
-       (image_path, extra_images_json, default_cabinet_id, default_shelf_number, source_relay_id, set_batch_id, is_shelf_set, extracted_json, processing_status, approval_status, created_at) 
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?)`,
+       (image_path, extra_images_json, default_cabinet_id, default_shelf_number, source_relay_id, source_book_barcode, legacy_item_id, set_batch_id, is_shelf_set, extracted_json, processing_status, approval_status, created_at) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?)`,
       firstPath,
       JSON.stringify(extraPaths),
       defaultCabId,
       defaultShelf,
       groupId,
+      sourceBookBarcode,
+      legacyItemId,
       setBatchId,
       isShelfSet,
-      initialExtractedJson,
+      finalAssembledExtractedJson,
       createdAt
     );
 
@@ -1226,6 +1276,69 @@ export class OtzarFirebaseSyncService {
 
   public isConnected(): boolean {
     return Boolean(this.firestore && this.connected);
+  }
+
+  public getLegacyPendingRequestCount(): number {
+    return this.legacyPendingRequestCount;
+  }
+
+  public async pushLegacyImportItems(items: LegacyImportItemDto[]): Promise<{ pushed: number }> {
+    if (!this.firestore || !items.length) return { pushed: 0 };
+    let pushed = 0;
+    const chunkSize = 400;
+    for (let i = 0; i < items.length; i += chunkSize) {
+      const batch = writeBatch(this.firestore);
+      const chunk = items.slice(i, i + chunkSize);
+      for (const item of chunk) {
+        batch.set(doc(this.firestore, "legacy_import_items", item.id), serializeLegacyItemForFirestore(item));
+      }
+      await batch.commit();
+      pushed += chunk.length;
+      this.addSparkUsage({ writes: chunk.length });
+    }
+    return { pushed };
+  }
+
+  private async processLegacyVerifyDoc(docId: string, data: Record<string, unknown>): Promise<void> {
+    if (!this.firestore) return;
+    const requestId = String(data.request_id || docId).trim();
+    if (!requestId || this.legacyVerifyProcessing.has(requestId)) return;
+    this.legacyVerifyProcessing.add(requestId);
+    try {
+      const action = String(data.action || "") as LegacyVerifyAction;
+      const res = processLegacyVerifyRequest(this.db, {
+        request_id: requestId,
+        item_id: String(data.item_id || "").trim(),
+        action,
+        copies: data.copies != null ? Number(data.copies) : undefined,
+        cabinet_id: data.cabinet_id != null && data.cabinet_id !== "" ? Number(data.cabinet_id) : undefined,
+        cabinet_sync_id: typeof data.cabinet_sync_id === "string" ? data.cabinet_sync_id : undefined,
+        cabinet_code: typeof data.cabinet_code === "string" ? data.cabinet_code : undefined,
+        shelf_number: data.shelf_number != null && data.shelf_number !== "" ? Number(data.shelf_number) : undefined,
+        author: typeof data.author === "string" ? data.author : undefined,
+        publisher: typeof data.publisher === "string" ? data.publisher : undefined,
+        pub_year: typeof data.pub_year === "string" ? data.pub_year : undefined,
+        title: typeof data.title === "string" ? data.title : undefined,
+        notes_append: typeof data.notes_append === "string" ? data.notes_append : undefined,
+        apply_to_set: Boolean(data.apply_to_set),
+        created_at: typeof data.created_at === "string" ? data.created_at : undefined,
+        device_id: typeof data.device_id === "string" ? data.device_id : "mobile",
+      });
+      if (res.updatedItems.length > 0) {
+        await this.pushLegacyImportItems(res.updatedItems);
+      }
+      if (res.createdBarcodes.length > 0) {
+        this.notifyLocalMutation();
+      }
+      // Always delete processed request doc (including duplicate idempotent replay) to save Spark quota
+      await deleteDoc(doc(this.firestore, "legacy_verify_requests", docId));
+      this.addSparkUsage({ deletes: 1 });
+    } catch (err) {
+      this.lastError = formatFirebaseErrorHe(err);
+      console.warn("[LegacyVerify] Failed processing request:", docId, formatFirebaseErrorHe(err));
+    } finally {
+      this.legacyVerifyProcessing.delete(requestId);
+    }
   }
 
   public async submitBugReport(params: {
@@ -1425,18 +1538,25 @@ export class OtzarFirebaseSyncService {
       });
       const initialExtractedJson = Object.keys(initialMeta).length > 0 ? JSON.stringify(initialMeta) : "";
 
+      const legacyItemId = data.legacy_item_id ? String(data.legacy_item_id).trim() || null : null;
+      const sourceBookBarcode = data.source_book_barcode ? String(data.source_book_barcode).trim() || null : null;
+      if (legacyItemId) initialMeta._legacy_item_id = legacyItemId;
+      const finalRelayExtractedJson = Object.keys(initialMeta).length > 0 ? JSON.stringify(initialMeta) : "";
+
       this.db.run(
         `INSERT INTO ai_catalog_queue
-         (image_path, extra_images_json, default_cabinet_id, default_shelf_number, source_relay_id, set_batch_id, is_shelf_set, extracted_json, processing_status, approval_status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?)`,
+         (image_path, extra_images_json, default_cabinet_id, default_shelf_number, source_relay_id, source_book_barcode, legacy_item_id, set_batch_id, is_shelf_set, extracted_json, processing_status, approval_status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?)`,
         firstPath,
         JSON.stringify(extraPaths),
         defaultCabId,
         defaultShelf,
         relayId,
+        sourceBookBarcode,
+        legacyItemId,
         setBatchId,
         isShelfSet,
-        initialExtractedJson,
+        finalRelayExtractedJson,
         createdAt
       );
 

@@ -83,6 +83,25 @@ service cloud.firestore {
       allow delete: if isSignedIn();
     }
 
+    // Isolated legacy Excel shelf verification queue (synced via Desktop SQLite)
+    match /legacy_import_items/{itemId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && request.resource.data.id is string
+        && request.resource.data.updated_at is string;
+      allow delete: if isSignedIn();
+    }
+
+    // Temporary mobile -> desktop verification requests (Desktop processes idempotently & deletes)
+    match /legacy_verify_requests/{requestId} {
+      allow read, delete: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && request.resource.data.request_id is string
+        && request.resource.data.item_id is string
+        && request.resource.data.action is string
+        && request.resource.data.created_at is string;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

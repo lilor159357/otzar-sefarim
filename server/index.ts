@@ -19,6 +19,7 @@ import { registerNormalizationRoutes } from "./routes/normalization.ts";
 import { registerCsvPatchRoutes } from "./routes/csvPatch.ts";
 import { registerCsvPendingProposalRoutes } from "./routes/csvPendingProposals.ts";
 import { registerDataQualityRoutes } from "./routes/dataQuality.ts";
+import { registerLegacyImportRoutes } from "./routes/legacyImport.ts";
 import { registerBugReportRoutes } from "./routes/bugReports.ts";
 import { isDesktopNotifyEnabled, processPendingBugReports } from "./maintenance/bugReportOutbox.ts";
 import { pruneBackupsDir, pruneSyncedOutbox } from "./maintenance/backupManager.ts";
@@ -182,6 +183,7 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
   registerCsvPatchRoutes(app, db, DATA_DIR, notifyLocalMutation, stringsStore.t);
   registerCsvPendingProposalRoutes(app, db, DATA_DIR, notifyLocalMutation);
   registerDataQualityRoutes(app, db);
+  registerLegacyImportRoutes(app, db, ROOT_DIR, notifyLocalMutation, () => syncService);
 
   try { pruneBackupsDir(path.join(DATA_DIR, "backups")); } catch {}
   try { pruneSyncedOutbox(db, 30); } catch {}

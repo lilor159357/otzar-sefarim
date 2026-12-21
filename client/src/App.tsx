@@ -810,10 +810,15 @@ export default function App() {
 
           {isAdmin && effectiveTab === "tools" && (
             <ToolsModule
+              cabinets={cabinets}
               smartCsvFilteredBarcodes={smartCsvFilteredBarcodes}
               smartCsvFocusNonce={smartCsvFocusNonce}
               onOpenBookByBarcode={(bc, edit) => void handleOpenBookByBarcode(bc, Boolean(edit))}
               onCatalogUpdated={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
+              onOpenLabelsForShelf={(cabinetCode, shelfNumber) => {
+                setLabelsInitialFilter({ cabinetCode, shelfNumber, nonce: Date.now() });
+                setActiveTab("labels");
+              }}
             />
           )}
 

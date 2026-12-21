@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import type { DbClient } from "./adapter.ts";
+import { ensureLegacyImportSchema } from "../legacyImport/legacyImportRepo.ts";
 
 export function normalizeHebrewText(input: string): string {
   return (input || "")
@@ -354,6 +355,8 @@ export function initSchemaAndSeed(db: DbClient): void {
   ensureColumn(db, "ai_catalog_queue", "deleted_at", "TEXT");
   ensureColumn(db, "ai_catalog_queue", "recycle_expires_at", "TEXT");
   ensureColumn(db, "ai_catalog_queue", "source_book_barcode", "TEXT");
+  ensureColumn(db, "ai_catalog_queue", "legacy_item_id", "TEXT");
+  ensureLegacyImportSchema(db);
   db.exec("CREATE INDEX IF NOT EXISTS idx_ai_queue_set_batch ON ai_catalog_queue(set_batch_id)");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_queue_relay_id ON ai_catalog_queue(source_relay_id)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_ai_queue_deleted ON ai_catalog_queue(deleted_at)");

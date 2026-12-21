@@ -1243,6 +1243,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         default_shelf_number: r.default_shelf_number ?? null,
         source_relay_id: r.source_relay_id || null,
         source_book_barcode: r.source_book_barcode ? String(r.source_book_barcode) : null,
+        legacy_item_id: (r as any).legacy_item_id ? String((r as any).legacy_item_id) : null,
         set_batch_id: r.set_batch_id ? String(r.set_batch_id) : null,
         is_shelf_set: Boolean(r.is_shelf_set),
         spine_extracted: parseSpineVolumes(r.spine_extracted_json),

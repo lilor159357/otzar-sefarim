@@ -2,6 +2,8 @@ import React, { Suspense, lazy } from "react";
 import { Wrench } from "lucide-react";
 import { EmbeddingBackfillCard } from "./EmbeddingBackfillCard.tsx";
 import { DataQualityPanel } from "./DataQualityPanel.tsx";
+import { LegacyImportVerifyCard } from "./LegacyImportVerifyCard.tsx";
+import type { CabinetRow } from "../../types.ts";
 
 const SmartCsvPatchPanel = lazy(() =>
   import("../SmartCsvPatchPanel.tsx").then((m) => ({ default: m.SmartCsvPatchPanel }))
@@ -11,17 +13,21 @@ const NormalizationCenterPanel = lazy(() =>
 );
 
 interface ToolsModuleProps {
+  cabinets?: CabinetRow[];
   smartCsvFilteredBarcodes: string[] | null;
   smartCsvFocusNonce: number;
   onOpenBookByBarcode: (barcode: string, edit?: boolean) => void;
   onCatalogUpdated: () => Promise<void>;
+  onOpenLabelsForShelf?: (cabinetCode?: string, shelfNumber?: number) => void;
 }
 
 export const ToolsModule: React.FC<ToolsModuleProps> = ({
+  cabinets = [],
   smartCsvFilteredBarcodes,
   smartCsvFocusNonce,
   onOpenBookByBarcode,
   onCatalogUpdated,
+  onOpenLabelsForShelf,
 }) => {
   return (
     <div className="space-y-5 max-w-5xl">
@@ -35,6 +41,11 @@ export const ToolsModule: React.FC<ToolsModuleProps> = ({
         </p>
       </div>
 
+      <LegacyImportVerifyCard
+        cabinets={cabinets}
+        onCatalogUpdated={onCatalogUpdated}
+        onOpenLabelsForShelf={onOpenLabelsForShelf}
+      />
       <EmbeddingBackfillCard />
 
       <DataQualityPanel
