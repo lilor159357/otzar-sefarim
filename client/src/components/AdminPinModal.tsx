@@ -49,6 +49,7 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({ onSuccess, onClose
       className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
+      data-pin-modal="true"
     >
       <button
         type="button"

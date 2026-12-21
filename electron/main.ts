@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import { migrateLegacyDataIfNeeded } from "./dataMigration.ts";
 import { loadWindowsRootCertificates } from "./windowsCerts.ts";
+import { registerScreenshotCaptureIpc } from "./screenshotCapture.ts";
 import {
   clearUpdaterHandoff,
   launchStandaloneUpdaterSplash,
@@ -549,6 +550,9 @@ if (!gotSingleInstanceLock) {
           }
         },
       });
+
+      // 3b. Register native Electron screenshot capture IPC for BugReportModal
+      registerScreenshotCaptureIpc(() => mainWindow);
 
       // 4. Open normal desktop window
       await createMainWindow(serverHandle.url, appRoot, bootPrefs.darkMode, activeHandoff, serverHandle.port);

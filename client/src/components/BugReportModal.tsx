@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Bug,
+  Camera,
   Check,
   CheckCircle2,
   Copy,
@@ -10,7 +11,6 @@ import {
   Lightbulb,
   RefreshCw,
   Send,
-  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -38,6 +38,11 @@ interface BugReportModalProps {
   totalCabinets?: number;
   initialTab?: "compose" | "sent";
   focusReportId?: string | null;
+  initialScreenshot?: string | null;
+  capturedScreenshotNonce?: number;
+  isHiddenForCapture?: boolean;
+  canNavigateCapture?: boolean;
+  onRequestNavigateCapture?: () => void;
 }
 
 function statusPill(label: string, status: string) {
@@ -81,6 +86,11 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
   totalCabinets = 0,
   initialTab = "compose",
   focusReportId = null,
+  initialScreenshot = null,
+  capturedScreenshotNonce = 0,
+  isHiddenForCapture = false,
+  canNavigateCapture = false,
+  onRequestNavigateCapture,
 }) => {
   const [modalTab, setModalTab] = useState<"compose" | "sent">(initialTab);
   const [reportType, setReportType] = useState<BugReportType>("bug");
@@ -102,6 +112,7 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
   const [triageBusyId, setTriageBusyId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastAppliedShotNonceRef = useRef<number>(0);
 
   useEffect(() => {
     if (isOpen) {
@@ -111,6 +122,16 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
       }
     }
   }, [isOpen, initialTab, focusReportId, isAdmin]);
+
+  useEffect(() => {
+    if (capturedScreenshotNonce > 0 && capturedScreenshotNonce !== lastAppliedShotNonceRef.current) {
+      lastAppliedShotNonceRef.current = capturedScreenshotNonce;
+      if (initialScreenshot) {
+        setScreenshotBase64(initialScreenshot);
+        setImageError(null);
+      }
+    }
+  }, [capturedScreenshotNonce, initialScreenshot]);
 
   useEffect(() => {
     if (!isOpen || modalTab !== "sent" || !focusReportId || reports.length === 0) return;
@@ -139,7 +160,7 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
     }
   }, [isOpen, modalTab, isAdmin]);
 
-  if (!isOpen) return null;
+  if (!isOpen || isHiddenForCapture) return null;
 
   const isIdea = reportType === "idea";
 
@@ -442,8 +463,19 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
             {/* Screenshot paste/upload */}
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold">צילום מסך (אופציונלי — הדבק Ctrl+V או בחר קובץ)</span>
-                <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold">צילום מסך (אופציונלי — הדבק Ctrl+V, בחר קובץ או צלם)</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {canNavigateCapture && onRequestNavigateCapture && (
+                    <button
+                      type="button"
+                      onClick={onRequestNavigateCapture}
+                      disabled={compressing}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--otzar-accent)]/40 bg-[var(--otzar-accent)]/10 text-xs font-semibold text-[var(--otzar-accent)] hover:bg-[var(--otzar-accent)]/15 cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>עבור למסך אחר וצלם</span>
+                    </button>
+                  )}
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -474,9 +506,10 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
                     type="button"
                     onClick={() => setScreenshotBase64(null)}
                     aria-label="הסר תמונה"
-                    className="absolute top-1.5 left-1.5 p-1 rounded-full bg-black/70 text-white hover:bg-black cursor-pointer"
+                    title="הסר צילום"
+                    className="absolute top-1.5 left-1.5 p-1 rounded-full bg-black/75 text-white hover:bg-black cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
               )}

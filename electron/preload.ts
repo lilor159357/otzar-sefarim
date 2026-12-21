@@ -18,4 +18,12 @@ contextBridge.exposeInMainWorld("otzarDesktop", {
       ipcRenderer.removeListener("otzar:open-bug-reports", listener);
     };
   },
+  captureScreenshot: async (): Promise<string | null> => {
+    try {
+      const res = await ipcRenderer.invoke("app:capture-screenshot");
+      return res && res.ok && typeof res.dataUrl === "string" ? res.dataUrl : null;
+    } catch {
+      return null;
+    }
+  },
 });

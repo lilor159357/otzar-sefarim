@@ -21,6 +21,22 @@ import { parseVolumeNotationRules, sanitizeBookDisplayLayoutConfig, type BookDis
 import type { SettingsSubTabKey } from "./components/settings/SettingsTab.tsx";
 import { useStrings } from "./lib/stringsContext.tsx";
 import { setBugContextBarcode, setBugContextSearch, setBugContextTab } from "./lib/bugReportContext.ts";
+import { BugCaptureFloatingBar } from "./components/BugCaptureFloatingBar.tsx";
+import {
+  canNativeCaptureScreenshot,
+  captureDesktopScreenshot,
+  isPrivacySensitiveScreenActive,
+  waitFramesForRepaint,
+} from "./lib/desktopCapture.ts";
+import {
+  beginFloatingBarCapture,
+  cancelNavigateCapture,
+  finishFloatingBarCapture,
+  INITIAL_BUG_CAPTURE_STATE,
+  openBugModalState,
+  startNavigateCapture,
+  type BugCaptureModeState,
+} from "../../shared/torah/screenshotCaptureUtils.ts";
 import type { RecentUpdateInfo } from "./components/WhatsNewModal.tsx";
 import type { LabelsInitialFilter } from "./components/LabelsModule.tsx";
 
@@ -95,7 +111,12 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [showPinModal, setShowPinModal] = useState(false);
-  const [showBugReportModal, setShowBugReportModal] = useState(false);
+  const [bugCaptureState, setBugCaptureState] = useState<BugCaptureModeState>(INITIAL_BUG_CAPTURE_STATE);
+  const [pendingBugScreenshot, setPendingBugScreenshot] = useState<string | null>(null);
+  const [bugScreenshotNonce, setBugScreenshotNonce] = useState(0);
+  const [isCapturingBugShot, setIsCapturingBugShot] = useState(false);
+  const openingBugModalRef = React.useRef(false);
+  const showBugReportModal = bugCaptureState.modalOpen;
   const [bugModalInitialTab, setBugModalInitialTab] = useState<"compose" | "sent">("compose");
   const [bugModalFocusId, setBugModalFocusId] = useState<string | null>(null);
   const [bugReportToast, setBugReportToast] = useState<string | null>(null);
@@ -280,6 +301,62 @@ export default function App() {
     })();
   }, []);
 
+  const openBugReportWithAutoCapture = React.useCallback(
+    async (opts?: { skipCapture?: boolean; tab?: "compose" | "sent"; focusId?: string | null }) => {
+      if (opts?.tab === "sent") {
+        setBugModalInitialTab("sent");
+        setBugModalFocusId(opts.focusId || null);
+        setBugCaptureState(openBugModalState());
+        return;
+      }
+      if (bugCaptureState.navigating) {
+        setBugCaptureState(cancelNavigateCapture);
+        return;
+      }
+      if (openingBugModalRef.current || bugCaptureState.modalOpen) {
+        return;
+      }
+      openingBugModalRef.current = true;
+      try {
+        const skipForPrivacy = isPrivacySensitiveScreenActive(showPinModal);
+        if (!opts?.skipCapture && !skipForPrivacy && canNativeCaptureScreenshot()) {
+          const shot = await captureDesktopScreenshot();
+          if (shot) {
+            setPendingBugScreenshot(shot);
+            setBugScreenshotNonce((n) => n + 1);
+          } else {
+            setPendingBugScreenshot(null);
+          }
+        } else {
+          setPendingBugScreenshot(null);
+        }
+        setBugModalInitialTab("compose");
+        setBugModalFocusId(null);
+        setBugCaptureState(openBugModalState());
+      } finally {
+        openingBugModalRef.current = false;
+      }
+    },
+    [bugCaptureState.modalOpen, bugCaptureState.navigating, showPinModal]
+  );
+
+  const handleCaptureNowFromBar = React.useCallback(async () => {
+    if (isCapturingBugShot) return;
+    setIsCapturingBugShot(true);
+    setBugCaptureState(beginFloatingBarCapture);
+    try {
+      await waitFramesForRepaint(85);
+      const shot = await captureDesktopScreenshot();
+      if (shot) {
+        setPendingBugScreenshot(shot);
+        setBugScreenshotNonce((n) => n + 1);
+      }
+    } finally {
+      setIsCapturingBugShot(false);
+      setBugCaptureState(finishFloatingBarCapture());
+    }
+  }, [isCapturingBugShot]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.code === "KeyA" || e.key.toLowerCase() === "a")) {
@@ -290,12 +367,12 @@ export default function App() {
       }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.code === "KeyB" || e.key.toLowerCase() === "b")) {
         e.preventDefault();
-        setShowBugReportModal(true);
+        void openBugReportWithAutoCapture();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isAdmin]);
+  }, [isAdmin, openBugReportWithAutoCapture]);
 
   useEffect(() => {
     fetch("/api/updater/recent-update", { cache: "no-store" })
@@ -418,7 +495,7 @@ export default function App() {
     return desktop.onOpenBugReports((payload: { reportId?: string }) => {
       setBugModalInitialTab("sent");
       setBugModalFocusId(payload?.reportId || null);
-      setShowBugReportModal(true);
+      setBugCaptureState(openBugModalState());
     });
   }, []);
 
@@ -506,7 +583,7 @@ export default function App() {
           )}
           <button
             type="button"
-            onClick={() => setShowBugReportModal(true)}
+            onClick={() => void openBugReportWithAutoCapture()}
             title="דיווח על באג / תקלה"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-red-300 dark:border-red-900 bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300 hover:bg-red-100 transition-colors cursor-pointer shrink-0"
           >
@@ -875,14 +952,26 @@ export default function App() {
           {bugReportToast}
         </div>
       )}
+      <BugCaptureFloatingBar
+        visible={bugCaptureState.navigating && !bugCaptureState.floatingBarHidden}
+        capturing={isCapturingBugShot}
+        onCaptureNow={() => void handleCaptureNowFromBar()}
+        onCancel={() => setBugCaptureState(cancelNavigateCapture)}
+      />
       {showBugReportModal && (
         <Suspense fallback={null}>
           <BugReportModal
             isOpen={showBugReportModal}
+            isHiddenForCapture={bugCaptureState.navigating}
+            canNavigateCapture={canNativeCaptureScreenshot()}
+            initialScreenshot={pendingBugScreenshot}
+            capturedScreenshotNonce={bugScreenshotNonce}
+            onRequestNavigateCapture={() => setBugCaptureState(startNavigateCapture)}
             initialTab={bugModalInitialTab}
             focusReportId={bugModalFocusId}
             onClose={() => {
-              setShowBugReportModal(false);
+              setBugCaptureState(INITIAL_BUG_CAPTURE_STATE);
+              setPendingBugScreenshot(null);
               setBugModalInitialTab("compose");
               setBugModalFocusId(null);
             }}
