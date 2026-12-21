@@ -1,6 +1,4 @@
-import fs from "fs";
-import path from "path";
-import type { Express } from "express";
+import express, { type Express } from "express";
 import type { DbClient } from "../db/adapter.ts";
 import { requireAdmin } from "../auth/adminAuth.ts";
 import {
@@ -9,8 +7,11 @@ import {
   getLegacyImportStats,
   listLegacyImportItems,
   listLegacyShelvesSummary,
+  loadLegacyImportFromContent,
   loadLegacyImportFromDataJs,
   processLegacyVerifyRequest,
+  resolveLegacyDataJsPath,
+  safeMergeLegacyRows,
   type LegacyImportItemDto,
   type LegacyVerifyAction,
 } from "../legacyImport/legacyImportRepo.ts";
@@ -26,18 +27,19 @@ export function registerLegacyImportRoutes(
   db: DbClient,
   rootDir: string,
   notifyLocalMutation: () => void,
-  getSyncService: () => LegacyImportSyncBridge | null
+  getSyncService: () => LegacyImportSyncBridge | null,
+  dataDir?: string
 ): void {
-  const dataJsPath = path.join(rootDir, "tmp_legacy_import", "data.js");
-
   app.get("/api/legacy-import/summary", requireAdmin, (_req, res) => {
     const stats = getLegacyImportStats(db);
     const shelves = listLegacyShelvesSummary(db);
     const sync = getSyncService();
+    const dataJsPathFound = resolveLegacyDataJsPath(rootDir, dataDir);
     res.json({
       stats,
       shelves,
-      dataJsExists: fs.existsSync(dataJsPath),
+      dataJsExists: Boolean(dataJsPathFound),
+      dataJsPathFound,
       connected: Boolean(sync?.isConnected()),
       pendingSyncRequests: sync?.getLegacyPendingRequestCount() ?? 0,
     });
@@ -54,34 +56,59 @@ export function registerLegacyImportRoutes(
     res.json(data);
   });
 
-  app.post("/api/legacy-import/load", requireAdmin, async (_req, res) => {
-    if (!fs.existsSync(dataJsPath)) {
-      return res.status(404).json({ error: "הקובץ tmp_legacy_import/data.js לא נמצא במחשב זה" });
-    }
-    try {
-      const result = loadLegacyImportFromDataJs(db, dataJsPath);
-      let cloudPushed = 0;
-      const sync = getSyncService();
-      if (sync?.isConnected() && result.changedIds.length > 0) {
-        try {
-          const changed = getLegacyImportItemsByIds(db, result.changedIds);
-          const pushRes = await sync.pushLegacyImportItems(changed);
-          cloudPushed = pushRes.pushed;
-        } catch (err: any) {
-          console.warn("[LegacyImport] Cloud push after load failed:", err?.message || err);
+  app.post(
+    "/api/legacy-import/load",
+    requireAdmin,
+    express.json({ limit: "20mb" }),
+    async (req, res) => {
+      const body = (req.body && typeof req.body === "object") ? req.body : {};
+      const uploadedContent = typeof body.content === "string" ? body.content : "";
+      const uploadedRows = Array.isArray(body.rows) ? body.rows : null;
+      const fileName = typeof body.fileName === "string" ? body.fileName.trim() : "";
+      const foundPath = resolveLegacyDataJsPath(rootDir, dataDir);
+      try {
+        let result;
+        let sourceLabel = "";
+        if (uploadedContent.trim()) {
+          result = loadLegacyImportFromContent(db, uploadedContent);
+          sourceLabel = fileName || "קובץ שנבחר ידנית";
+        } else if (uploadedRows) {
+          const validRows = uploadedRows.filter((x: unknown): x is Record<string, unknown> => Boolean(x && typeof x === "object" && (x as any).id));
+          result = safeMergeLegacyRows(db, validRows);
+          sourceLabel = fileName || "מערך רשומות";
+        } else {
+          if (!foundPath) {
+            return res.status(404).json({ error: "לא נמצא data.js אוטומטי במחשב זה — ניתן לבחור קובץ ידנית" });
+          }
+          result = loadLegacyImportFromDataJs(db, foundPath);
+          sourceLabel = foundPath;
         }
+        let cloudPushed = 0;
+        const sync = getSyncService();
+        if (sync?.isConnected() && result.changedIds.length > 0) {
+          try {
+            const changed = getLegacyImportItemsByIds(db, result.changedIds);
+            const pushRes = await sync.pushLegacyImportItems(changed);
+            cloudPushed = pushRes.pushed;
+          } catch (err: any) {
+            console.warn("[LegacyImport] Cloud push after load failed:", err?.message || err);
+          }
+        }
+        res.json({
+          ok: true,
+          ...result,
+          cloudPushed,
+          sourceLabel,
+          dataJsExists: Boolean(foundPath),
+          dataJsPathFound: foundPath,
+          stats: getLegacyImportStats(db),
+          shelves: listLegacyShelvesSummary(db),
+        });
+      } catch (err: any) {
+        res.status(400).json({ error: String(err?.message || "שגיאה בטעינת data.js / JSON") });
       }
-      res.json({
-        ok: true,
-        ...result,
-        cloudPushed,
-        stats: getLegacyImportStats(db),
-        shelves: listLegacyShelvesSummary(db),
-      });
-    } catch (err: any) {
-      res.status(400).json({ error: String(err?.message || "שגיאה בטעינת data.js") });
     }
-  });
+  );
 
   app.post("/api/legacy-import/push-all", requireAdmin, async (_req, res) => {
     const sync = getSyncService();

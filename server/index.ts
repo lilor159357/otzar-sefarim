@@ -183,7 +183,7 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
   registerCsvPatchRoutes(app, db, DATA_DIR, notifyLocalMutation, stringsStore.t);
   registerCsvPendingProposalRoutes(app, db, DATA_DIR, notifyLocalMutation);
   registerDataQualityRoutes(app, db);
-  registerLegacyImportRoutes(app, db, ROOT_DIR, notifyLocalMutation, () => syncService);
+  registerLegacyImportRoutes(app, db, ROOT_DIR, notifyLocalMutation, () => syncService, DATA_DIR);
 
   try { pruneBackupsDir(path.join(DATA_DIR, "backups")); } catch {}
   try { pruneSyncedOutbox(db, 30); } catch {}

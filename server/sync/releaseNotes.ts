@@ -22,6 +22,10 @@ export interface UiPrefsSnapshot {
 }
 
 const VERSION_HIGHLIGHTS_FALLBACK: Record<string, string[]> = {
+  "1.0.95": [
+    "בכרטיס אימות מדף (כלים וטיוב): נוספה בדיקת נתיבי fallback לטעינת data.js גם ב-EXE המותקן, הודעה גלויה כשאין קובץ אוטומטי, וכפתור בחירת קובץ data.js / JSON ידנית (עד 20MB).",
+    "תוקן באג תצוגה בכרטיס חתימות חיפוש סמנטי (Embeddings) שבו הוצגו 0 ספרים במקום הכמות האמיתית במאגר (קריאת totalBooks / indexedBooks / missingBooks).",
+  ],
   "1.0.94": [
     "אימות מדף וקליטה הדרגתית מהאקסל במסך כלים וטיוב: טבלאות מבודדות (legacy_import_items ו-processed_verify_request_ids), טעינה בטוחה מ-data.js ללא דריסת פריטים מאומתים או עריכות ידניות, מצב Quiz להשלמת מחבר/הוצאה והחלה על שאר כרכי הסט, וקישור לתור הדפסת מדבקות.",
     "עיבוד אידמפוטנטי חי מול Firestore (legacy_verify_requests): הקצאת ברקודים סמכותית בדסקטופ עם label_printed=0, מחיקת בקשות שעובדו לחיסכון במכסה, והעברת legacy_item_id ו-source_book_barcode לתור צילום AI.",

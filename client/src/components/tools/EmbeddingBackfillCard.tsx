@@ -1,10 +1,21 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Loader2, RefreshCw, Sparkles } from "lucide-react";
 
-interface EmbeddingStats {
+export interface EmbeddingStats {
   total: number;
   indexed: number;
   missing: number;
+}
+
+export function parseEmbeddingStatsPayload(d: Record<string, unknown> | null | undefined): EmbeddingStats {
+  const total = Number(d?.totalBooks ?? d?.total ?? 0);
+  const indexed = Number(d?.indexedBooks ?? d?.indexed ?? 0);
+  const missing = Number(d?.missingBooks ?? d?.missing ?? Math.max(0, total - indexed));
+  return {
+    total: Number.isFinite(total) ? total : 0,
+    indexed: Number.isFinite(indexed) ? indexed : 0,
+    missing: Number.isFinite(missing) ? Math.max(0, missing) : Math.max(0, total - indexed),
+  };
 }
 
 export const EmbeddingBackfillCard: React.FC = () => {
@@ -19,11 +30,7 @@ export const EmbeddingBackfillCard: React.FC = () => {
       const res = await fetch("/api/ai/embeddings-stats");
       if (!res.ok) return;
       const d = await res.json();
-      setStats({
-        total: Number(d.total || 0),
-        indexed: Number(d.indexed || 0),
-        missing: Number(d.missing ?? Math.max(0, Number(d.total || 0) - Number(d.indexed || 0))),
-      });
+      setStats(parseEmbeddingStatsPayload(d));
     } catch {
       // Ignore transient network errors
     } finally {

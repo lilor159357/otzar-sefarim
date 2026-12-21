@@ -1,4 +1,5 @@
 import fs from "fs";
+import path from "path";
 import type { DbClient } from "../db/adapter.ts";
 import { buildNormalizedBookSearch, enqueueSyncOutbox, newSyncId } from "../db/schema.ts";
 import { resolvePreferredCoverageUnitForSet } from "../db/startupMigrations.ts";
@@ -372,21 +373,28 @@ export function serializeLegacyItemForFirestore(dto: LegacyImportItemDto): Recor
 }
 
 /**
- * Safely parses `window.__LEGACY_IMPORT_DATA__ = {...};` without eval/vm.
+ * Safely parses `window.__LEGACY_IMPORT_DATA__ = {...};` OR raw JSON (`{ rows: [...] }` / `[...]`) without eval/vm.
  */
 export function parseDataJsRows(rawContent: string): Array<Record<string, unknown>> {
-  const eqIdx = rawContent.indexOf("=");
-  if (eqIdx === -1) {
-    throw new Error("פורמט data.js לא תקין (חסר סימן '=')");
+  const trimmed = String(rawContent || "").replace(/^\uFEFF/, "").trim();
+  if (!trimmed) {
+    throw new Error("הקובץ ריק — לא נמצאו רשומות");
   }
-  let jsonStr = rawContent.slice(eqIdx + 1).trim();
-  while (jsonStr.endsWith(";")) {
-    jsonStr = jsonStr.slice(0, -1).trim();
+  let jsonStr = trimmed;
+  if (!(trimmed.startsWith("{") || trimmed.startsWith("["))) {
+    const eqIdx = trimmed.indexOf("=");
+    if (eqIdx === -1) {
+      throw new Error("פורמט data.js / JSON לא תקין (חסר סימן '=' או JSON תקני)");
+    }
+    jsonStr = trimmed.slice(eqIdx + 1).trim();
+    while (jsonStr.endsWith(";")) {
+      jsonStr = jsonStr.slice(0, -1).trim();
+    }
   }
   const parsed = JSON.parse(jsonStr);
   const rows = Array.isArray(parsed) ? parsed : parsed?.rows;
   if (!Array.isArray(rows)) {
-    throw new Error("פורמט data.js לא תקין (לא נמצא מערך rows)");
+    throw new Error("פורמט data.js / JSON לא תקין (לא נמצא מערך rows)");
   }
   return rows.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === "object" && x.id));
 }
@@ -557,10 +565,44 @@ export function safeMergeLegacyRows(
   };
 }
 
+export function resolveLegacyDataJsPath(
+  rootDir: string,
+  dataDir?: string,
+  extraCandidates?: string[]
+): string | null {
+  const candidates: string[] = [
+    path.join(rootDir, "tmp_legacy_import", "data.js"),
+    ...(dataDir ? [path.join(dataDir, "tmp_legacy_import", "data.js")] : []),
+    path.join(process.cwd(), "tmp_legacy_import", "data.js"),
+    ...(extraCandidates || []),
+    "C:\\OtzarSefarim\\tmp_legacy_import\\data.js",
+  ];
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const normalized = path.normalize(candidate);
+    const key = process.platform === "win32" ? normalized.toLowerCase() : normalized;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    try {
+      if (fs.existsSync(normalized) && fs.statSync(normalized).isFile()) {
+        return normalized;
+      }
+    } catch {
+      // Ignore inaccessible fallback path
+    }
+  }
+  return null;
+}
+
+export function loadLegacyImportFromContent(db: DbClient, rawContent: string): MergeLegacyResult {
+  const rows = parseDataJsRows(rawContent);
+  return safeMergeLegacyRows(db, rows);
+}
+
 export function loadLegacyImportFromDataJs(db: DbClient, filePath: string): MergeLegacyResult {
   const raw = fs.readFileSync(filePath, "utf8");
-  const rows = parseDataJsRows(raw);
-  return safeMergeLegacyRows(db, rows);
+  return loadLegacyImportFromContent(db, raw);
 }
 
 function resolveCabinetForVerify(

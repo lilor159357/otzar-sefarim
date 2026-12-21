@@ -10,10 +10,13 @@ import {
   getLegacyImportStats,
   listLegacyImportItems,
   listLegacyShelvesSummary,
+  loadLegacyImportFromContent,
   parseDataJsRows,
   processLegacyVerifyRequest,
+  resolveLegacyDataJsPath,
   safeMergeLegacyRows,
 } from "../server/legacyImport/legacyImportRepo.ts";
+import { parseEmbeddingStatsPayload } from "../client/src/components/tools/EmbeddingBackfillCard.tsx";
 
 async function makeTempDb() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "otzar-legacy-test-"));
@@ -226,4 +229,58 @@ test("apply_to_set propagates Quiz selection only to remaining pending siblings 
   } finally {
     cleanup();
   }
+});
+
+test("loadLegacyImportFromContent supports data.js, raw JSON object/array, and UTF-8 BOM", async () => {
+  const { db, cleanup } = await makeTempDb();
+  try {
+    const bomJsonObj = "\uFEFF" + JSON.stringify({ rows: [{ id: "L-0201", title: "ספר JSON", legacy_shelf: "א-1", copies: 1 }] });
+    const r1 = loadLegacyImportFromContent(db, bomJsonObj);
+    assert.equal(r1.inserted, 1);
+
+    const jsonArr = JSON.stringify([
+      { id: "L-0202", title: "ספר במערך", legacy_shelf: "א-1", copies: 2 },
+    ]);
+    const r2 = loadLegacyImportFromContent(db, jsonArr);
+    assert.equal(r2.inserted, 1);
+
+    const jsWrap = `window.__LEGACY_IMPORT_DATA__ = ${JSON.stringify({
+      rows: [{ id: "L-0203", title: "ספר JS", legacy_shelf: "א-1", copies: 1 }],
+    })};`;
+    const r3 = loadLegacyImportFromContent(db, jsWrap);
+    assert.equal(r3.inserted, 1);
+    assert.equal(getLegacyImportStats(db).total, 3);
+  } finally {
+    cleanup();
+  }
+});
+
+test("resolveLegacyDataJsPath finds fallback in dataDir without throwing", () => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "otzar-root-miss-"));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "otzar-data-hit-"));
+  try {
+    const folder = path.join(dataDir, "tmp_legacy_import");
+    fs.mkdirSync(folder, { recursive: true });
+    const target = path.join(folder, "data.js");
+    fs.writeFileSync(target, "window.__LEGACY_IMPORT_DATA__ = {\"rows\":[]};", "utf8");
+    assert.equal(resolveLegacyDataJsPath(rootDir, dataDir), path.normalize(target));
+  } finally {
+    try { fs.rmSync(rootDir, { recursive: true, force: true }); } catch {}
+    try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test("parseEmbeddingStatsPayload supports server totalBooks/indexedBooks/missingBooks fields", () => {
+  assert.deepEqual(
+    parseEmbeddingStatsPayload({ totalBooks: 1563, indexedBooks: 40, missingBooks: 1523 }),
+    { total: 1563, indexed: 40, missing: 1523 }
+  );
+  assert.deepEqual(
+    parseEmbeddingStatsPayload({ totalBooks: 1563, indexedBooks: 0 }),
+    { total: 1563, indexed: 0, missing: 1563 }
+  );
+  assert.deepEqual(
+    parseEmbeddingStatsPayload({ total: 10, indexed: 7, missing: 3 }),
+    { total: 10, indexed: 7, missing: 3 }
+  );
 });

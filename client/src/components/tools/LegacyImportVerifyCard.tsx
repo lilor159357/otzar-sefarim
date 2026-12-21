@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Search,
   SkipForward,
+  Upload,
   XCircle,
 } from "lucide-react";
 import type { CabinetRow } from "../../types.ts";
@@ -105,7 +106,9 @@ export const LegacyImportVerifyCard: React.FC<LegacyImportVerifyCardProps> = ({
   });
   const [shelves, setShelves] = useState<LegacyShelfSummary[]>([]);
   const [dataJsExists, setDataJsExists] = useState(false);
+  const [dataJsPathFound, setDataJsPathFound] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingSyncRequests, setPendingSyncRequests] = useState(0);
 
   const [items, setItems] = useState<LegacyItemDto[]>([]);
@@ -138,6 +141,7 @@ export const LegacyImportVerifyCard: React.FC<LegacyImportVerifyCardProps> = ({
       setStats(data.stats);
       setShelves(Array.isArray(data.shelves) ? data.shelves : []);
       setDataJsExists(Boolean(data.dataJsExists));
+      setDataJsPathFound(typeof data.dataJsPathFound === "string" ? data.dataJsPathFound : null);
       setConnected(Boolean(data.connected));
       setPendingSyncRequests(Number(data.pendingSyncRequests) || 0);
     } catch {
@@ -175,25 +179,48 @@ export const LegacyImportVerifyCard: React.FC<LegacyImportVerifyCardProps> = ({
     }
   }, [expanded, loadItems]);
 
-  const handleLoadDataJs = async () => {
+  const submitLegacyLoad = async (payload?: { content?: string; fileName?: string }) => {
     setBusy(true);
     setMessage(null);
     try {
-      const res = await fetch("/api/legacy-import/load", { method: "POST" });
+      const res = await fetch("/api/legacy-import/load", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload || {}),
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "שגיאה בטעינה");
       if (data.stats) setStats(data.stats);
       if (data.shelves) setShelves(data.shelves);
+      if (typeof data.dataJsExists === "boolean") setDataJsExists(data.dataJsExists);
+      if (data.dataJsPathFound !== undefined) setDataJsPathFound(data.dataJsPathFound || null);
       setOffset(0);
+      const srcPart = data.sourceLabel ? ` · מקור: ${data.sourceLabel}` : "";
       setMessage({
         kind: "ok",
-        text: `נטען בהצלחה: נוספו ${data.inserted}, עודכנו ${data.updated}, נשמרו נעולים ${data.skipped_verified_or_locked}${data.cloudPushed ? ` · סונכרנו ${data.cloudPushed} לענן` : ""}`,
+        text: `נטען בהצלחה: נוספו ${data.inserted}, עודכנו ${data.updated}, נשמרו נעולים ${data.skipped_verified_or_locked}${data.cloudPushed ? ` · סונכרנו ${data.cloudPushed} לענן` : ""}${srcPart}`,
       });
       await loadItems();
     } catch (err: any) {
-      setMessage({ kind: "err", text: err?.message || "שגיאה בטעינת data.js" });
+      setMessage({ kind: "err", text: err?.message || "שגיאה בטעינת data.js / JSON" });
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleLoadDataJs = async () => {
+    await submitLegacyLoad();
+  };
+
+  const handleManualFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const content = await file.text();
+      await submitLegacyLoad({ content, fileName: file.name });
+    } catch (err: any) {
+      setMessage({ kind: "err", text: err?.message || "שגיאה בקריאת הקובץ שנבחר" });
     }
   };
 
@@ -329,15 +356,31 @@ export const LegacyImportVerifyCard: React.FC<LegacyImportVerifyCardProps> = ({
             </div>
 
             <div className="flex flex-wrap gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".js,.json"
+                onChange={(e) => void handleManualFileChange(e)}
+                className="hidden"
+              />
               <button
                 type="button"
                 disabled={busy || !dataJsExists}
                 onClick={() => void handleLoadDataJs()}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--otzar-accent)] text-white text-xs font-bold hover:opacity-95 disabled:opacity-50"
-                title={dataJsExists ? "טוען וממזג בבטחה את tmp_legacy_import/data.js" : "הקובץ tmp_legacy_import/data.js לא נמצא"}
+                title={dataJsExists ? `טוען וממזג בבטחה את ${dataJsPathFound || "tmp_legacy_import/data.js"}` : "לא נמצא data.js אוטומטי — ניתן לבחור קובץ ידנית"}
               >
                 <DatabaseBackup className="w-3.5 h-3.5" />
                 <span>טען / רענן מ-data.js</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--otzar-border)] bg-[var(--otzar-surface)] text-xs font-bold hover:border-[var(--otzar-accent)] disabled:opacity-50"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>בחר קובץ data.js / JSON ידנית</span>
               </button>
               <button
                 type="button"
@@ -368,6 +411,16 @@ export const LegacyImportVerifyCard: React.FC<LegacyImportVerifyCardProps> = ({
               )}
             </div>
           </div>
+
+          {!dataJsExists ? (
+            <div className="px-3 py-2 rounded-xl text-xs font-medium border border-amber-200 bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200">
+              לא נמצא data.js אוטומטי — ניתן לבחור קובץ ידנית
+            </div>
+          ) : dataJsPathFound ? (
+            <div className="text-[11px] text-[var(--otzar-text-muted)] px-1 truncate" dir="ltr" title={dataJsPathFound}>
+              {dataJsPathFound}
+            </div>
+          ) : null}
 
           {message && (
             <div className={`px-3 py-2 rounded-xl text-xs font-semibold border ${
