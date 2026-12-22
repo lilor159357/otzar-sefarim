@@ -3,8 +3,10 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  CloudDownload,
   CloudUpload,
   DatabaseBackup,
+  Layers,
   Printer,
   RefreshCw,
   RotateCcw,
@@ -14,6 +16,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type { CabinetRow } from "../../types.ts";
+import { groupLegacyItemsBySet } from "../../../../shared/torah/legacySetGrouping.ts";
 
 interface LegacyCandidates {
   author?: string[];
@@ -108,6 +111,9 @@ export const LegacyImportVerifyCard: React.FC<LegacyImportVerifyCardProps> = ({
   const [dataJsExists, setDataJsExists] = useState(false);
   const [dataJsPathFound, setDataJsPathFound] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
+  const [processorEnabled, setProcessorEnabled] = useState(true);
+  const [desktopDeviceId, setDesktopDeviceId] = useState("");
+  const [expandedSetKeys, setExpandedSetKeys] = useState<Record<string, boolean>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingSyncRequests, setPendingSyncRequests] = useState(0);
 
@@ -144,6 +150,8 @@ export const LegacyImportVerifyCard: React.FC<LegacyImportVerifyCardProps> = ({
       setDataJsPathFound(typeof data.dataJsPathFound === "string" ? data.dataJsPathFound : null);
       setConnected(Boolean(data.connected));
       setPendingSyncRequests(Number(data.pendingSyncRequests) || 0);
+      if (typeof data.processorEnabled === "boolean") setProcessorEnabled(data.processorEnabled);
+      if (typeof data.desktopDeviceId === "string") setDesktopDeviceId(data.desktopDeviceId);
     } catch {
       // Ignore transient load error
     }
@@ -221,6 +229,93 @@ export const LegacyImportVerifyCard: React.FC<LegacyImportVerifyCardProps> = ({
       await submitLegacyLoad({ content, fileName: file.name });
     } catch (err: any) {
       setMessage({ kind: "err", text: err?.message || "שגיאה בקריאת הקובץ שנבחר" });
+    }
+  };
+
+  const handleToggleProcessor = async (next: boolean) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/legacy-import/processor-mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: next }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "שגיאה בעדכון מצב מעבד");
+      setProcessorEnabled(Boolean(data.processorEnabled));
+      if (data.desktopDeviceId) setDesktopDeviceId(String(data.desktopDeviceId));
+      setMessage({
+        kind: "ok",
+        text: data.processorEnabled
+          ? "מחשב זה מוגדר כמעבד בקשות אימות מדף מהמובייל (נעילת claim אטומית פעילה)."
+          : "מחשב זה במצב צפייה בלבד ולא יקצה ברקודים מבקשות מובייל.",
+      });
+    } catch (err: any) {
+      setMessage({ kind: "err", text: err?.message || "שגיאה בעדכון מצב מעבד" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePullCloud = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/legacy-import/pull-cloud", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "שגיאה במשיכת עדכונים מהענן");
+      if (data.stats) setStats(data.stats);
+      if (data.shelves) setShelves(data.shelves);
+      setMessage({
+        kind: "ok",
+        text: `נמשכו מהענן ${data.pulled} רשומות (נוספו ${data.inserted}, עודכנו ${data.updated}, נשמרו ${data.skipped}).`,
+      });
+      await loadItems();
+    } catch (err: any) {
+      setMessage({ kind: "err", text: err?.message || "שגיאה במשיכה מהענן" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleVerifySetPending = async (setItems: LegacyItemDto[]) => {
+    if (!targetCabinetId) {
+      setMessage({ kind: "err", text: "בחר ארון ומדף יעד לפני אישור כרכי הסט." });
+      return;
+    }
+    const pending = setItems.filter((x) => x.verify_status === "pending");
+    if (pending.length === 0) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const selectedCab = cabinets.find((c) => String(c.id) === targetCabinetId);
+      let okCount = 0;
+      for (const it of pending) {
+        const res = await fetch(`/api/legacy-import/items/${encodeURIComponent(it.id)}/action`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "verify",
+            cabinet_id: Number(targetCabinetId),
+            cabinet_code: selectedCab?.code || "",
+            shelf_number: Math.max(1, Number(targetShelfNum) || 1),
+            copies: it.copies || 1,
+          }),
+        });
+        if (res.ok) okCount++;
+      }
+      setMessage({
+        kind: "ok",
+        text: `אושרו ${okCount} מתוך ${pending.length} כרכים ממתינים בסט אל ארון ${selectedCab?.code || ""} מדף ${targetShelfNum}.`,
+      });
+      await loadSummary();
+      await loadItems();
+      await onCatalogUpdated();
+    } catch (err: any) {
+      setMessage({ kind: "err", text: err?.message || "שגיאה באישור כרכי הסט" });
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -393,6 +488,16 @@ export const LegacyImportVerifyCard: React.FC<LegacyImportVerifyCardProps> = ({
               </button>
               <button
                 type="button"
+                disabled={busy || !connected}
+                onClick={() => void handlePullCloud()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--otzar-border)] bg-[var(--otzar-bg)] text-xs font-bold hover:border-[var(--otzar-accent)] disabled:opacity-50"
+                title="מושך עדכונים מדסקטופ אחר בלי לדרוס עבודה מקומית חדשה"
+              >
+                <CloudDownload className="w-3.5 h-3.5" />
+                <span>משוך מהענן</span>
+              </button>
+              <button
+                type="button"
                 disabled={busy}
                 onClick={() => { void loadSummary(); void loadItems(); }}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[var(--otzar-border)] text-xs font-semibold hover:bg-[var(--otzar-bg)]"
@@ -505,15 +610,26 @@ export const LegacyImportVerifyCard: React.FC<LegacyImportVerifyCardProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center justify-between text-[11px] text-[var(--otzar-text-muted)] px-1">
-            <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-semibold">
-              <input
-                type="checkbox"
-                checked={applyToSet}
-                onChange={(e) => setApplyToSet(e.target.checked)}
-              />
-              <span>בבחירת Quiz, החל גם על שאר הכרכים הממתינים באותו סט</span>
-            </label>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--otzar-text-muted)] px-1">
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-semibold">
+                <input
+                  type="checkbox"
+                  checked={applyToSet}
+                  onChange={(e) => setApplyToSet(e.target.checked)}
+                />
+                <span>בבחירת Quiz, החל גם על שאר הכרכים הממתינים באותו סט</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-semibold text-indigo-800 dark:text-indigo-300">
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  checked={processorEnabled}
+                  onChange={(e) => void handleToggleProcessor(e.target.checked)}
+                />
+                <span>מחשב זה מעבד בקשות אימות מדף מהמובייל{desktopDeviceId ? ` (${desktopDeviceId})` : ""}</span>
+              </label>
+            </div>
             <span className="tabular-nums">מוצגות {items.length} מתוך {filteredTotal}</span>
           </div>
 
@@ -525,12 +641,13 @@ export const LegacyImportVerifyCard: React.FC<LegacyImportVerifyCardProps> = ({
           ) : items.length === 0 ? (
             <div className="text-center py-6 text-sm text-[var(--otzar-text-muted)]">אין תוצאות תואמות למסנן הנוכחי.</div>
           ) : (
-            <div className="max-h-[460px] overflow-y-auto divide-y divide-[var(--otzar-border-muted)] border border-[var(--otzar-border-muted)] rounded-xl">
-              {items.map((item) => {
+            <div className="max-h-[480px] overflow-y-auto divide-y divide-[var(--otzar-border-muted)] border border-[var(--otzar-border-muted)] rounded-xl">
+              {groupLegacyItemsBySet(items).map((entry) => {
+                const renderItemRow = (item: LegacyItemDto, nested = false) => {
                 const eb = ENRICH_BADGE[item.enrich_status];
                 const vb = VERIFY_BADGE[item.verify_status] || VERIFY_BADGE.pending;
                 return (
-                  <div key={item.id} className="p-3 bg-[var(--otzar-surface)] hover:bg-[var(--otzar-bg)]/40 transition-colors flex flex-col gap-2">
+                  <div key={item.id} className={`${nested ? "p-2.5 pr-5 bg-[var(--otzar-bg)]/40" : "p-3 bg-[var(--otzar-surface)]"} hover:bg-[var(--otzar-bg)]/60 transition-colors flex flex-col gap-2`}>
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -646,6 +763,61 @@ export const LegacyImportVerifyCard: React.FC<LegacyImportVerifyCardProps> = ({
                         )}
                       </div>
                     </div>
+                  </div>
+                );
+                };
+                if (entry.kind === "single") {
+                  return renderItemRow(entry.item, false);
+                }
+                const isSetOpen = Boolean(expandedSetKeys[entry.key]);
+                return (
+                  <div key={entry.key} className="bg-indigo-50/35 dark:bg-indigo-950/15">
+                    <div className="p-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-300 shrink-0" />
+                          <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">{entry.legacy_shelf}</span>
+                          <strong className="text-sm">{entry.set_name}</strong>
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200 tabular-nums">
+                            {entry.items.length} כרכים · {entry.totalCopies} עותקים
+                          </span>
+                          <span className="text-[11px] text-amber-800 dark:text-amber-300 font-semibold tabular-nums">
+                            ממתינים: {entry.pendingCount}
+                          </span>
+                          {entry.verifiedCount > 0 && (
+                            <span className="text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold tabular-nums">
+                              אומתו: {entry.verifiedCount}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {entry.pendingCount > 0 && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleVerifySetPending(entry.items)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>אשר כרכים ({entry.pendingCount})</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setExpandedSetKeys((prev) => ({ ...prev, [entry.key]: !prev[entry.key] }))}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--otzar-border)] bg-[var(--otzar-surface)] text-xs font-semibold hover:bg-[var(--otzar-bg)]"
+                        >
+                          {isSetOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                          <span>{isSetOpen ? "סגור כרכים" : "פתח כרכים"}</span>
+                        </button>
+                      </div>
+                    </div>
+                    {isSetOpen && (
+                      <div className="divide-y divide-[var(--otzar-border-muted)] border-t border-[var(--otzar-border-muted)]">
+                        {entry.items.map((sub) => renderItemRow(sub, true))}
+                      </div>
+                    )}
                   </div>
                 );
               })}

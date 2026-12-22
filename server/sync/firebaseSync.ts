@@ -21,6 +21,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   setDoc,
   startAfter,
   updateDoc,
@@ -42,6 +43,8 @@ import {
   type LegacyImportItemDto,
   type LegacyVerifyAction,
 } from "../legacyImport/legacyImportRepo.ts";
+import { decideLegacyClaimAction } from "../../shared/torah/legacyDiffRules.ts";
+import { mergePulledLegacyItemsFromFirestore, parseLegacySetIdsField } from "../legacyImport/legacyAiBridge.ts";
 import {
   BugReportSnapshotTracker,
   normalizeTriageStatus,
@@ -1249,14 +1252,16 @@ export class OtzarFirebaseSyncService {
     const initialExtractedJson = Object.keys(initialMeta).length > 0 ? JSON.stringify(initialMeta) : "";
 
     const legacyItemId = data.legacy_item_id ? String(data.legacy_item_id).trim() || null : null;
+    const legacySetIds = parseLegacySetIdsField(data.legacy_set_item_ids);
     const sourceBookBarcode = data.source_book_barcode ? String(data.source_book_barcode).trim() || null : null;
     if (legacyItemId) initialMeta._legacy_item_id = legacyItemId;
+    if (legacySetIds.length > 0) initialMeta._legacy_set_item_ids = legacySetIds;
     const finalAssembledExtractedJson = Object.keys(initialMeta).length > 0 ? JSON.stringify(initialMeta) : "";
 
     this.db.run(
       `INSERT INTO ai_catalog_queue 
-       (image_path, extra_images_json, default_cabinet_id, default_shelf_number, source_relay_id, source_book_barcode, legacy_item_id, set_batch_id, is_shelf_set, extracted_json, processing_status, approval_status, created_at) 
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?)`,
+       (image_path, extra_images_json, default_cabinet_id, default_shelf_number, source_relay_id, source_book_barcode, legacy_item_id, legacy_set_item_ids_json, set_batch_id, is_shelf_set, extracted_json, processing_status, approval_status, created_at) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?)`,
       firstPath,
       JSON.stringify(extraPaths),
       defaultCabId,
@@ -1264,6 +1269,7 @@ export class OtzarFirebaseSyncService {
       groupId,
       sourceBookBarcode,
       legacyItemId,
+      JSON.stringify(legacySetIds),
       setBatchId,
       isShelfSet,
       finalAssembledExtractedJson,
@@ -1299,12 +1305,66 @@ export class OtzarFirebaseSyncService {
     return { pushed };
   }
 
+  public getDesktopDeviceId(): string {
+    let id = getSettingVal(this.db, "desktop_device_id", "").trim();
+    if (!id) {
+      id = `desk_${crypto.randomUUID().slice(0, 12)}`;
+      setSettingVal(this.db, "desktop_device_id", id);
+    }
+    return id;
+  }
+
+  public isLegacyVerifyProcessorEnabled(): boolean {
+    const raw = getSettingVal(this.db, "legacy_verify_processor_enabled", "1");
+    return raw !== "0" && raw !== "false";
+  }
+
+  public setLegacyVerifyProcessorEnabled(enabled: boolean): void {
+    setSettingVal(this.db, "legacy_verify_processor_enabled", enabled ? "1" : "0");
+  }
+
+  public async pullLegacyImportItemsFromCloud(): Promise<{ pulled: number; inserted: number; updated: number; skipped: number }> {
+    if (!this.firestore) return { pulled: 0, inserted: 0, updated: 0, skipped: 0 };
+    const snap = await getDocs(collection(this.firestore, "legacy_import_items"));
+    this.addSparkUsage({ reads: snap.size || 1 });
+    const remoteItems = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }));
+    const merged = mergePulledLegacyItemsFromFirestore(this.db, remoteItems);
+    return { pulled: remoteItems.length, ...merged };
+  }
+
   private async processLegacyVerifyDoc(docId: string, data: Record<string, unknown>): Promise<void> {
     if (!this.firestore) return;
+    if (!this.isLegacyVerifyProcessorEnabled()) return;
     const requestId = String(data.request_id || docId).trim();
     if (!requestId || this.legacyVerifyProcessing.has(requestId)) return;
     this.legacyVerifyProcessing.add(requestId);
     try {
+      const myDeviceId = this.getDesktopDeviceId();
+      const reqRef = doc(this.firestore, "legacy_verify_requests", docId);
+      // Atomic Firestore claim transaction prevents two concurrent desktops from minting duplicate barcodes
+      const wonClaim = await runTransaction(this.firestore, async (tx) => {
+        const snap = await tx.get(reqRef);
+        if (!snap.exists()) return false;
+        const existing = snap.data() as Record<string, unknown>;
+        const decision = decideLegacyClaimAction({
+          existing: {
+            claimed_by: typeof existing.claimed_by === "string" ? existing.claimed_by : null,
+            claimed_at: typeof existing.claimed_at === "string" ? existing.claimed_at : null,
+          },
+          myDeviceId,
+          nowMs: Date.now(),
+        });
+        if (decision === "skip") return false;
+        if (decision === "claim") {
+          tx.update(reqRef, {
+            claimed_by: myDeviceId,
+            claimed_at: new Date().toISOString(),
+          });
+        }
+        return true;
+      });
+      if (!wonClaim) return;
+      reconcileNextBarcodeFromBooks(this.db);
       const action = String(data.action || "") as LegacyVerifyAction;
       const res = processLegacyVerifyRequest(this.db, {
         request_id: requestId,
@@ -1539,14 +1599,16 @@ export class OtzarFirebaseSyncService {
       const initialExtractedJson = Object.keys(initialMeta).length > 0 ? JSON.stringify(initialMeta) : "";
 
       const legacyItemId = data.legacy_item_id ? String(data.legacy_item_id).trim() || null : null;
+      const legacySetIds = parseLegacySetIdsField(data.legacy_set_item_ids);
       const sourceBookBarcode = data.source_book_barcode ? String(data.source_book_barcode).trim() || null : null;
       if (legacyItemId) initialMeta._legacy_item_id = legacyItemId;
+      if (legacySetIds.length > 0) initialMeta._legacy_set_item_ids = legacySetIds;
       const finalRelayExtractedJson = Object.keys(initialMeta).length > 0 ? JSON.stringify(initialMeta) : "";
 
       this.db.run(
         `INSERT INTO ai_catalog_queue
-         (image_path, extra_images_json, default_cabinet_id, default_shelf_number, source_relay_id, source_book_barcode, legacy_item_id, set_batch_id, is_shelf_set, extracted_json, processing_status, approval_status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?)`,
+         (image_path, extra_images_json, default_cabinet_id, default_shelf_number, source_relay_id, source_book_barcode, legacy_item_id, legacy_set_item_ids_json, set_batch_id, is_shelf_set, extracted_json, processing_status, approval_status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?)`,
         firstPath,
         JSON.stringify(extraPaths),
         defaultCabId,
@@ -1554,6 +1616,7 @@ export class OtzarFirebaseSyncService {
         relayId,
         sourceBookBarcode,
         legacyItemId,
+        JSON.stringify(legacySetIds),
         setBatchId,
         isShelfSet,
         finalRelayExtractedJson,

@@ -19,7 +19,11 @@ import {
 export interface LegacyImportSyncBridge {
   isConnected(): boolean;
   pushLegacyImportItems(items: LegacyImportItemDto[]): Promise<{ pushed: number }>;
+  pullLegacyImportItemsFromCloud(): Promise<{ pulled: number; inserted: number; updated: number; skipped: number }>;
   getLegacyPendingRequestCount(): number;
+  getDesktopDeviceId(): string;
+  isLegacyVerifyProcessorEnabled(): boolean;
+  setLegacyVerifyProcessorEnabled(enabled: boolean): void;
 }
 
 export function registerLegacyImportRoutes(
@@ -42,7 +46,60 @@ export function registerLegacyImportRoutes(
       dataJsPathFound,
       connected: Boolean(sync?.isConnected()),
       pendingSyncRequests: sync?.getLegacyPendingRequestCount() ?? 0,
+      desktopDeviceId: sync?.getDesktopDeviceId() ?? "local",
+      processorEnabled: sync ? sync.isLegacyVerifyProcessorEnabled() : true,
     });
+  });
+
+  app.get("/api/legacy-import/context", requireAdmin, (req, res) => {
+    const rawIds = typeof req.query.ids === "string" ? req.query.ids : "";
+    const ids = Array.from(new Set(rawIds.split(",").map((x) => x.trim()).filter(Boolean)));
+    const items = getLegacyImportItemsByIds(db, ids);
+    let pendingSiblingCount = 0;
+    if (items.length > 0 && items[0].set_name) {
+      const placeholders = items.map(() => "?").join(",");
+      const row = db.get<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM legacy_import_items WHERE set_name = ? AND legacy_shelf = ? AND verify_status = 'pending' AND id NOT IN (${placeholders})`,
+        items[0].set_name,
+        items[0].legacy_shelf,
+        ...items.map((x) => x.id)
+      );
+      pendingSiblingCount = Number(row?.c || 0);
+    }
+    res.json({ items, pendingSiblingCount });
+  });
+
+  app.post("/api/legacy-import/processor-mode", requireAdmin, (req, res) => {
+    const enabled = Boolean(req.body?.enabled);
+    const sync = getSyncService();
+    db.run(
+      "INSERT INTO settings (key, value) VALUES ('legacy_verify_processor_enabled', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      enabled ? "1" : "0"
+    );
+    sync?.setLegacyVerifyProcessorEnabled(enabled);
+    res.json({
+      ok: true,
+      processorEnabled: enabled,
+      desktopDeviceId: sync?.getDesktopDeviceId() ?? "local",
+    });
+  });
+
+  app.post("/api/legacy-import/pull-cloud", requireAdmin, async (_req, res) => {
+    const sync = getSyncService();
+    if (!sync?.isConnected()) {
+      return res.status(503).json({ error: "לא מחובר ל-Firebase כרגע" });
+    }
+    try {
+      const result = await sync.pullLegacyImportItemsFromCloud();
+      res.json({
+        ok: true,
+        ...result,
+        stats: getLegacyImportStats(db),
+        shelves: listLegacyShelvesSummary(db),
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: String(err?.message || "שגיאה במשיכת legacy_import_items מהענן") });
+    }
   });
 
   app.get("/api/legacy-import/items", requireAdmin, (req, res) => {

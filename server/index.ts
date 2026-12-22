@@ -171,7 +171,7 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
   registerCirculationRoutes(app, db, stringsStore.t);
 
   // Stage 4: Catalog AI Queue, Image Compression & 768d Embeddings
-  const aiHooks = registerCatalogAiRoutes(app, db, DATA_DIR, notifyLocalMutation, stringsStore.t);
+  const aiHooks = registerCatalogAiRoutes(app, db, DATA_DIR, notifyLocalMutation, stringsStore.t, () => syncService);
 
   // Parameterized /api/books/:barcode registered strictly AFTER all static /api/books/* routes
   registerBookRoutes(app, db, stringsStore.t, notifyLocalMutation);

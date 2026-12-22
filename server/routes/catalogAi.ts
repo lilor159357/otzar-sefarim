@@ -6,6 +6,14 @@ import { resolveQueueRetryDecision } from "../ai/aiQueueRetry.ts";
 import { requireAdmin } from "../auth/adminAuth.ts";
 import { buildNormalizedBookSearch, enqueueSyncOutbox, newSyncId } from "../db/schema.ts";
 import { fallbackT, type StringsTranslateFn } from "../../shared/strings/engine.ts";
+import { getLegacyImportItemsByIds } from "../legacyImport/legacyImportRepo.ts";
+import {
+  applyLegacyEnrichmentAfterQueueApprove,
+  buildLegacySetAiContextPrompt,
+  buildLegacySingleAiContextPrompt,
+  parseLegacySetIdsField,
+  type LegacyResolutionPayload,
+} from "../legacyImport/legacyAiBridge.ts";
 import {
   analyzeBookCoverImage,
   analyzeShelfSetImages,
@@ -518,7 +526,14 @@ function purgeExpiredRecycleAndImages(db: DbClient): void {
   }
 }
 
-export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: string, onSyncTrigger?: () => void, t: StringsTranslateFn = fallbackT) {
+export function registerCatalogAiRoutes(
+  app: Express,
+  db: DbClient,
+  dataDir: string,
+  onSyncTrigger?: () => void,
+  t: StringsTranslateFn = fallbackT,
+  getSyncService?: () => { isConnected(): boolean; pushLegacyImportItems(items: any[]): Promise<{ pushed: number }> } | null
+) {
   const aiImagesDir = path.join(dataDir, "ai_images");
   fs.mkdirSync(aiImagesDir, { recursive: true });
 
@@ -548,8 +563,10 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
           default_cabinet_id?: number | null;
           default_shelf_number?: number | null;
           source_book_barcode?: string | null;
+          legacy_item_id?: string | null;
+          legacy_set_item_ids_json?: string | null;
         }>(
-          "SELECT id, image_path, extra_images_json, is_shelf_set, extracted_json, default_cabinet_id, default_shelf_number, source_book_barcode FROM ai_catalog_queue WHERE processing_status = 'pending' AND approval_status = 'pending' AND deleted_at IS NULL ORDER BY id ASC LIMIT 1"
+          "SELECT id, image_path, extra_images_json, is_shelf_set, extracted_json, default_cabinet_id, default_shelf_number, source_book_barcode, legacy_item_id, legacy_set_item_ids_json FROM ai_catalog_queue WHERE processing_status = 'pending' AND approval_status = 'pending' AND deleted_at IS NULL ORDER BY id ASC LIMIT 1"
         );
         if (!nextItem) break;
 
@@ -575,7 +592,19 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
             preMeta = JSON.parse(nextItem.extracted_json || "{}") || {};
           } catch {}
           const presetSetName = preMeta?.set_name ? String(preMeta.set_name).trim() : "";
-          const existingSetCtx = presetSetName ? lookupExistingSetContext(db, presetSetName) : undefined;
+          const baseExistingSetCtx = presetSetName ? lookupExistingSetContext(db, presetSetName) : undefined;
+          const queueLegacyItemId = nextItem.legacy_item_id ? String(nextItem.legacy_item_id).trim() : "";
+          const queueLegacySetIds = parseLegacySetIdsField(nextItem.legacy_set_item_ids_json);
+          const legacySetItems = queueLegacySetIds.length > 0 ? getLegacyImportItemsByIds(db, queueLegacySetIds) : [];
+          const legacySingleItems = !legacySetItems.length && queueLegacyItemId ? getLegacyImportItemsByIds(db, [queueLegacyItemId]) : [];
+          const legacyContextPrompt = legacySetItems.length > 0
+            ? buildLegacySetAiContextPrompt(legacySetItems, presetSetName || legacySetItems[0]?.set_name)
+            : legacySingleItems.length > 0
+            ? buildLegacySingleAiContextPrompt(legacySingleItems[0])
+            : "";
+          const existingSetCtx = legacyContextPrompt
+            ? { ...(baseExistingSetCtx || { set_name: presetSetName || legacySetItems[0]?.set_name || legacySingleItems[0]?.set_name || "" }), legacyContextPrompt }
+            : baseExistingSetCtx;
 
           if (Number(nextItem.is_shelf_set) === 1) {
             const rawTitleCount =
@@ -842,7 +871,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
                 )
               : await analyzeBookCoverImage(db, imageBuffers, "image/jpeg", {
                   abortSignal: controller.signal,
-                  customPrompt: retryCustomPrompt || undefined,
+                  customPrompt: [retryCustomPrompt, legacyContextPrompt].filter(Boolean).join("\n") || undefined,
                   useStrongModel: retryStrongModel,
                   existingSetContext: existingSetCtx,
                   onKeyPicked: (entry) => {
@@ -1244,6 +1273,7 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         source_relay_id: r.source_relay_id || null,
         source_book_barcode: r.source_book_barcode ? String(r.source_book_barcode) : null,
         legacy_item_id: (r as any).legacy_item_id ? String((r as any).legacy_item_id) : null,
+        legacy_set_item_ids: parseLegacySetIdsField((r as any).legacy_set_item_ids_json),
         set_batch_id: r.set_batch_id ? String(r.set_batch_id) : null,
         is_shelf_set: Boolean(r.is_shelf_set),
         spine_extracted: parseSpineVolumes(r.spine_extracted_json),
@@ -1679,10 +1709,11 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
       copiesCount = 1,
       reprintLabel = false,
       volumes, // optional array for batch shelf-set approval
+      legacyResolution,
     } = req.body || {};
 
-    const existingRow = db.get<{ id: number; image_path: string; extra_images_json: string; source_book_barcode?: string | null; extracted_json?: string | null }>(
-      "SELECT id, image_path, extra_images_json, source_book_barcode, extracted_json FROM ai_catalog_queue WHERE id = ? AND deleted_at IS NULL",
+    const existingRow = db.get<{ id: number; image_path: string; extra_images_json: string; source_book_barcode?: string | null; legacy_item_id?: string | null; legacy_set_item_ids_json?: string | null; extracted_json?: string | null }>(
+      "SELECT id, image_path, extra_images_json, source_book_barcode, legacy_item_id, legacy_set_item_ids_json, extracted_json FROM ai_catalog_queue WHERE id = ? AND deleted_at IS NULL",
       id
     );
     if (!existingRow) {
@@ -1885,14 +1916,50 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         createdBarcodes.push(code);
       });
 
+      const legItemForRequeue = existingRow.legacy_item_id ? String(existingRow.legacy_item_id).trim() : "";
+      if (legItemForRequeue && !legacyResolution?.splitAsNewEdition) {
+        try {
+          const cabCodeRq = cabinet_id ? (db.get<{ code: string }>("SELECT code FROM cabinets WHERE id = ?", Number(cabinet_id))?.code || "") : "";
+          const legRq = applyLegacyEnrichmentAfterQueueApprove(db, {
+            legacyItemId: legItemForRequeue,
+            resolvedFields: legacyResolution?.resolvedFields || {
+              title: String(effTitle || "").trim() || undefined,
+              author: resolvedApproveAuthors.authorDisplay || undefined,
+              publisher: String(publisher || "").trim() || undefined,
+              pub_year: String(effPubYear || "").trim() || undefined,
+              category: resolvedApproveCategories.primaryCategory || undefined,
+              notes: String(effNotes || "").trim() || undefined,
+            },
+            propagateFields: legacyResolution?.propagateFields || {},
+            cabinet_id: cabinet_id ? Number(cabinet_id) : null,
+            cabinet_code: cabCodeRq,
+            shelf_number: shelf_number ? Number(shelf_number) : null,
+            createdBarcodes,
+          });
+          const syncRq = getSyncService?.();
+          if (syncRq?.isConnected() && legRq.updatedLegacyItems.length > 0) {
+            void syncRq.pushLegacyImportItems(legRq.updatedLegacyItems).catch(() => {});
+          }
+        } catch {}
+      }
       return res.json({ ok: true, barcodes: createdBarcodes, updatedExisting: true });
     }
 
     // Batch shelf-set approval (supports empty volume via title / sub_series / coverage_range / notes)
     if (Array.isArray(volumes) && volumes.length > 0) {
       const topBaseTitle = resolvedApproveTitles.primaryTitle || (title ? String(title).trim() : "");
-      const approvableVolumes = selectApprovableShelfSetRows(volumes, topBaseTitle || cleanTopSetName);
-      if (approvableVolumes.length === 0) {
+      const rawApprovableVolumes = selectApprovableShelfSetRows(volumes, topBaseTitle || cleanTopSetName);
+      const legacyHandledSetIds = new Set<string>(
+        legacyResolution && !legacyResolution.splitAsNewEdition && Array.isArray(legacyResolution.matchedSetItems)
+          ? legacyResolution.matchedSetItems
+              .filter((m: any) => m && m.legacy_id)
+              .map((m: any) => String(m.legacy_id).trim())
+          : []
+      );
+      const approvableVolumes = legacyHandledSetIds.size > 0
+        ? rawApprovableVolumes.filter((v: any) => !v?.legacy_id || !legacyHandledSetIds.has(String(v.legacy_id).trim()))
+        : rawApprovableVolumes;
+      if (approvableVolumes.length === 0 && legacyHandledSetIds.size === 0) {
         return res.status(400).json({ error: t("catalog.shelfSetMissingRowContent") });
       }
       db.transaction(() => {
@@ -2276,7 +2343,50 @@ export function registerCatalogAiRoutes(app: Express, db: DbClient, dataDir: str
         .catch(() => {});
     }
 
-    res.status(201).json({ ok: true, barcodes: createdBarcodes, nextBarcode: prefix + String(nextNum) });
+    // Link approved AI queue item back to legacy_import_items (single or shelf-set)
+    let legacyUpdatedCount = 0;
+    let legacyPropagatedCount = 0;
+    const rowLegacyItemId = existingRow.legacy_item_id ? String(existingRow.legacy_item_id).trim() : "";
+    const rowLegacySetIds = parseLegacySetIdsField(existingRow.legacy_set_item_ids_json);
+    const legResInput = legacyResolution && typeof legacyResolution === "object" ? (legacyResolution as LegacyResolutionPayload) : null;
+    if (legResInput || rowLegacyItemId || rowLegacySetIds.length > 0) {
+      try {
+        const cabCodeForLegacy = cabinet_id
+          ? (db.get<{ code: string }>("SELECT code FROM cabinets WHERE id = ?", Number(cabinet_id))?.code || "")
+          : "";
+        const legOutcome = applyLegacyEnrichmentAfterQueueApprove(db, {
+          legacyItemId: legResInput?.legacyItemId ?? (rowLegacyItemId || null),
+          legacySetItemIds: legResInput?.legacySetItemIds?.length ? legResInput.legacySetItemIds : rowLegacySetIds,
+          splitAsNewEdition: Boolean(legResInput?.splitAsNewEdition),
+          resolvedFields: legResInput?.resolvedFields || {
+            title: String(title || "").trim() || undefined,
+            author: resolvedApproveAuthors.authorDisplay || undefined,
+            publisher: String(publisher || "").trim() || undefined,
+            pub_year: String(pub_year || "").trim() || undefined,
+            edition: String(edition || "").trim() || undefined,
+            category: resolvedApproveCategories.primaryCategory || undefined,
+            notes: String(notes || "").trim() || undefined,
+          },
+          propagateFields: legResInput?.propagateFields || {},
+          matchedSetItems: Array.isArray(legResInput?.matchedSetItems) ? legResInput!.matchedSetItems : undefined,
+          cabinet_id: cabinet_id ? Number(cabinet_id) : null,
+          cabinet_code: cabCodeForLegacy,
+          shelf_number: shelf_number ? Number(shelf_number) : null,
+          copiesCount: Number(copiesCount) || 1,
+          createdBarcodes,
+        });
+        legacyUpdatedCount = legOutcome.updatedLegacyItems.length;
+        legacyPropagatedCount = legOutcome.propagatedCount;
+        const sync = getSyncService?.();
+        if (sync?.isConnected() && legOutcome.updatedLegacyItems.length > 0) {
+          void sync.pushLegacyImportItems(legOutcome.updatedLegacyItems).catch(() => {});
+        }
+      } catch (legErr) {
+        console.warn("[LegacyAiApprove] Failed linking legacy item:", legErr);
+      }
+    }
+
+    res.status(201).json({ ok: true, barcodes: createdBarcodes, nextBarcode: prefix + String(nextNum), legacyUpdatedCount, legacyPropagatedCount });
   });
 
   app.post("/api/ai-queue/:id/reject", requireAdmin, (req, res) => {

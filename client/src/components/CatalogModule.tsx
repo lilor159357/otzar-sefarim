@@ -544,6 +544,7 @@ export const CatalogModule: React.FC<CatalogModuleProps> = ({
           setRevPatternBuilderField={review.setRevPatternBuilderField}
           approving={review.approving}
           onApproveReview={review.handleApproveReview}
+          onLegacyResolutionChange={review.setRevLegacyResolution}
           onRejectReview={review.handleRejectReview}
         />
       )}

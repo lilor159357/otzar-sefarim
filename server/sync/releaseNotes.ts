@@ -22,6 +22,11 @@ export interface UiPrefsSnapshot {
 }
 
 const VERSION_HIGHLIGHTS_FALLBACK: Record<string, string[]> = {
+  "1.0.96": [
+    "אימות מדף משודרג לסטים: כרטיסי סט מתקפלים לפי (legacy_shelf, set_name), חיבור מלא של legacy_item_id ו-legacy_set_item_ids לצינור צילום ה-AI, והתאמת כרכי סט מהמדף מול רשימת העזר באקסל בלי כפילויות ב-books.",
+    "לוח Diff והכרעת התנגשויות בתור ה-AI: השוואה צד-לצד, אזהרה על שדות author/title מאומתים, נעילת human_override, אי-הקטנה אוטומטית של copies, מתג פיצול כמהדורה נפרדת והחלה מבוקרת על אחים ממתינים בסט (pub_year כבוי כברירת מחדל).",
+    "בטיחות שני מחשבי דסקטופ: כפתור משוך מהענן למיזוג בטוח של legacy_import_items, תפיסת בעלות אטומית (claim, חכירה 90 שניות) על legacy_verify_requests, מתג עיבוד בקשות עם desktop_device_id, וסנכרון next_barcode מול books לפני הקצאה.",
+  ],
   "1.0.95": [
     "בכרטיס אימות מדף (כלים וטיוב): נוספה בדיקת נתיבי fallback לטעינת data.js גם ב-EXE המותקן, הודעה גלויה כשאין קובץ אוטומטי, וכפתור בחירת קובץ data.js / JSON ידנית (עד 20MB).",
     "תוקן באג תצוגה בכרטיס חתימות חיפוש סמנטי (Embeddings) שבו הוצגו 0 ספרים במקום הכמות האמיתית במאגר (קריאת totalBooks / indexedBooks / missingBooks).",

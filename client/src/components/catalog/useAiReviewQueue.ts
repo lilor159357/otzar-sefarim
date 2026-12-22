@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AiQueueItem, CabinetRow } from "../../types.ts";
 import type { PatternTargetField } from "../SetPatternBuilderModal.tsx";
+import type { LegacyResolutionState } from "./LegacyDiffApprovalPanel.tsx";
 import { filterSharedSetTags, joinTagsDisplay, parseTagsSafe } from "../../../../shared/torah/tags.ts";
 import { normalizeShelfSetVolumeRow, selectApprovableShelfSetRows } from "../../../../shared/torah/shelfSetRows.ts";
 import { useStrings } from "../../lib/stringsContext.tsx";
@@ -104,6 +105,10 @@ export function useAiReviewQueue({
   const [showRevPatternBuilder, setShowRevPatternBuilder] = useState(false);
   const [revPatternBuilderField, setRevPatternBuilderField] = useState<PatternTargetField>("title");
   const [revReprintLabel, setRevReprintLabel] = useState(false);
+  const revLegacyResolutionRef = useRef<LegacyResolutionState | null>(null);
+  const setRevLegacyResolution = (state: LegacyResolutionState | null) => {
+    revLegacyResolutionRef.current = state;
+  };
 
   const activeReviewItem =
     queueItems.find((i) => i.id === selectedQueueId) ||
@@ -529,6 +534,7 @@ export function useAiReviewQueue({
           copiesCount: Math.max(1, revCopies),
           reprintLabel: Boolean(activeReviewItem.source_book_barcode && revReprintLabel),
           notes: revNotes.trim(),
+          legacyResolution: revLegacyResolutionRef.current || undefined,
         }),
       });
       const data = await res.json();
@@ -692,6 +698,7 @@ export function useAiReviewQueue({
     handleSaveCroppedImageOnDisk,
     handleReanalyzeQueueItem,
     handleApplyBatchDetails,
+    setRevLegacyResolution,
     handleApproveReview,
     handleRejectReview,
   };

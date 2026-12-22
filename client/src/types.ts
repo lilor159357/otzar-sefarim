@@ -196,6 +196,8 @@ export interface AiQueueItem {
   default_shelf_number?: number | null;
   source_relay_id?: string | null;
   source_book_barcode?: string | null;
+  legacy_item_id?: string | null;
+  legacy_set_item_ids?: string[];
 
   set_batch_id?: string | null;
 

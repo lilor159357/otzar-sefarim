@@ -79,6 +79,9 @@ export interface ExtractedShelfSetVolume {
   pub_year?: string;
   copiesCount: number;
   notes?: string;
+  legacy_id?: string;
+  detected_copies?: number;
+  unmatched_volume?: boolean;
 }
 
 export interface ExtractedShelfSet {
@@ -92,6 +95,7 @@ export interface ExtractedShelfSet {
   categories?: string[];
   notes: string;
   tags: string[];
+  confidence?: "high" | "medium" | "low";
   volumes: ExtractedShelfSetVolume[];
 }
 
@@ -1083,10 +1087,11 @@ export interface ExistingSetContext {
   existingBooksSnapshot?: Array<{ sub_series?: string; volume?: string; coverage_range?: string; set_global_number?: number | null; set_global_end?: number | null }>;
   missingSlots?: Array<{ subSeries: string; suggestedVolume: string; suggestedGlobalNumber: number | null; index: number }>;
   samplePatterns?: Array<{ title?: string; sub_series?: string; volume?: string; coverage_range?: string }>;
+  legacyContextPrompt?: string;
 }
 
 function buildExistingSetConsistencyPrompt(ctx?: ExistingSetContext): string {
-  if (!ctx?.set_name) return "";
+  if (!ctx?.set_name && !ctx?.legacyContextPrompt) return "";
   const lines: string[] = [];
   lines.push(`\n\nהקשר סט קיים במאגר ("${ctx.set_name}"):`);
   const ctxAuthorStr = ctx.authors?.length ? joinAuthorsDisplay(ctx.authors) : ctx.author;
@@ -1110,6 +1115,9 @@ function buildExistingSetConsistencyPrompt(ctx?: ExistingSetContext): string {
       lines.push(`  • title: "${s.title || ""}" | sub_series: "${s.sub_series || ""}" | volume: "${s.volume || ""}"${s.coverage_range ? ` | coverage_range: "${s.coverage_range}"` : ""}`);
     }
     lines.push("- אל תחליף פורמט קיים (למשל אם הקיים הוא sub_series: 'מסכת שבת' ו-volume: 'כרך א׳', שמור בדיוק על אותה תבנית ואל תכניס שם סדר או כפילות שם מסכת ב-volume).");
+  }
+  if (ctx.legacyContextPrompt) {
+    lines.push(ctx.legacyContextPrompt);
   }
   return lines.join("\n");
 }
@@ -1200,6 +1208,10 @@ export async function analyzeShelfSetImages(
                 items: { type: Type.STRING },
                 description: "5 עד 10 תגיות חיפוש",
               },
+              confidence: {
+                type: Type.STRING,
+                description: "רמת ביטחון כוללת בפענוח מהתמונה: high, medium או low",
+              },
               volumes: {
                 type: Type.ARRAY,
                 items: {
@@ -1213,6 +1225,9 @@ export async function analyzeShelfSetImages(
                     coverage_range: { type: Type.STRING, description: "טווח סימנים, דפים, פרשות או פרקים אם נראה על השדרה" },
                           pub_year: { type: Type.STRING, description: "שנת הוצאה אם מופיעה" },
                     copiesCount: { type: Type.INTEGER, description: "מספר העותקים של כרך זה שנראים על המדף (ברירת מחדל 1)" },
+                    legacy_id: { type: Type.STRING, description: "מזהה רשומת האקסל התואמת מרשימת העזר (אם סופקה), אחרת מחרוזת ריקה" },
+                    detected_copies: { type: Type.INTEGER, description: "מספר העותקים שזוהו בפועל בתמונה" },
+                    unmatched_volume: { type: Type.BOOLEAN, description: "true רק אם כרך זה נראה בתמונה ואינו קיים ברשימת העזר מהאקסל" },
                     notes: { type: Type.STRING, description: "הערה על הכרך במידה ויש (כאן יש לכתוב הסבר כגון \"השדרה קרועה וחסרה\" כשהכיתוב אינו קריא)" },
                   },
                   required: ["volume"],
@@ -1258,6 +1273,9 @@ export async function analyzeShelfSetImages(
       coverage_range: normalizeCoverageRange(v.coverage_range ? String(v.coverage_range).trim() : "", prefUnit),
       pub_year: v.pub_year ? String(v.pub_year).trim() : undefined,
       copiesCount: Math.max(1, Number(v.copiesCount) || 1),
+      legacy_id: v.legacy_id ? String(v.legacy_id).trim() || undefined : undefined,
+      detected_copies: v.detected_copies != null ? Math.max(1, Number(v.detected_copies) || 1) : undefined,
+      unmatched_volume: Boolean(v.unmatched_volume) || undefined,
       notes: cleaned.notes ? String(cleaned.notes).trim() : undefined,
     };
   });
@@ -1292,6 +1310,7 @@ export async function analyzeShelfSetImages(
     categories: setCategories.length > 0 ? setCategories : [primarySetCategory],
     notes: String(parsed.notes || "").trim(),
     tags: parseTagsSafe(parsed.tags),
+    confidence: parsed.confidence === "high" || parsed.confidence === "low" ? parsed.confidence : "medium",
     volumes: mappedVolumes.map((v) => ({
       ...v,
       volume: shouldSuppressSingleVolumeLabel(v, combinedSiblings) ? "" : v.volume,

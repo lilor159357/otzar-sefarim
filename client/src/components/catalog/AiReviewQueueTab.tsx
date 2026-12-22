@@ -20,6 +20,7 @@ import {
   type BookDisplayLayoutConfig,
 } from "../../lib/torahUtils.ts";
 import type { CatalogSubTab, RevExistingSetInfo, RevVolumeRow } from "./catalogTypes.ts";
+import { LegacyDiffApprovalPanel, type LegacyResolutionState } from "./LegacyDiffApprovalPanel.tsx";
 import { SetSyncFieldCheckbox } from "./SetSyncFieldCheckbox.tsx";
 import { QueueImageViewer } from "./QueueImageViewer.tsx";
 import { ShelfSetVolumesEditor } from "./ShelfSetVolumesEditor.tsx";
@@ -133,6 +134,7 @@ interface AiReviewQueueTabProps {
   setRevPatternBuilderField: React.Dispatch<React.SetStateAction<PatternTargetField>>;
   approving: boolean;
   onApproveReview: (e?: React.FormEvent) => Promise<void>;
+  onLegacyResolutionChange?: (state: LegacyResolutionState | null) => void;
   onRejectReview: (id: number) => Promise<void>;
 }
 
@@ -240,6 +242,7 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
   setRevPatternBuilderField,
   approving,
   onApproveReview,
+  onLegacyResolutionChange,
   onRejectReview,
 }) => {
   const showSync = Boolean(revSetName.trim());
@@ -415,6 +418,25 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
                 revAuthors={revAuthors}
                 setRevAuthors={setRevAuthors}
               />
+              {(activeReviewItem.legacy_item_id || (activeReviewItem.legacy_set_item_ids && activeReviewItem.legacy_set_item_ids.length > 0)) && onLegacyResolutionChange && (
+                <LegacyDiffApprovalPanel
+                  legacyItemId={activeReviewItem.legacy_item_id}
+                  legacySetItemIds={activeReviewItem.legacy_set_item_ids}
+                  extracted={{
+                    title: revTitles[0] || revTitle,
+                    author: revAuthors.filter(Boolean).join(" | "),
+                    publisher: revPublisher,
+                    pub_year: revPubYear,
+                    edition: revEdition,
+                    category: revCategories[0] || "",
+                    notes: revNotes,
+                    copiesCount: revCopies,
+                    confidence: (activeReviewItem.extracted as any)?.confidence,
+                    volumes: revVolumes as any,
+                  }}
+                  onChange={onLegacyResolutionChange}
+                />
+              )}
               <SuspiciousCharsBanner findings={suspiciousFindings} />
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

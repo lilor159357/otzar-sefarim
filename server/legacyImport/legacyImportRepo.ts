@@ -765,6 +765,18 @@ export function processLegacyVerifyRequest(
         const copiesCount = Math.max(1, Math.min(200, Math.round(Number(req.copies) || row.copies || 1)));
         const prefix = db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'barcode_prefix'")?.value ?? "";
         let nextNum = Number.parseInt(db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'next_barcode'")?.value ?? "100001", 10) || 100001;
+        // Inline reconcile against books to prevent barcode collision across concurrent desktops
+        const existingBookBarcodes = db.all<{ barcode: string }>("SELECT barcode FROM books WHERE deleted_at IS NULL");
+        let maxBookNum = 0;
+        for (const br of existingBookBarcodes) {
+          let rawBc = String(br.barcode || "").trim();
+          if (prefix && rawBc.startsWith(prefix)) rawBc = rawBc.slice(prefix.length);
+          if (/^\d+$/.test(rawBc)) {
+            const parsedBc = Number.parseInt(rawBc, 10);
+            if (Number.isFinite(parsedBc) && parsedBc > maxBookNum && parsedBc < 900000000) maxBookNum = parsedBc;
+          }
+        }
+        if (maxBookNum >= nextNum) nextNum = maxBookNum + 1;
 
         const cleanSetName = String(row.set_name || "").trim();
         const cleanSubSeries = String(row.sub_series || "").trim();
