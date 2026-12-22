@@ -58,6 +58,8 @@ export interface UnifiedShelfRow {
   standing_cm?: number | null;
   lying_cm?: number | null;
   measured_at?: string | null;
+  expected_book_count?: number | null;
+  expected_book_counted_at?: string | null;
   updated_at?: string | null;
   needs_remeasure?: boolean;
   stale_additions_count?: number;

@@ -2093,6 +2093,11 @@ export class OtzarFirebaseSyncService {
                 standing_cm: Math.max(0, Number(cs.standing_cm) || 0),
                 lying_cm: Math.max(0, Number(cs.lying_cm) || 0),
                 measured_at: cs.measured_at ? String(cs.measured_at) : null,
+                expected_book_count:
+                  cs.expected_book_count != null && Number.isFinite(Number(cs.expected_book_count))
+                    ? Math.max(0, Math.round(Number(cs.expected_book_count)))
+                    : null,
+                expected_book_counted_at: cs.expected_book_counted_at ? String(cs.expected_book_counted_at) : null,
                 updated_at: String(cs.updated_at || nowIso),
                 deleted_at: null,
                 source_device: this.deviceId,
@@ -2497,16 +2502,39 @@ export class OtzarFirebaseSyncService {
       const standingCm = Math.max(0, Number(data.standing_cm) || 0);
       const lyingCm = Math.max(0, Number(data.lying_cm) || 0);
       const measuredAt = data.measured_at ? String(data.measured_at) : null;
+      const hasExpectedCount = Object.prototype.hasOwnProperty.call(data, "expected_book_count");
+      const expectedBookCount = hasExpectedCount
+        ? data.expected_book_count == null || data.expected_book_count === ""
+          ? null
+          : Number.isFinite(Number(data.expected_book_count))
+          ? Math.max(0, Math.min(500, Math.round(Number(data.expected_book_count))))
+          : null
+        : existing && existing.expected_book_count != null
+        ? Number(existing.expected_book_count)
+        : null;
+      const hasExpectedCountedAt = Object.prototype.hasOwnProperty.call(data, "expected_book_counted_at");
+      const expectedBookCountedAt = hasExpectedCountedAt
+        ? data.expected_book_counted_at
+          ? String(data.expected_book_counted_at)
+          : null
+        : hasExpectedCount && expectedBookCount == null
+        ? null
+        : existing?.expected_book_counted_at
+        ? String(existing.expected_book_counted_at)
+        : null;
       this.db.run(
         `INSERT INTO cabinet_shelves (
-          cabinet_id, shelf_number, shelf_type, width_cm, standing_cm, lying_cm, measured_at, sync_id, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+          cabinet_id, shelf_number, shelf_type, width_cm, standing_cm, lying_cm, measured_at,
+          expected_book_count, expected_book_counted_at, sync_id, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
         ON CONFLICT(cabinet_id, shelf_number) DO UPDATE SET
           shelf_type = excluded.shelf_type,
           width_cm = excluded.width_cm,
           standing_cm = excluded.standing_cm,
           lying_cm = excluded.lying_cm,
           measured_at = excluded.measured_at,
+          expected_book_count = excluded.expected_book_count,
+          expected_book_counted_at = excluded.expected_book_counted_at,
           sync_id = excluded.sync_id,
           updated_at = excluded.updated_at,
           deleted_at = NULL`,
@@ -2517,6 +2545,8 @@ export class OtzarFirebaseSyncService {
         standingCm,
         lyingCm,
         measuredAt,
+        expectedBookCount,
+        expectedBookCountedAt,
         syncId,
         remoteUpdated
       );

@@ -38,6 +38,7 @@ import {
   type AiCheckedFilter,
 } from "./search/searchSortUtils.ts";
 import { SearchFilterSidebar } from "./search/SearchFilterSidebar.tsx";
+import { ExpectedShelfCountBadge } from "./common/ExpectedShelfCountBadge.tsx";
 import { SearchableSelect } from "./SearchableSelect.tsx";
 import {
   computeCascadingFacets,
@@ -878,6 +879,23 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
 
         {/* Right/Left Main Table Workspace */}
         <div className="flex-1 min-w-0 min-h-0 w-full flex flex-col gap-3">
+          {isAdmin && selectedFilterCabinet && shelfFilter !== "all" && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--otzar-text-muted)]">
+                <span className="font-bold text-[var(--otzar-text)]">
+                  ביקורת מדף · ארון {selectedFilterCabinet.code} · מדף {shelfFilter}:
+                </span>
+                <ExpectedShelfCountBadge
+                  cabinetId={selectedFilterCabinet.id}
+                  shelfNumber={Number(shelfFilter)}
+                  isAdmin={isAdmin}
+                  refreshKey={books.length}
+                  onUpdated={onRefreshCabinetShelves}
+                />
+              </div>
+            </div>
+          )}
+
           {isAdmin && selectedBarcodes.length > 0 && (
             <SearchBulkActionBar
               selectedCount={selectedBarcodes.length}

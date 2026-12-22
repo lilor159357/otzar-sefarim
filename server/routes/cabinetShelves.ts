@@ -1,9 +1,18 @@
 import type { Express } from "express";
 import type { DbClient } from "../db/adapter.ts";
 import { requireAdmin } from "../auth/adminAuth.ts";
-import { markUnifiedShelfFullInDb, resetUnifiedShelfInDb, upsertUnifiedShelfInDb } from "../db/cabinetShelvesRepo.ts";
+import {
+  markUnifiedShelfFullInDb,
+  resetUnifiedShelfInDb,
+  setUnifiedShelfExpectedCountInDb,
+  upsertUnifiedShelfInDb,
+} from "../db/cabinetShelvesRepo.ts";
 import { normalizeShelfNumber, parseShelfType } from "../../shared/torah/shelfModel.ts";
 import { buildShelfLocationKey, computeStaleShelfStatuses } from "../../shared/torah/measuredShelfStale.ts";
+import {
+  computeExpectedShelfCountStatus,
+  normalizeExpectedBookCount,
+} from "../../shared/torah/expectedShelfCount.ts";
 
 export function registerCabinetShelvesRoutes(
   app: Express,
@@ -146,5 +155,104 @@ export function registerCabinetShelvesRoutes(
 
     notifyLocalMutation();
     res.json({ ok: true, shelf: reset });
+  });
+
+  app.get("/api/cabinet-shelves/expected-status", (req, res) => {
+    const cabinetId = Number(req.query.cabinetId);
+    const shelfNumber = normalizeShelfNumber(req.query.shelfNumber);
+    if (!Number.isFinite(cabinetId) || cabinetId <= 0 || !Number.isFinite(shelfNumber) || shelfNumber <= 0) {
+      return res.status(400).json({ error: "נדרשים cabinetId ו-shelfNumber תקינים" });
+    }
+    const shelfRow = db.get<{ expected_book_count: number | null; expected_book_counted_at: string | null }>(
+      "SELECT expected_book_count, expected_book_counted_at FROM cabinet_shelves WHERE cabinet_id = ? AND shelf_number = ? AND deleted_at IS NULL",
+      cabinetId,
+      shelfNumber
+    );
+    const expectedCount = normalizeExpectedBookCount(shelfRow?.expected_book_count);
+    if (expectedCount === null) {
+      return res.json({ status: null });
+    }
+    const books = db.all<{ cabinet_id: number | null; shelf_number: number | null; status: string | null; deleted_at: string | null }>(
+      "SELECT cabinet_id, shelf_number, status, deleted_at FROM books WHERE deleted_at IS NULL AND cabinet_id = ? AND shelf_number = ?",
+      cabinetId,
+      shelfNumber
+    );
+    const queueRows = db.all<{
+      approval_status: string | null;
+      deleted_at: string | null;
+      default_cabinet_id: number | null;
+      default_shelf_number: number | null;
+      source_book_barcode: string | null;
+      legacy_item_id: string | null;
+      is_shelf_set: number | null;
+      extracted_json: string | null;
+    }>(
+      "SELECT approval_status, deleted_at, default_cabinet_id, default_shelf_number, source_book_barcode, legacy_item_id, is_shelf_set, extracted_json FROM ai_catalog_queue WHERE approval_status = 'pending' AND deleted_at IS NULL"
+    );
+    const verifiedLegacyIdsInBooks = new Set<string>();
+    try {
+      const legRows = db.all<{ id: string }>(
+        "SELECT id FROM legacy_import_items WHERE verify_status = 'verified_to_books'"
+      );
+      for (const r of legRows) {
+        if (r?.id) verifiedLegacyIdsInBooks.add(String(r.id));
+      }
+    } catch {
+      // Legacy table optional on fresh/minimal DB
+    }
+    const pendingQueueItems = queueRows.map((r) => {
+      let extracted: Record<string, any> | null = null;
+      if (r.extracted_json) {
+        try {
+          extracted = JSON.parse(r.extracted_json);
+        } catch {}
+      }
+      return {
+        approval_status: r.approval_status,
+        deleted_at: r.deleted_at,
+        default_cabinet_id: r.default_cabinet_id,
+        default_shelf_number: r.default_shelf_number,
+        source_book_barcode: r.source_book_barcode,
+        legacy_item_id: r.legacy_item_id,
+        is_shelf_set: r.is_shelf_set,
+        extracted,
+      };
+    });
+    const status = computeExpectedShelfCountStatus({
+      expectedCount,
+      countedAt: shelfRow?.expected_book_counted_at ?? null,
+      cabinetId,
+      shelfNumber,
+      books,
+      pendingQueueItems,
+      verifiedLegacyIdsInBooks,
+    });
+    res.json({ status });
+  });
+
+  app.put("/api/cabinets/:id/shelves/:shelfNumber/expected-count", requireAdmin, (req, res) => {
+    const cabinetId = Number(req.params.id);
+    const shelfNumber = normalizeShelfNumber(req.params.shelfNumber);
+    const raw = req.body?.expected_book_count ?? req.body?.expectedBookCount;
+    let expectedBookCount: number | null = null;
+    if (raw !== null && raw !== undefined && raw !== "") {
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0 || n > 500) {
+        return res.status(400).json({ error: "ספירה פיזית אינה תקינה (0–500)" });
+      }
+      expectedBookCount = Math.round(n);
+    }
+    const updated = db.transaction(() =>
+      setUnifiedShelfExpectedCountInDb(db, {
+        cabinetId,
+        shelfNumber,
+        expectedBookCount,
+      })
+    );
+    if (!updated) {
+      return res.status(404).json({ error: "הארון לא נמצא" });
+    }
+    notifyLocalMutation();
+    res.json({ ok: true, shelf: updated });
   });
 }

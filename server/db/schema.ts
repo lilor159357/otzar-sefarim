@@ -357,6 +357,8 @@ export function initSchemaAndSeed(db: DbClient): void {
   ensureColumn(db, "ai_catalog_queue", "source_book_barcode", "TEXT");
   ensureColumn(db, "ai_catalog_queue", "legacy_item_id", "TEXT");
   ensureColumn(db, "ai_catalog_queue", "legacy_set_item_ids_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "cabinet_shelves", "expected_book_count", "INTEGER");
+  ensureColumn(db, "cabinet_shelves", "expected_book_counted_at", "TEXT");
   ensureLegacyImportSchema(db);
   db.exec("CREATE INDEX IF NOT EXISTS idx_ai_queue_set_batch ON ai_catalog_queue(set_batch_id)");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_queue_relay_id ON ai_catalog_queue(source_relay_id)");

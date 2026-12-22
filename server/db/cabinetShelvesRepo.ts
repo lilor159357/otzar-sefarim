@@ -181,6 +181,10 @@ export function upsertUnifiedShelfInDb(
 
   const syncId = String(existing?.sync_id || "").trim() || doc.sync_id || buildCabinetShelfSyncId(cabSyncId, shelfNumber);
   doc.sync_id = syncId;
+  if (existing && existing.expected_book_count != null) {
+    doc.expected_book_count = Number(existing.expected_book_count);
+    doc.expected_book_counted_at = existing.expected_book_counted_at ? String(existing.expected_book_counted_at) : null;
+  }
 
   db.run(
     `INSERT INTO cabinet_shelves (
@@ -332,6 +336,10 @@ export function resetUnifiedShelfInDb(
   });
   const syncId = String(existing?.sync_id || "").trim() || doc.sync_id;
   doc.sync_id = syncId;
+  if (existing && existing.expected_book_count != null) {
+    doc.expected_book_count = Number(existing.expected_book_count);
+    doc.expected_book_counted_at = existing.expected_book_counted_at ? String(existing.expected_book_counted_at) : null;
+  }
 
   db.run(
     `INSERT INTO cabinet_shelves (
@@ -363,4 +371,97 @@ export function resetUnifiedShelfInDb(
   }
 
   return doc;
+}
+
+export function setUnifiedShelfExpectedCountInDb(
+  db: DbClient,
+  params: {
+    cabinetId?: number | null;
+    cabinetSyncId?: string | null;
+    shelfNumber: number;
+    expectedBookCount: number | null;
+    countedAt?: string | null;
+    updatedAt?: string;
+    skipOutbox?: boolean;
+  }
+): UnifiedShelfDoc | null {
+  const cab = findActiveCabinet(db, { cabinetId: params.cabinetId, cabinetSyncId: params.cabinetSyncId });
+  if (!cab) return null;
+
+  const cabSyncId = ensureCabSyncId(db, cab);
+  const shelfNumber = normalizeShelfNumber(params.shelfNumber);
+  const existing = db.get<Record<string, unknown>>(
+    "SELECT * FROM cabinet_shelves WHERE cabinet_id = ? AND shelf_number = ?",
+    cab.id,
+    shelfNumber
+  );
+
+  const nowIso = String(params.updatedAt || "").trim() || new Date().toISOString();
+  const normalizedCount =
+    params.expectedBookCount == null
+      ? null
+      : Math.max(0, Math.min(500, Math.round(Number(params.expectedBookCount))));
+  const countedAt =
+    normalizedCount == null
+      ? null
+      : params.countedAt !== undefined
+      ? params.countedAt
+      : nowIso;
+
+  const widthCm =
+    existing && Number(existing.width_cm) > 0
+      ? Number(existing.width_cm)
+      : resolveCabinetDefaultShelfWidthCm(db, cab, shelfNumber);
+  const shelfType: ShelfType = existing
+    ? parseShelfType(existing.shelf_type)
+    : shelfNumber > (Number(cab.shelves_count) || 5)
+    ? "overflow"
+    : "standard";
+  const syncId = String(existing?.sync_id || "").trim() || buildCabinetShelfSyncId(cabSyncId, shelfNumber);
+
+  db.run(
+    `INSERT INTO cabinet_shelves (
+      cabinet_id, shelf_number, shelf_type, width_cm, standing_cm, lying_cm, measured_at,
+      expected_book_count, expected_book_counted_at, sync_id, updated_at, deleted_at
+    ) VALUES (?, ?, ?, ?, 0, 0, NULL, ?, ?, ?, ?, NULL)
+    ON CONFLICT(cabinet_id, shelf_number) DO UPDATE SET
+      expected_book_count = excluded.expected_book_count,
+      expected_book_counted_at = excluded.expected_book_counted_at,
+      sync_id = excluded.sync_id,
+      updated_at = excluded.updated_at,
+      deleted_at = NULL`,
+    cab.id,
+    shelfNumber,
+    shelfType,
+    widthCm,
+    normalizedCount,
+    countedAt,
+    syncId,
+    nowIso
+  );
+
+  if (!params.skipOutbox) {
+    enqueueSyncOutbox(db, "cabinet_shelf", syncId, "upsert", {
+      cabinet_id: cab.id,
+      cabinet_sync_id: cabSyncId,
+      shelf_number: shelfNumber,
+    });
+  }
+
+  return {
+    sync_id: syncId,
+    cabinet_id: cab.id,
+    cabinet_sync_id: cabSyncId,
+    cabinet_code: cab.code,
+    shelf_number: shelfNumber,
+    shelf_type: shelfType,
+    width_cm: widthCm,
+    standing_cm: existing ? Math.max(0, Number(existing.standing_cm) || 0) : 0,
+    lying_cm: existing ? Math.max(0, Number(existing.lying_cm) || 0) : 0,
+    measured_at: existing?.measured_at ? String(existing.measured_at) : null,
+    expected_book_count: normalizedCount,
+    expected_book_counted_at: countedAt,
+    updated_at: nowIso,
+    deleted_at: null,
+  };
 }

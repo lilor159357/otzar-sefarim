@@ -3,6 +3,7 @@ import { CheckCircle2, Eye, Sparkles, Wand2 } from "lucide-react";
 import { type AiQueueItem, type BookRow, type CabinetRow, type UnifiedShelfRow, type VolumeNotationRule } from "../../types.ts";
 import { resolveRelaySessionMeasuredTarget } from "../../../../shared/torah/measuredShelfStale.ts";
 import { MeasuredShelfWarningBanner } from "../MeasuredShelfWarningBanner.tsx";
+import { ExpectedShelfCountBadge } from "../common/ExpectedShelfCountBadge.tsx";
 import { AutocompleteInput } from "../AutocompleteInput.tsx";
 import { AuthorsArrayInput } from "../AuthorsArrayInput.tsx";
 import { TitlesArrayInput } from "../TitlesArrayInput.tsx";
@@ -858,14 +859,23 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
                   </div>
                 </div>
                 {revCabinetId && (
-                  <MeasuredShelfWarningBanner
-                    cabinetId={revCabinetId}
-                    shelfNumber={revShelf}
-                    cabinetShelves={cabinetShelves}
-                    books={books}
-                    sessionMeasuredTarget={resolveRelaySessionMeasuredTarget(activeReviewItem?.extracted)}
-                    onMarkedFull={onRefreshCabinetShelves}
-                  />
+                  <>
+                    <MeasuredShelfWarningBanner
+                      cabinetId={revCabinetId}
+                      shelfNumber={revShelf}
+                      cabinetShelves={cabinetShelves}
+                      books={books}
+                      sessionMeasuredTarget={resolveRelaySessionMeasuredTarget(activeReviewItem?.extracted)}
+                      onMarkedFull={onRefreshCabinetShelves}
+                    />
+                    <ExpectedShelfCountBadge
+                      cabinetId={revCabinetId}
+                      shelfNumber={revShelf}
+                      isAdmin={true}
+                      refreshKey={`${queueItems.length}_${books?.length || 0}`}
+                      onUpdated={onRefreshCabinetShelves}
+                    />
+                  </>
                 )}
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1">

@@ -16,6 +16,8 @@ export interface UnifiedShelfDoc {
   standing_cm: number;
   lying_cm: number;
   measured_at: string | null;
+  expected_book_count?: number | null;
+  expected_book_counted_at?: string | null;
   updated_at: string;
   deleted_at: string | null;
 }

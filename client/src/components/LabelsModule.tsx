@@ -10,7 +10,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { BookRow } from "../types.ts";
+import type { BookRow, CabinetRow } from "../types.ts";
+import { ExpectedShelfCountBadge } from "./common/ExpectedShelfCountBadge.tsx";
 import { useStrings } from "../lib/stringsContext.tsx";
 import { isSubSeriesAlreadyInTitle, isVolumeAlreadyInTitle } from "../lib/torahUtils.ts";
 
@@ -22,8 +23,10 @@ export interface LabelsInitialFilter {
 
 interface LabelsModuleProps {
   books: BookRow[];
+  cabinets?: CabinetRow[];
   settings: Record<string, any>;
   initialFilter?: LabelsInitialFilter | null;
+  onRefreshCabinetShelves?: () => void;
   onReload: () => Promise<void>;
 }
 
@@ -56,7 +59,7 @@ function formatLabelListRowParts(title: string, subSeries?: string | null, volum
   };
 }
 
-export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, initialFilter, onReload }) => {
+export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, cabinets = [], settings, initialFilter, onRefreshCabinetShelves, onReload }) => {
   const [filterCabinet, setFilterCabinet] = useState<string>("all");
   const [filterShelf, setFilterShelf] = useState<string>("all");
   const [filterSet, setFilterSet] = useState<string>("all");
@@ -471,6 +474,20 @@ export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, settings, ini
                     ))}
                   </select>
                 </div>
+                {filterCabinet !== "all" && filterCabinet !== "__unassigned__" && filterShelf !== "all" && (() => {
+                  const cab = cabinets.find((c) => c.code === filterCabinet);
+                  return cab ? (
+                    <div className="pt-1">
+                      <ExpectedShelfCountBadge
+                        cabinetId={cab.id}
+                        shelfNumber={Number(filterShelf)}
+                        isAdmin={true}
+                        refreshKey={books.length}
+                        onUpdated={onRefreshCabinetShelves}
+                      />
+                    </div>
+                  ) : null;
+                })()}
                 {cabinetCounts.length > 1 && (
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                     <button

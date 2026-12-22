@@ -904,8 +904,10 @@ export default function App() {
           {isAdmin && effectiveTab === "labels" && (
             <LabelsModule
               books={books}
+              cabinets={cabinets}
               settings={settings}
               initialFilter={labelsInitialFilter}
+              onRefreshCabinetShelves={refreshCabinetShelves}
               onReload={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
             />
           )}
