@@ -1,7 +1,8 @@
 import React from "react";
 import { AlertTriangle, ArrowLeftRight, Copy, Lock, Plus, RotateCw, Trash2, Unlock } from "lucide-react";
 import type { StringsTranslateFn } from "../../../../shared/strings/engine.ts";
-import type { CabinetRow, ShelvingReport } from "../../types.ts";
+import type { CabinetRow, ShelvingReport, UnifiedShelfRow } from "../../types.ts";
+import { ShelfOverflowConfigSection } from "./ShelfOverflowConfigSection.tsx";
 import { computeCabinetCapacityMetrics, parseSideWallMode, type CabinetCapacityDefaults } from "../../lib/torahUtils.ts";
 import { SideWallModeSelector } from "./SideWallModeSelector.tsx";
 import type { SelectedMeasurements } from "./mapGeometryUtils.ts";
@@ -68,6 +69,8 @@ interface CabinetInspectorPanelProps {
   targetShelfNum: number;
   setTargetShelfNum: (v: number) => void;
   handleRunShelfAction: () => void;
+  cabinetShelves?: UnifiedShelfRow[];
+  onRefreshCabinetShelves?: () => Promise<void>;
   handleDeleteCabinet: (id: number) => void;
   t: StringsTranslateFn;
 }
@@ -121,6 +124,8 @@ export const CabinetInspectorPanel: React.FC<CabinetInspectorPanelProps> = React
   targetShelfNum,
   setTargetShelfNum,
   handleRunShelfAction,
+  cabinetShelves,
+  onRefreshCabinetShelves,
   handleDeleteCabinet,
   t,
 }) => {
@@ -744,6 +749,13 @@ export const CabinetInspectorPanel: React.FC<CabinetInspectorPanelProps> = React
                 </button>
               </div>
             </div>
+
+            <ShelfOverflowConfigSection
+              selectedCab={selectedCab}
+              draftCabinets={draftCabinets}
+              cabinetShelves={cabinetShelves}
+              onRefreshCabinetShelves={onRefreshCabinetShelves}
+            />
 
             <div className="pt-2 border-t border-[var(--otzar-border-muted)] flex items-center justify-between">
               <span className="text-xs text-[var(--otzar-text-muted)] tabular-nums">

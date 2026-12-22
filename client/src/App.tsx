@@ -825,6 +825,8 @@ export default function App() {
           {isAdmin && effectiveTab === "map" && (
             <MapAndCabinetsModule
               cabinets={cabinets}
+              cabinetShelves={cabinetShelves}
+              onRefreshCabinetShelves={refreshCabinetShelves}
               entrance={settings.map_entrance}
               roomDimensions={roomDimensions}
               thicknessDefaults={{

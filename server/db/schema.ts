@@ -77,6 +77,23 @@ function backfillSyncColumns(db: DbClient, table: string, pkCol: string, timeFal
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_${table}_sync_id ON ${table}(sync_id)`);
 }
 
+export const CABINET_SHELF_OVERFLOW_CURSOR_RESET_FLAG = "cabinet_shelf_overflow_cursor_reset_v1";
+
+export function runCabinetShelfOverflowMigration(db: DbClient): boolean {
+  const already = db.get<{ value: string }>(
+    "SELECT value FROM sync_state WHERE key = ?",
+    CABINET_SHELF_OVERFLOW_CURSOR_RESET_FLAG
+  );
+  if (already?.value === "1") return false;
+  db.run("DELETE FROM sync_state WHERE key = ?", "cursor_cabinet_shelf");
+  db.run(
+    "INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    CABINET_SHELF_OVERFLOW_CURSOR_RESET_FLAG,
+    "1"
+  );
+  return true;
+}
+
 export function initSchemaAndSeed(db: DbClient): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS cabinets (
@@ -359,6 +376,12 @@ export function initSchemaAndSeed(db: DbClient): void {
   ensureColumn(db, "ai_catalog_queue", "legacy_set_item_ids_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "cabinet_shelves", "expected_book_count", "INTEGER");
   ensureColumn(db, "cabinet_shelves", "expected_book_counted_at", "TEXT");
+  ensureColumn(db, "cabinet_shelves", "overflow_cabinet_sync_id", "TEXT");
+  ensureColumn(db, "cabinet_shelves", "overflow_side", "TEXT");
+  ensureColumn(db, "cabinet_shelves", "overflow_width_cm", "REAL");
+  ensureColumn(db, "cabinet_shelves", "overflow_offset_cm", "REAL");
+  ensureColumn(db, "cabinet_shelves", "shelf_display_label", "TEXT");
+  runCabinetShelfOverflowMigration(db);
   ensureLegacyImportSchema(db);
   db.exec("CREATE INDEX IF NOT EXISTS idx_ai_queue_set_batch ON ai_catalog_queue(set_batch_id)");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_queue_relay_id ON ai_catalog_queue(source_relay_id)");

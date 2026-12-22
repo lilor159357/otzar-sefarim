@@ -6,8 +6,14 @@ import type {
   MapEntrance,
   MissingVolumeSlotDto,
   RoomDimensions,
+  UnifiedShelfRow,
   VolumeNotationRule,
 } from "../../types.ts";
+import {
+  formatOverflowLocationHeader,
+  normalizeOverflowConfig,
+} from "../../../../shared/torah/overflowShelfGeometry.ts";
+import { OverflowShelfWallDiagram } from "./OverflowShelfWallDiagram.tsx";
 import type { BookDisplayLayoutConfig } from "../../lib/torahUtils.ts";
 import { LibraryMap2D } from "../LibraryMap2D.tsx";
 import type { PatternTargetField } from "../SetPatternBuilderModal.tsx";
@@ -16,6 +22,7 @@ import { LocationSetSection } from "./LocationSetSection.tsx";
 interface LocationViewBodyProps {
   book: BookRow;
   cabinets: CabinetRow[];
+  cabinetShelves?: UnifiedShelfRow[];
   cabinet: CabinetRow | null;
   shelves: number[];
   entrance?: MapEntrance;
@@ -46,6 +53,7 @@ interface LocationViewBodyProps {
 export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
   book,
   cabinets,
+  cabinetShelves = [],
   cabinet,
   shelves,
   entrance,
@@ -72,6 +80,20 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
   onToggleIgnoreMissing,
   onSelectBarcode,
 }) => {
+  const targetShelfRow =
+    cabinet && book.shelf_number != null
+      ? cabinetShelves.find(
+          (s) =>
+            (s.cabinet_id === cabinet.id || (cabinet.sync_id && s.cabinet_sync_id === cabinet.sync_id)) &&
+            s.shelf_number === book.shelf_number
+        ) ?? null
+      : null;
+  const overflowCfg = normalizeOverflowConfig(targetShelfRow);
+  const neighborCabinet = overflowCfg
+    ? cabinets.find((c) => c.sync_id === overflowCfg.overflow_cabinet_sync_id) ?? null
+    : null;
+  const hasOverflowView = Boolean(cabinet && overflowCfg && neighborCabinet && book.shelf_number != null);
+
   return (
     <>
       {/* Primary Location Banner */}
@@ -81,9 +103,17 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
           <div>
             <div className="text-xs text-[var(--otzar-text-muted)]">מיקום הספר באוצר הספרים</div>
             <div className="text-lg font-bold tabular-nums">
-              {cabinet
-                ? `אזור: ${cabinet.main_subject || "ראשי"}  |  ארון ${cabinet.code}  |  מדף ${book.shelf_number ?? "לא הוגדר"}`
-                : "הספר עדיין לא שויך לארון במפה"}
+              {!cabinet
+                ? "הספר עדיין לא שויך לארון במפה"
+                : hasOverflowView && overflowCfg && neighborCabinet
+                ? formatOverflowLocationHeader({
+                    zone: cabinet.main_subject || "ראשי",
+                    primaryCode: cabinet.code,
+                    neighborCode: neighborCabinet.code,
+                    shelfNumber: book.shelf_number,
+                    shelfDisplayLabel: overflowCfg.shelf_display_label,
+                  })
+                : `אזור: ${cabinet.main_subject || "ראשי"}  |  ארון ${cabinet.code}  |  מדף ${book.shelf_number ?? "לא הוגדר"}`}
             </div>
           </div>
         </div>
@@ -94,58 +124,76 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
         )}
       </div>
 
-      {/* 2D Map + Vertical Shelf Diagram */}
+      {/* 2D Map + Vertical Shelf Diagram (or Frontal Overlapping Wall Diagram) */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
         <div className="lg:col-span-2 space-y-2">
-          <div className="flex items-center justify-between text-sm font-semibold">
+          <div className="flex items-center justify-between gap-2 flex-wrap text-sm font-semibold">
             <span className="flex items-center gap-1.5">
               <BookOpen className="w-4 h-4 text-[var(--otzar-accent)]" />
               מיקום הארון במפת הספרייה
             </span>
             {cabinet && (
               <span className="text-xs text-[var(--otzar-accent)] font-semibold">
-                מודגש בכתום: ארון {cabinet.code}
+                {hasOverflowView && neighborCabinet
+                  ? `ראשי: ארון ${cabinet.code} · גולש מעל: ארון ${neighborCabinet.code}`
+                  : `מודגש בכתום: ארון ${cabinet.code}`}
               </span>
             )}
           </div>
           <LibraryMap2D
             cabinets={cabinets}
             highlightedCabinetId={cabinet?.id ?? null}
+            secondaryHighlightedCabinetId={neighborCabinet?.id ?? null}
             entrance={entrance}
             roomDimensions={roomDimensions}
           />
         </div>
 
-        {/* Vertical Shelf Diagram (Top to Bottom) */}
+        {/* Vertical Shelf Diagram (Top to Bottom) or Overflow Wall Diagram */}
         <div className="space-y-2 flex flex-col">
           <div className="flex items-center gap-1.5 text-sm font-semibold">
             <Layers className="w-4 h-4 text-[var(--otzar-accent)]" />
-            תרשים מדפים בארון {cabinet?.code || "—"} (מלמעלה למטה)
+            {hasOverflowView && cabinet && neighborCabinet
+              ? `תרשים מדף חופף (ארון ${cabinet.code} / ${neighborCabinet.code})`
+              : `תרשים מדפים בארון ${cabinet?.code || "—"} (מלמעלה למטה)`}
           </div>
-          <div className="flex-1 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3 flex flex-col justify-center gap-2">
-            {!cabinet ? (
-              <div className="text-center text-sm text-[var(--otzar-text-muted)] py-8">
-                לא הוגדר ארון לספר זה
-              </div>
-            ) : (
-              shelves.map((shelfNum) => {
-                const isTarget = book.shelf_number === shelfNum;
-                return (
-                  <div
-                    key={shelfNum}
-                    className={`px-3.5 py-2.5 rounded-lg border flex items-center justify-between text-sm tabular-nums transition-colors ${
-                      isTarget
-                        ? "bg-[var(--otzar-accent)] border-[var(--otzar-accent-hover)] text-white font-bold"
-                        : "bg-[var(--otzar-bg)] border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)]"
-                    }`}
-                  >
-                    <span>מדף {shelfNum}</span>
-                    {isTarget && <span className="text-xs">הספר נמצא כאן</span>}
-                  </div>
-                );
-              })
-            )}
-          </div>
+          {hasOverflowView && cabinet && neighborCabinet && overflowCfg && book.shelf_number != null ? (
+            <OverflowShelfWallDiagram
+              primaryCode={cabinet.code}
+              primaryWidthCm={cabinet.width_cm}
+              primaryShelvesCount={cabinet.shelves_count || 5}
+              neighborCode={neighborCabinet.code}
+              neighborWidthCm={neighborCabinet.width_cm}
+              neighborShelvesCount={neighborCabinet.shelves_count || 5}
+              shelfNumber={book.shelf_number}
+              overflow={overflowCfg}
+            />
+          ) : (
+            <div className="flex-1 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3 flex flex-col justify-center gap-2">
+              {!cabinet ? (
+                <div className="text-center text-sm text-[var(--otzar-text-muted)] py-8">
+                  לא הוגדר ארון לספר זה
+                </div>
+              ) : (
+                shelves.map((shelfNum) => {
+                  const isTarget = book.shelf_number === shelfNum;
+                  return (
+                    <div
+                      key={shelfNum}
+                      className={`px-3.5 py-2.5 rounded-lg border flex items-center justify-between text-sm tabular-nums transition-colors ${
+                        isTarget
+                          ? "bg-[var(--otzar-accent)] border-[var(--otzar-accent-hover)] text-white font-bold"
+                          : "bg-[var(--otzar-bg)] border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)]"
+                      }`}
+                    >
+                      <span>מדף {shelfNum}</span>
+                      {isTarget && <span className="text-xs">הספר נמצא כאן</span>}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
         </div>
       </div>
 

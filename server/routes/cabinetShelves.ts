@@ -5,8 +5,10 @@ import {
   markUnifiedShelfFullInDb,
   resetUnifiedShelfInDb,
   setUnifiedShelfExpectedCountInDb,
+  setUnifiedShelfOverflowInDb,
   upsertUnifiedShelfInDb,
 } from "../db/cabinetShelvesRepo.ts";
+import { parseOverflowSide } from "../../shared/torah/overflowShelfGeometry.ts";
 import { normalizeShelfNumber, parseShelfType } from "../../shared/torah/shelfModel.ts";
 import { buildShelfLocationKey, computeStaleShelfStatuses } from "../../shared/torah/measuredShelfStale.ts";
 import {
@@ -252,6 +254,78 @@ export function registerCabinetShelvesRoutes(
     if (!updated) {
       return res.status(404).json({ error: "הארון לא נמצא" });
     }
+    notifyLocalMutation();
+    res.json({ ok: true, shelf: updated });
+  });
+
+  app.put("/api/cabinets/:id/shelves/:shelfNumber/overflow", requireAdmin, (req, res) => {
+    const cabinetId = Number(req.params.id);
+    const shelfNumber = normalizeShelfNumber(req.params.shelfNumber);
+    const body = req.body || {};
+    const cab = db.get<{ id: number; sync_id: string | null }>(
+      "SELECT id, sync_id FROM cabinets WHERE id = ? AND deleted_at IS NULL",
+      cabinetId
+    );
+    if (!cab) {
+      return res.status(404).json({ error: "הארון לא נמצא" });
+    }
+    const rawNeighborSid = body.overflow_cabinet_sync_id ?? body.overflowCabinetSyncId;
+    const neighborSid = rawNeighborSid != null && String(rawNeighborSid).trim() !== ""
+      ? String(rawNeighborSid).trim()
+      : null;
+    if (!neighborSid) {
+      const cleared = db.transaction(() =>
+        setUnifiedShelfOverflowInDb(db, {
+          cabinetId,
+          shelfNumber,
+          overflowCabinetSyncId: null,
+          overflowSide: null,
+          overflowWidthCm: null,
+          overflowOffsetCm: null,
+          shelfDisplayLabel: null,
+        })
+      );
+      if (!cleared) return res.status(404).json({ error: "הארון לא נמצא" });
+      notifyLocalMutation();
+      return res.json({ ok: true, shelf: cleared });
+    }
+    if (cab.sync_id && neighborSid === cab.sync_id) {
+      return res.status(400).json({ error: "לא ניתן להגדיר ארון כחופף לעצמו" });
+    }
+    const neighbor = db.get<{ id: number; sync_id: string }>(
+      "SELECT id, sync_id FROM cabinets WHERE sync_id = ? AND deleted_at IS NULL",
+      neighborSid
+    );
+    if (!neighbor) {
+      return res.status(400).json({ error: "הארון השכן לא נמצא" });
+    }
+    const side = parseOverflowSide(body.overflow_side ?? body.overflowSide);
+    if (!side) {
+      return res.status(400).json({ error: "יש לבחור צד שכן תקין (right או left)" });
+    }
+    const widthCm = Number(body.overflow_width_cm ?? body.overflowWidthCm);
+    if (!Number.isFinite(widthCm) || widthCm <= 0 || widthCm > 1000) {
+      return res.status(400).json({ error: "רוחב המדף חייב להיות מספר בין 1 ל-1000 ס״מ" });
+    }
+    const rawOff = body.overflow_offset_cm ?? body.overflowOffsetCm;
+    const offsetCm = rawOff === null || rawOff === undefined || rawOff === "" ? 0 : Number(rawOff);
+    if (!Number.isFinite(offsetCm) || Math.abs(offsetCm) > 1000) {
+      return res.status(400).json({ error: "מרחק ההתחלה מהקצה החיצוני אינו תקין" });
+    }
+    const rawLabel = body.shelf_display_label ?? body.shelfDisplayLabel;
+    const shelfDisplayLabel = rawLabel != null ? String(rawLabel).trim().slice(0, 40) || null : null;
+    const updated = db.transaction(() =>
+      setUnifiedShelfOverflowInDb(db, {
+        cabinetId,
+        shelfNumber,
+        overflowCabinetSyncId: neighborSid,
+        overflowSide: side,
+        overflowWidthCm: widthCm,
+        overflowOffsetCm: offsetCm,
+        shelfDisplayLabel,
+      })
+    );
+    if (!updated) return res.status(404).json({ error: "הארון לא נמצא" });
     notifyLocalMutation();
     res.json({ ok: true, shelf: updated });
   });

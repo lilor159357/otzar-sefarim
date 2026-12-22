@@ -4,6 +4,7 @@ import type { CabinetRow, MapEntrance, RoomDimensions } from "../types.ts";
 interface LibraryMap2DProps {
   cabinets: CabinetRow[];
   highlightedCabinetId?: number | null;
+  secondaryHighlightedCabinetId?: number | null;
   onSelectCabinet?: (cab: CabinetRow) => void;
   entrance?: MapEntrance;
   roomDimensions?: RoomDimensions;
@@ -211,6 +212,7 @@ export const EntranceMarker: React.FC<{
 export const LibraryMap2D: React.FC<LibraryMap2DProps> = ({
   cabinets,
   highlightedCabinetId,
+  secondaryHighlightedCabinetId,
   onSelectCabinet,
   entrance,
   roomDimensions,
@@ -276,6 +278,7 @@ export const LibraryMap2D: React.FC<LibraryMap2DProps> = ({
 
         {displayCabinets.map((cab) => {
           const isHighlighted = highlightedCabinetId === cab.id;
+          const isSecondary = !isHighlighted && secondaryHighlightedCabinetId === cab.id;
           const cx = cab.x + cab.width / 2;
           const cy = cab.y + cab.height / 2;
           const rectTransform = cab.rotation ? `rotate(${cab.rotation} ${cx} ${cy})` : undefined;
@@ -293,9 +296,10 @@ export const LibraryMap2D: React.FC<LibraryMap2DProps> = ({
                 height={cab.height}
                 rx="6"
                 transform={rectTransform}
-                fill={isHighlighted ? "var(--otzar-accent)" : "var(--otzar-bg)"}
-                stroke={isHighlighted ? "var(--otzar-accent-hover)" : "var(--otzar-text-muted)"}
-                strokeWidth={isHighlighted ? "3" : "1.5"}
+                fill={isHighlighted ? "var(--otzar-accent)" : isSecondary ? "var(--otzar-accent-soft)" : "var(--otzar-bg)"}
+                stroke={isHighlighted ? "var(--otzar-accent-hover)" : isSecondary ? "var(--otzar-accent)" : "var(--otzar-text-muted)"}
+                strokeWidth={isHighlighted ? "3" : isSecondary ? "2.2" : "1.5"}
+                strokeDasharray={isSecondary ? "5 3" : undefined}
               />
               <text
                 x={cx}

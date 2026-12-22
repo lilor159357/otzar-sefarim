@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useState } from "react";
 import { Ruler } from "lucide-react";
-import type { CabinetRow, MapEntrance, RoomDimensions } from "../../types.ts";
+import type { CabinetRow, MapEntrance, RoomDimensions, UnifiedShelfRow } from "../../types.ts";
 
 const MapEditorModule = lazy(() =>
   import("../MapEditorModule.tsx").then((m) => ({ default: m.MapEditorModule }))
@@ -9,6 +9,8 @@ const ShelfCalibrationModal = lazy(() => import("../shelfAudit/ShelfCalibrationM
 
 interface MapAndCabinetsModuleProps {
   cabinets: CabinetRow[];
+  cabinetShelves?: UnifiedShelfRow[];
+  onRefreshCabinetShelves?: () => Promise<void>;
   entrance?: MapEntrance;
   roomDimensions?: RoomDimensions;
   thicknessDefaults: {
@@ -22,6 +24,8 @@ interface MapAndCabinetsModuleProps {
 
 export const MapAndCabinetsModule: React.FC<MapAndCabinetsModuleProps> = ({
   cabinets,
+  cabinetShelves,
+  onRefreshCabinetShelves,
   entrance,
   roomDimensions,
   thicknessDefaults,
@@ -55,6 +59,8 @@ export const MapAndCabinetsModule: React.FC<MapAndCabinetsModuleProps> = ({
       <Suspense fallback={<div className="py-6 text-sm text-[var(--otzar-text-muted)]">טוען עורך מפה...</div>}>
         <MapEditorModule
           cabinets={cabinets}
+          cabinetShelves={cabinetShelves}
+          onRefreshCabinetShelves={onRefreshCabinetShelves}
           entrance={entrance}
           roomDimensions={roomDimensions}
           thicknessDefaults={thicknessDefaults}

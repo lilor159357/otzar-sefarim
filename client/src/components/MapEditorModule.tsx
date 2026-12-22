@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Save, CheckCircle2, BarChart3, Sparkles, Ruler, AlertTriangle } from "lucide-react";
-import type { CabinetRow, MapEntrance, RoomDimensions, ShelvingReport } from "../types.ts";
+import type { CabinetRow, MapEntrance, RoomDimensions, ShelvingReport, UnifiedShelfRow } from "../types.ts";
 import { adaptCabinetsToCanvas, DEFAULT_ENTRANCE, getRoomCanvasSize, getSourceCanvasForCabinets } from "./LibraryMap2D.tsx";
 const SmartShelfOrganizerModal = lazy(() =>
   import("./SmartShelfOrganizerModal.tsx").then((m) => ({ default: m.SmartShelfOrganizerModal }))
@@ -36,6 +36,8 @@ const ShelfCalibrationModal = lazy(() => import("./shelfAudit/ShelfCalibrationMo
 
 interface MapEditorModuleProps {
   cabinets: CabinetRow[];
+  cabinetShelves?: UnifiedShelfRow[];
+  onRefreshCabinetShelves?: () => Promise<void>;
   entrance?: MapEntrance;
   roomDimensions?: RoomDimensions;
   thicknessDefaults?: CabinetCapacityDefaults;
@@ -43,7 +45,7 @@ interface MapEditorModuleProps {
   onReloadMap?: (codeChanged: boolean) => Promise<void>;
 }
 
-export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entrance, roomDimensions, thicknessDefaults, onReload, onReloadMap }) => {
+export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, cabinetShelves, onRefreshCabinetShelves, entrance, roomDimensions, thicknessDefaults, onReload, onReloadMap }) => {
   const { t } = useStrings();
   const initialRoom: RoomDimensions = {
     width_m: Number(roomDimensions?.width_m) > 0 ? Number(roomDimensions?.width_m) : 8,
@@ -992,6 +994,8 @@ export const MapEditorModule: React.FC<MapEditorModuleProps> = ({ cabinets, entr
           targetShelfNum={targetShelfNum}
           setTargetShelfNum={setTargetShelfNum}
           handleRunShelfAction={handleRunShelfAction}
+          cabinetShelves={cabinetShelves}
+          onRefreshCabinetShelves={onRefreshCabinetShelves}
           handleDeleteCabinet={handleDeleteCabinet}
           t={t}
           />

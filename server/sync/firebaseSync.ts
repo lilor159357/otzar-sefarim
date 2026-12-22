@@ -37,6 +37,7 @@ import {
 import type { DbClient } from "../db/adapter.ts";
 import { RelayChunkAssembler, type RelayAssemblyCompletion } from "./relayChunkAssembler.ts";
 import { parseTagsSafe } from "../../shared/torah/tags.ts";
+import { parseOverflowSide } from "../../shared/torah/overflowShelfGeometry.ts";
 import {
   processLegacyVerifyRequest,
   serializeLegacyItemForFirestore,
@@ -2098,6 +2099,11 @@ export class OtzarFirebaseSyncService {
                     ? Math.max(0, Math.round(Number(cs.expected_book_count)))
                     : null,
                 expected_book_counted_at: cs.expected_book_counted_at ? String(cs.expected_book_counted_at) : null,
+                overflow_cabinet_sync_id: cs.overflow_cabinet_sync_id ? String(cs.overflow_cabinet_sync_id) : null,
+                overflow_side: cs.overflow_side ? parseOverflowSide(cs.overflow_side) : null,
+                overflow_width_cm: cs.overflow_width_cm != null && Number.isFinite(Number(cs.overflow_width_cm)) ? Number(cs.overflow_width_cm) : null,
+                overflow_offset_cm: cs.overflow_offset_cm != null && Number.isFinite(Number(cs.overflow_offset_cm)) ? Number(cs.overflow_offset_cm) : null,
+                shelf_display_label: cs.shelf_display_label ? String(cs.shelf_display_label) : null,
                 updated_at: String(cs.updated_at || nowIso),
                 deleted_at: null,
                 source_device: this.deviceId,
@@ -2480,7 +2486,22 @@ export class OtzarFirebaseSyncService {
           shelfNum
         );
       }
-      if (existing && String(existing.updated_at || "") >= remoteUpdated) {
+      const remoteHasMissingExpected =
+        existing &&
+        existing.expected_book_count == null &&
+        Object.prototype.hasOwnProperty.call(data, "expected_book_count") &&
+        data.expected_book_count != null &&
+        data.expected_book_count !== "";
+      const remoteHasMissingOverflow =
+        existing &&
+        !existing.overflow_cabinet_sync_id &&
+        Object.prototype.hasOwnProperty.call(data, "overflow_cabinet_sync_id") &&
+        Boolean(data.overflow_cabinet_sync_id);
+      const isSameTsBackfill =
+        Boolean(existing) &&
+        String(existing!.updated_at || "") === remoteUpdated &&
+        (remoteHasMissingExpected || remoteHasMissingOverflow);
+      if (existing && String(existing.updated_at || "") >= remoteUpdated && !isSameTsBackfill) {
         return false;
       }
       if (deletedAt) {
@@ -2522,11 +2543,59 @@ export class OtzarFirebaseSyncService {
         : existing?.expected_book_counted_at
         ? String(existing.expected_book_counted_at)
         : null;
+      const hasOvCab = Object.prototype.hasOwnProperty.call(data, "overflow_cabinet_sync_id");
+      const overflowCabSyncId = hasOvCab
+        ? data.overflow_cabinet_sync_id
+          ? String(data.overflow_cabinet_sync_id).trim() || null
+          : null
+        : existing?.overflow_cabinet_sync_id
+        ? String(existing.overflow_cabinet_sync_id)
+        : null;
+      const hasOvSide = Object.prototype.hasOwnProperty.call(data, "overflow_side");
+      const overflowSide = hasOvSide
+        ? parseOverflowSide(data.overflow_side)
+        : hasOvCab && !overflowCabSyncId
+        ? null
+        : existing?.overflow_side
+        ? parseOverflowSide(existing.overflow_side)
+        : null;
+      const hasOvWidth = Object.prototype.hasOwnProperty.call(data, "overflow_width_cm");
+      const overflowWidthCm = hasOvWidth
+        ? data.overflow_width_cm != null && data.overflow_width_cm !== "" && Number.isFinite(Number(data.overflow_width_cm))
+          ? Number(data.overflow_width_cm)
+          : null
+        : hasOvCab && !overflowCabSyncId
+        ? null
+        : existing?.overflow_width_cm != null
+        ? Number(existing.overflow_width_cm)
+        : null;
+      const hasOvOffset = Object.prototype.hasOwnProperty.call(data, "overflow_offset_cm");
+      const overflowOffsetCm = hasOvOffset
+        ? data.overflow_offset_cm != null && data.overflow_offset_cm !== "" && Number.isFinite(Number(data.overflow_offset_cm))
+          ? Number(data.overflow_offset_cm)
+          : null
+        : hasOvCab && !overflowCabSyncId
+        ? null
+        : existing?.overflow_offset_cm != null
+        ? Number(existing.overflow_offset_cm)
+        : null;
+      const hasOvLabel = Object.prototype.hasOwnProperty.call(data, "shelf_display_label");
+      const shelfDisplayLabel = hasOvLabel
+        ? data.shelf_display_label != null
+          ? String(data.shelf_display_label).trim().slice(0, 40) || null
+          : null
+        : hasOvCab && !overflowCabSyncId
+        ? null
+        : existing?.shelf_display_label
+        ? String(existing.shelf_display_label)
+        : null;
       this.db.run(
         `INSERT INTO cabinet_shelves (
           cabinet_id, shelf_number, shelf_type, width_cm, standing_cm, lying_cm, measured_at,
-          expected_book_count, expected_book_counted_at, sync_id, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+          expected_book_count, expected_book_counted_at,
+          overflow_cabinet_sync_id, overflow_side, overflow_width_cm, overflow_offset_cm, shelf_display_label,
+          sync_id, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
         ON CONFLICT(cabinet_id, shelf_number) DO UPDATE SET
           shelf_type = excluded.shelf_type,
           width_cm = excluded.width_cm,
@@ -2535,6 +2604,11 @@ export class OtzarFirebaseSyncService {
           measured_at = excluded.measured_at,
           expected_book_count = excluded.expected_book_count,
           expected_book_counted_at = excluded.expected_book_counted_at,
+          overflow_cabinet_sync_id = excluded.overflow_cabinet_sync_id,
+          overflow_side = excluded.overflow_side,
+          overflow_width_cm = excluded.overflow_width_cm,
+          overflow_offset_cm = excluded.overflow_offset_cm,
+          shelf_display_label = excluded.shelf_display_label,
           sync_id = excluded.sync_id,
           updated_at = excluded.updated_at,
           deleted_at = NULL`,
@@ -2547,6 +2621,11 @@ export class OtzarFirebaseSyncService {
         measuredAt,
         expectedBookCount,
         expectedBookCountedAt,
+        overflowCabSyncId,
+        overflowSide,
+        overflowWidthCm,
+        overflowOffsetCm,
+        shelfDisplayLabel,
         syncId,
         remoteUpdated
       );

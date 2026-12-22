@@ -8,6 +8,7 @@ import {
   serializeShelfWidthsJson,
   type CabinetCapacityDefaults,
 } from "../../shared/torah/cabinetCapacity.ts";
+import { parseOverflowSide, type OverflowSide } from "../../shared/torah/overflowShelfGeometry.ts";
 import {
   buildCabinetShelfSyncId,
   buildMarkShelfFullMeasureParams,
@@ -185,6 +186,13 @@ export function upsertUnifiedShelfInDb(
     doc.expected_book_count = Number(existing.expected_book_count);
     doc.expected_book_counted_at = existing.expected_book_counted_at ? String(existing.expected_book_counted_at) : null;
   }
+  if (existing && existing.overflow_cabinet_sync_id) {
+    doc.overflow_cabinet_sync_id = String(existing.overflow_cabinet_sync_id);
+    doc.overflow_side = parseOverflowSide(existing.overflow_side);
+    doc.overflow_width_cm = existing.overflow_width_cm != null ? Number(existing.overflow_width_cm) : null;
+    doc.overflow_offset_cm = existing.overflow_offset_cm != null ? Number(existing.overflow_offset_cm) : null;
+    doc.shelf_display_label = existing.shelf_display_label ? String(existing.shelf_display_label) : null;
+  }
 
   db.run(
     `INSERT INTO cabinet_shelves (
@@ -340,6 +348,13 @@ export function resetUnifiedShelfInDb(
     doc.expected_book_count = Number(existing.expected_book_count);
     doc.expected_book_counted_at = existing.expected_book_counted_at ? String(existing.expected_book_counted_at) : null;
   }
+  if (existing && existing.overflow_cabinet_sync_id) {
+    doc.overflow_cabinet_sync_id = String(existing.overflow_cabinet_sync_id);
+    doc.overflow_side = parseOverflowSide(existing.overflow_side);
+    doc.overflow_width_cm = existing.overflow_width_cm != null ? Number(existing.overflow_width_cm) : null;
+    doc.overflow_offset_cm = existing.overflow_offset_cm != null ? Number(existing.overflow_offset_cm) : null;
+    doc.shelf_display_label = existing.shelf_display_label ? String(existing.shelf_display_label) : null;
+  }
 
   db.run(
     `INSERT INTO cabinet_shelves (
@@ -461,6 +476,110 @@ export function setUnifiedShelfExpectedCountInDb(
     measured_at: existing?.measured_at ? String(existing.measured_at) : null,
     expected_book_count: normalizedCount,
     expected_book_counted_at: countedAt,
+    overflow_cabinet_sync_id: existing?.overflow_cabinet_sync_id ? String(existing.overflow_cabinet_sync_id) : null,
+    overflow_side: existing?.overflow_side ? parseOverflowSide(existing.overflow_side) : null,
+    overflow_width_cm: existing?.overflow_width_cm != null ? Number(existing.overflow_width_cm) : null,
+    overflow_offset_cm: existing?.overflow_offset_cm != null ? Number(existing.overflow_offset_cm) : null,
+    shelf_display_label: existing?.shelf_display_label ? String(existing.shelf_display_label) : null,
+    updated_at: nowIso,
+    deleted_at: null,
+  };
+}
+
+export function setUnifiedShelfOverflowInDb(
+  db: DbClient,
+  params: {
+    cabinetId?: number | null;
+    cabinetSyncId?: string | null;
+    shelfNumber: number;
+    overflowCabinetSyncId: string | null;
+    overflowSide: OverflowSide | null;
+    overflowWidthCm: number | null;
+    overflowOffsetCm: number | null;
+    shelfDisplayLabel?: string | null;
+    updatedAt?: string;
+    skipOutbox?: boolean;
+  }
+): UnifiedShelfDoc | null {
+  const cab = findActiveCabinet(db, { cabinetId: params.cabinetId, cabinetSyncId: params.cabinetSyncId });
+  if (!cab) return null;
+  const cabSyncId = ensureCabSyncId(db, cab);
+  const shelfNumber = normalizeShelfNumber(params.shelfNumber);
+  const existing = db.get<Record<string, unknown>>(
+    "SELECT * FROM cabinet_shelves WHERE cabinet_id = ? AND shelf_number = ?",
+    cab.id,
+    shelfNumber
+  );
+  const nowIso = String(params.updatedAt || "").trim() || new Date().toISOString();
+  const ovCabSid = params.overflowCabinetSyncId ? String(params.overflowCabinetSyncId).trim() : null;
+  const isClearing = !ovCabSid;
+  const ovSide = isClearing ? null : parseOverflowSide(params.overflowSide);
+  const ovWidth = isClearing || params.overflowWidthCm == null ? null : Math.round(Number(params.overflowWidthCm) * 10) / 10;
+  const ovOffset = isClearing || params.overflowOffsetCm == null ? null : Math.round(Number(params.overflowOffsetCm) * 10) / 10;
+  const ovLabel = isClearing ? null : (params.shelfDisplayLabel != null ? String(params.shelfDisplayLabel).trim().slice(0, 40) || null : null);
+
+  const widthCm = existing && Number(existing.width_cm) > 0
+    ? Number(existing.width_cm)
+    : resolveCabinetDefaultShelfWidthCm(db, cab, shelfNumber);
+  const shelfType: ShelfType = existing
+    ? parseShelfType(existing.shelf_type)
+    : shelfNumber > (Number(cab.shelves_count) || 5)
+    ? "overflow"
+    : "standard";
+  const syncId = String(existing?.sync_id || "").trim() || buildCabinetShelfSyncId(cabSyncId, shelfNumber);
+
+  db.run(
+    `INSERT INTO cabinet_shelves (
+      cabinet_id, shelf_number, shelf_type, width_cm, standing_cm, lying_cm, measured_at,
+      overflow_cabinet_sync_id, overflow_side, overflow_width_cm, overflow_offset_cm, shelf_display_label,
+      sync_id, updated_at, deleted_at
+    ) VALUES (?, ?, ?, ?, 0, 0, NULL, ?, ?, ?, ?, ?, ?, ?, NULL)
+    ON CONFLICT(cabinet_id, shelf_number) DO UPDATE SET
+      overflow_cabinet_sync_id = excluded.overflow_cabinet_sync_id,
+      overflow_side = excluded.overflow_side,
+      overflow_width_cm = excluded.overflow_width_cm,
+      overflow_offset_cm = excluded.overflow_offset_cm,
+      shelf_display_label = excluded.shelf_display_label,
+      sync_id = excluded.sync_id,
+      updated_at = excluded.updated_at,
+      deleted_at = NULL`,
+    cab.id,
+    shelfNumber,
+    shelfType,
+    widthCm,
+    ovCabSid,
+    ovSide,
+    ovWidth,
+    ovOffset,
+    ovLabel,
+    syncId,
+    nowIso
+  );
+  if (!params.skipOutbox) {
+    enqueueSyncOutbox(db, "cabinet_shelf", syncId, "upsert", {
+      cabinet_id: cab.id,
+      cabinet_sync_id: cabSyncId,
+      shelf_number: shelfNumber,
+    });
+  }
+  return {
+    sync_id: syncId,
+    cabinet_id: cab.id,
+    cabinet_sync_id: cabSyncId,
+    cabinet_code: cab.code,
+    shelf_number: shelfNumber,
+    shelf_type: shelfType,
+    width_cm: widthCm,
+    standing_cm: existing ? Math.max(0, Number(existing.standing_cm) || 0) : 0,
+    lying_cm: existing ? Math.max(0, Number(existing.lying_cm) || 0) : 0,
+    measured_at: existing?.measured_at ? String(existing.measured_at) : null,
+    expected_book_count: existing && existing.expected_book_count != null ? Number(existing.expected_book_count) : null,
+    expected_book_counted_at: existing?.expected_book_counted_at ? String(existing.expected_book_counted_at) : null,
+    overflow_cabinet_sync_id: ovCabSid,
+    overflow_side: ovSide,
+    overflow_width_cm: ovWidth,
+    overflow_offset_cm: ovOffset,
+    shelf_display_label: ovLabel,
     updated_at: nowIso,
     deleted_at: null,
   };

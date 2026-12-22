@@ -346,6 +346,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
             <LocationViewBody
               book={book}
               cabinets={cabinets}
+              cabinetShelves={cabinetShelves}
               cabinet={m.cabinet}
               shelves={m.shelves}
               entrance={entrance}

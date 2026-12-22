@@ -18,6 +18,11 @@ export interface UnifiedShelfDoc {
   measured_at: string | null;
   expected_book_count?: number | null;
   expected_book_counted_at?: string | null;
+  overflow_cabinet_sync_id?: string | null;
+  overflow_side?: "right" | "left" | null;
+  overflow_width_cm?: number | null;
+  overflow_offset_cm?: number | null;
+  shelf_display_label?: string | null;
   updated_at: string;
   deleted_at: string | null;
 }
