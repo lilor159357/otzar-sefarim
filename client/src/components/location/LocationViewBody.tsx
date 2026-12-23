@@ -125,8 +125,8 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
       </div>
 
       {/* 2D Map + Vertical Shelf Diagram (or Frontal Overlapping Wall Diagram) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
-        <div className="lg:col-span-2 space-y-2">
+      <div className={hasOverflowView && neighborCabinet ? "grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch" : "grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch"}>
+        <div className={hasOverflowView && neighborCabinet ? "lg:col-span-6 space-y-2" : "lg:col-span-2 space-y-2"}>
           <div className="flex items-center justify-between gap-2 flex-wrap text-sm font-semibold">
             <span className="flex items-center gap-1.5">
               <BookOpen className="w-4 h-4 text-[var(--otzar-accent)]" />
@@ -150,7 +150,7 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
         </div>
 
         {/* Vertical Shelf Diagram (Top to Bottom) or Overflow Wall Diagram */}
-        <div className="space-y-2 flex flex-col">
+        <div className={hasOverflowView && neighborCabinet ? "lg:col-span-6 space-y-2 flex flex-col" : "space-y-2 flex flex-col"}>
           <div className="flex items-center gap-1.5 text-sm font-semibold">
             <Layers className="w-4 h-4 text-[var(--otzar-accent)]" />
             {hasOverflowView && cabinet && neighborCabinet
