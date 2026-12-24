@@ -18,6 +18,8 @@ interface OverflowShelfWallDiagramProps {
   compact?: boolean;
   /** Shows "הספר נמצא כאן" inside the orange shelf card (true in location modals, false in editor preview). */
   showTargetBadge?: boolean;
+  /** Shows technical cm breakdown below the diagram (enabled in admin map editor preview only). */
+  showDimensionsCaption?: boolean;
 }
 
 export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> = ({
@@ -31,6 +33,7 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
   overflow,
   compact = false,
   showTargetBadge = true,
+  showDimensionsCaption = false,
 }) => {
   const geom = computeOverflowShelfGeometry({
     primaryWidthCm,
@@ -49,24 +52,6 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
     geometry: geom,
   });
 
-  const primarySegInShelf =
-    geom.shelfPrimarySegRect && geom.shelfRect.widthPct > 0
-      ? {
-          leftPct:
-            ((geom.shelfPrimarySegRect.leftPct - geom.shelfRect.leftPct) / geom.shelfRect.widthPct) * 100,
-          widthPct: (geom.shelfPrimarySegRect.widthPct / geom.shelfRect.widthPct) * 100,
-        }
-      : null;
-
-  const neighborSegInShelf =
-    geom.shelfNeighborSegRect && geom.shelfRect.widthPct > 0
-      ? {
-          leftPct:
-            ((geom.shelfNeighborSegRect.leftPct - geom.shelfRect.leftPct) / geom.shelfRect.widthPct) * 100,
-          widthPct: (geom.shelfNeighborSegRect.widthPct / geom.shelfRect.widthPct) * 100,
-        }
-      : null;
-
   const isRightSide = overflow.overflow_side === "right";
   const boundaryLeftPct = isRightSide ? geom.neighborRect.leftPct : geom.primaryRect.leftPct;
 
@@ -76,54 +61,25 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
   const rowsContainerHeightPx =
     layout.maxRows * rowHeightPx + Math.max(0, layout.maxRows - 1) * rowGapPx;
 
-  const primaryLabelOnSolid =
-    primarySegInShelf != null && primarySegInShelf.widthPct >= 55;
-  const neighborLabelOnSoft =
-    !primaryLabelOnSolid && neighborSegInShelf != null && neighborSegInShelf.widthPct >= 55;
-
   const targetText = compact ? "כאן" : "הספר נמצא כאן";
-  const primarySegTotalWidthPct = geom.shelfPrimarySegRect?.widthPct ?? 0;
-  const isNarrowPrimarySeg = !compact && primarySegTotalWidthPct > 0 && primarySegTotalWidthPct < 38;
+  const isNarrowShelf = !compact && geom.shelfRect.widthPct < 38;
 
-  const shelfTooltip = [
-    overflow.shelf_display_label
-      ? `מדף ${shelfNumber} (${overflow.shelf_display_label})`
-      : `מדף ${shelfNumber}`,
-    formatOverflowShelfCaption(geom, primaryCode, neighborCode),
-  ].join(" · ");
+  const baseShelfLabel = overflow.shelf_display_label
+    ? `מדף ${shelfNumber} (${overflow.shelf_display_label})`
+    : `מדף ${shelfNumber}`;
 
-  const captionLine = [
-    overflow.shelf_display_label || null,
-    formatOverflowShelfCaption(geom, primaryCode, neighborCode),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const shelfTooltip = showDimensionsCaption
+    ? `${baseShelfLabel} · ${formatOverflowShelfCaption(geom, primaryCode, neighborCode)}`
+    : baseShelfLabel;
 
-  const renderShelfInnerText = (toneClass: string) => (
-    <div
-      dir="rtl"
-      className={`h-full w-full flex items-center justify-between gap-1.5 tabular-nums ${
-        compact ? "px-2" : isNarrowPrimarySeg ? "px-2.5" : "px-3.5"
-      } ${toneClass}`}
-    >
-      <span
-        className={`${
-          compact ? "text-[11px]" : isNarrowPrimarySeg ? "text-xs" : "text-sm"
-        } font-bold shrink-0 whitespace-nowrap`}
-      >
-        מדף {shelfNumber}
-      </span>
-      {showTargetBadge && (
-        <span
-          className={`${
-            compact ? "text-[10px]" : isNarrowPrimarySeg ? "text-[11px]" : "text-xs"
-          } font-medium opacity-95 truncate`}
-        >
-          {targetText}
-        </span>
-      )}
-    </div>
-  );
+  const captionLine = showDimensionsCaption
+    ? [
+        overflow.shelf_display_label || null,
+        formatOverflowShelfCaption(geom, primaryCode, neighborCode),
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
 
   return (
     <div
@@ -234,7 +190,7 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
             if (row.isOverflowRow) {
               return (
                 <React.Fragment key={`row-${row.shelfNumber}`}>
-                  {/* Overlapping shelf card rendered ONCE at true shelfRect width & position */}
+                  {/* Solid unified orange shelf card spanning exact shelfRect (including neighbor overhang) */}
                   <div
                     className="absolute z-10"
                     style={{
@@ -245,40 +201,27 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
                     }}
                   >
                     <div
-                      className="h-full w-full relative rounded-xl border border-[var(--otzar-accent-hover)] overflow-hidden bg-orange-100/80 dark:bg-orange-400/25 shadow-xs"
+                      dir="rtl"
+                      className={`h-full w-full rounded-xl border border-[var(--otzar-accent-hover)] bg-[var(--otzar-accent)] text-white flex items-center justify-between gap-1.5 tabular-nums shadow-xs ${
+                        compact ? "px-2" : isNarrowShelf ? "px-2.5" : "px-3.5"
+                      }`}
                       title={shelfTooltip}
                     >
-                      {primarySegInShelf && (
-                        <div
-                          className="absolute inset-y-0 bg-[var(--otzar-accent)]"
-                          style={{
-                            left: `${primarySegInShelf.leftPct}%`,
-                            width: `${primarySegInShelf.widthPct}%`,
-                          }}
+                      <span
+                        className={`${
+                          compact ? "text-[11px]" : isNarrowShelf ? "text-xs" : "text-sm"
+                        } font-bold shrink-0 whitespace-nowrap`}
+                      >
+                        מדף {shelfNumber}
+                      </span>
+                      {showTargetBadge && (
+                        <span
+                          className={`${
+                            compact ? "text-[10px]" : isNarrowShelf ? "text-[11px]" : "text-xs"
+                          } font-medium opacity-95 truncate`}
                         >
-                          {primaryLabelOnSolid && renderShelfInnerText("text-white")}
-                        </div>
-                      )}
-                      {neighborSegInShelf && (
-                        <div
-                          className={`absolute inset-y-0 bg-orange-200/80 dark:bg-orange-400/35 ${
-                            isRightSide
-                              ? "border-l border-[var(--otzar-accent-hover)]/35"
-                              : "border-r border-[var(--otzar-accent-hover)]/35"
-                          }`}
-                          style={{
-                            left: `${neighborSegInShelf.leftPct}%`,
-                            width: `${neighborSegInShelf.widthPct}%`,
-                          }}
-                        >
-                          {neighborLabelOnSoft &&
-                            renderShelfInnerText("text-orange-950 dark:text-orange-50")}
-                        </div>
-                      )}
-                      {!primaryLabelOnSolid && !neighborLabelOnSoft && (
-                        <div className="absolute inset-0">
-                          {renderShelfInnerText("text-orange-950 dark:text-orange-50")}
-                        </div>
+                          {targetText}
+                        </span>
                       )}
                     </div>
                   </div>
@@ -303,7 +246,11 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
                           className={`h-full w-full rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]/80 text-[var(--otzar-text-muted)]/85 flex items-center justify-center tabular-nums ${
                             compact ? "px-1.5 text-[11px]" : "px-3 text-sm"
                           }`}
-                          title={`מדף ${row.shelfNumber} בארון ${neighborCode} (${row.neighborRemainderCm} ס״מ פנויים)`}
+                          title={
+                            showDimensionsCaption
+                              ? `מדף ${row.shelfNumber} בארון ${neighborCode} (${row.neighborRemainderCm} ס״מ פנויים)`
+                              : `מדף ${row.shelfNumber} בארון ${neighborCode}`
+                          }
                         >
                           <span className="truncate">מדף {row.shelfNumber}</span>
                         </div>
@@ -366,14 +313,16 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
         </div>
       </div>
 
-      {/* Calm subtle technical measurement caption below the diagram */}
-      <div
-        className={`${
-          compact ? "text-[10px]" : "text-[11px]"
-        } text-[var(--otzar-text-muted)] text-center leading-relaxed tabular-nums px-1`}
-      >
-        {captionLine}
-      </div>
+      {/* Technical measurement caption shown in admin map editor preview only */}
+      {showDimensionsCaption && captionLine && (
+        <div
+          className={`${
+            compact ? "text-[10px]" : "text-[11px]"
+          } text-[var(--otzar-text-muted)] text-center leading-relaxed tabular-nums px-1`}
+        >
+          {captionLine}
+        </div>
+      )}
     </div>
   );
 };
