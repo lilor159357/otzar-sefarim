@@ -94,7 +94,7 @@ export function pruneBackupsDir(backupsDir: string, options: BackupPruneOptions 
     const item: DbEntry = { name: entry.name, fullPath, mtimeMs };
     if (entry.name.startsWith("pre-update-")) {
       preUpdate.push(item);
-    } else if (entry.name.startsWith("pre-csv-patch-")) {
+    } else if (entry.name.startsWith("pre-csv-patch-") || entry.name.startsWith("pre-category-cleanup-")) {
       preCsvPatch.push(item);
     } else {
       dailyOther.push(item);

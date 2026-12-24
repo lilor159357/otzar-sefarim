@@ -1,4 +1,6 @@
 import type { DbClient } from "../db/adapter.ts";
+import { buildTaxonomyPromptBlock } from "../../shared/torah/categoryTaxonomy.ts";
+import { getCategoryTaxonomy } from "../categories/categoryTaxonomyStore.ts";
 
 export const AI_PROMPT_SETTING_KEYS = {
   singleBook: "ai_prompt_single_book",
@@ -110,7 +112,8 @@ const PROTECTED_JSON_SCHEMA_LOCK =
 
 export function buildSingleBookSystemPrompt(db: DbClient, consistencySuffix = ""): string {
   const cfg = getAiPromptsConfig(db);
-  return cfg.singleBookPrompt + PROTECTED_JSON_SCHEMA_LOCK + (consistencySuffix || "");
+  const taxonomyBlock = buildTaxonomyPromptBlock(getCategoryTaxonomy(db));
+  return cfg.singleBookPrompt + taxonomyBlock + PROTECTED_JSON_SCHEMA_LOCK + (consistencySuffix || "");
 }
 
 export function buildShelfSetSystemPrompt(
@@ -130,7 +133,7 @@ export function buildShelfSetSystemPrompt(
     const header = `אתה ספרן תורני מומחה בישיבה. לפניך ${spineImageCount} תמונות של שדרות כרכים נוספים מהסט הקיים "${existingSetContext.set_name}" (מחבר: ${existingSetContext.author || "לא צוין"}, הוצאה: ${existingSetContext.publisher || "לא צוינה"}). פרטי הסט הכלליים כבר שמורים במאגר ואין תמונת שער מצורפת.`;
     const spinesOnlyRule =
       "\n\n[הקשר שדרות לסט קיים]: השאר את פרטי הסט הכלליים כפי שסופקו (או השלם קטגוריה ותגיות אם חסר), וזהה מתוך השדרות את כל הכרכים והחלקים בדיוק לפי סדר עמידתם הפיזי על המדף בתמונות (שדרה אחר שדרה כפי שמצולם, ללא מיון מחדש לפי א-ב או סדר עולה).";
-    return header + "\n" + cfg.shelfSetPrompt + spinesOnlyRule + PROTECTED_JSON_SCHEMA_LOCK + consistencySuffix;
+    return header + "\n" + cfg.shelfSetPrompt + buildTaxonomyPromptBlock(getCategoryTaxonomy(db)) + spinesOnlyRule + PROTECTED_JSON_SCHEMA_LOCK + consistencySuffix;
   }
 
   const titleDesc =
@@ -139,5 +142,5 @@ export function buildShelfSetSystemPrompt(
       : `${titleImageCount} התמונות הראשונות הן צילומי השער ופרטי המהדורה/ההוצאה של הסט (כגון עמוד שער ראשי, גב השער, דף הסכמות)`;
   const header = `אתה ספרן תורני מומחה בישיבה. לפניך ${totalImages} צילומים של סט ספרים: ${titleDesc}, ושאר ${spineImageCount} התמונות הן צילום שדרות כרכי הסט העומדים על המדף בספרייה.`;
 
-  return header + "\n" + cfg.shelfSetPrompt + PROTECTED_JSON_SCHEMA_LOCK + consistencySuffix;
+  return header + "\n" + cfg.shelfSetPrompt + buildTaxonomyPromptBlock(getCategoryTaxonomy(db)) + PROTECTED_JSON_SCHEMA_LOCK + consistencySuffix;
 }

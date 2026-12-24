@@ -46,7 +46,7 @@ export function registerHealthAndSettingsRoutes(app: Express, deps: HealthAndSet
   app.get("/api/settings", (req, res) => {
     const admin = isAdminRequest(req);
     const rows = db.all<{ key: string; value: string }>("SELECT key, value FROM settings");
-    const publicKeys = new Set(["library_name", "default_loan_days", "theme_preset", "theme_mode", "map_entrance", "room_dimensions", "volume_notation_rules", "ignored_missing_volumes", "book_display_layout", "default_wall_thickness_cm", "default_shelf_thickness_cm", "default_cabinet_height_cm"]);
+    const publicKeys = new Set(["library_name", "default_loan_days", "theme_preset", "theme_mode", "map_entrance", "room_dimensions", "volume_notation_rules", "ignored_missing_volumes", "book_display_layout", "category_taxonomy", "default_wall_thickness_cm", "default_shelf_thickness_cm", "default_cabinet_height_cm"]);
     const out: Record<string, unknown> = {};
     const hasApiKey = hasConfiguredAiKeys(db);
     for (const r of rows) {
@@ -90,7 +90,7 @@ export function registerHealthAndSettingsRoutes(app: Express, deps: HealthAndSet
     if ("theme_preset" in body || "theme_mode" in body) {
       saveUiPrefs(dataDir, getThemeSnapshot());
     }
-    if (["library_name", "default_loan_days", "map_entrance", "room_dimensions", "volume_notation_rules", "ignored_missing_volumes", "book_display_layout", "default_wall_thickness_cm", "default_shelf_thickness_cm", "default_cabinet_height_cm"].some((k) => k in body)) {
+    if (["library_name", "default_loan_days", "map_entrance", "room_dimensions", "volume_notation_rules", "ignored_missing_volumes", "book_display_layout", "category_taxonomy", "default_wall_thickness_cm", "default_shelf_thickness_cm", "default_cabinet_height_cm"].some((k) => k in body)) {
       void getSyncService()?.pushLibraryMeta(true).catch(() => {});
     }
     res.json({ ok: true });

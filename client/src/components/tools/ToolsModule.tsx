@@ -11,6 +11,9 @@ const SmartCsvPatchPanel = lazy(() =>
 const NormalizationCenterPanel = lazy(() =>
   import("../NormalizationCenterPanel.tsx").then((m) => ({ default: m.NormalizationCenterPanel }))
 );
+const CategoryTaxonomyPanel = lazy(() =>
+  import("./CategoryTaxonomyPanel.tsx").then((m) => ({ default: m.CategoryTaxonomyPanel }))
+);
 
 interface ToolsModuleProps {
   cabinets?: CabinetRow[];
@@ -59,6 +62,7 @@ export const ToolsModule: React.FC<ToolsModuleProps> = ({
           focusNonce={smartCsvFocusNonce}
           onCatalogUpdated={onCatalogUpdated}
         />
+        <CategoryTaxonomyPanel onCatalogUpdated={onCatalogUpdated} />
         <NormalizationCenterPanel onCatalogUpdated={onCatalogUpdated} />
       </Suspense>
     </div>

@@ -16,6 +16,7 @@ import { registerCatalogAiRoutes } from "./routes/catalogAi.ts";
 import { registerLabelsAndAdminRoutes } from "./routes/labelsAndAdmin.ts";
 import { registerShelfAuditRoutes } from "./routes/shelfAudits.ts";
 import { registerNormalizationRoutes } from "./routes/normalization.ts";
+import { registerCategoryTaxonomyRoutes } from "./routes/categoryTaxonomy.ts";
 import { registerCsvPatchRoutes } from "./routes/csvPatch.ts";
 import { registerCsvPendingProposalRoutes } from "./routes/csvPendingProposals.ts";
 import { registerDataQualityRoutes } from "./routes/dataQuality.ts";
@@ -180,6 +181,7 @@ export async function startOtzarServer(options: OtzarServerOptions = {}): Promis
   registerLabelsAndAdminRoutes(app, db, DATA_DIR, stringsStore.t);
   registerShelfAuditRoutes(app, db, DATA_DIR, notifyLocalMutation);
   registerNormalizationRoutes(app, db, notifyLocalMutation);
+  registerCategoryTaxonomyRoutes(app, db, DATA_DIR, notifyLocalMutation, () => syncService);
   registerCsvPatchRoutes(app, db, DATA_DIR, notifyLocalMutation, stringsStore.t);
   registerCsvPendingProposalRoutes(app, db, DATA_DIR, notifyLocalMutation);
   registerDataQualityRoutes(app, db);

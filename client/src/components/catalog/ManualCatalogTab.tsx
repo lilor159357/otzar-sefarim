@@ -298,7 +298,14 @@ export const ManualCatalogTab: React.FC<ManualCatalogTabProps> = ({
               setCategories(next);
               setCategory(next[0] || "");
             }}
-            placeholder="הלכה / ש״ס בבלי..."
+            onAddTag={(tag) => {
+              setTagsText((prev) => {
+                const items = prev.split(/[,،]+/).map((x) => x.trim()).filter(Boolean);
+                if (items.includes(tag)) return prev;
+                return [...items, tag].join(", ");
+              });
+            }}
+            placeholder="בחר מקטגוריות תקניות..."
           />
         </div>
 

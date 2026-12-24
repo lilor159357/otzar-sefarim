@@ -1786,6 +1786,10 @@ export class OtzarFirebaseSyncService {
         setSettingVal(this.db, "book_display_layout", JSON.stringify(data.book_display_layout));
         changed = true;
       }
+      if (data.category_taxonomy && typeof data.category_taxonomy === "object" && !Array.isArray(data.category_taxonomy)) {
+        setSettingVal(this.db, "category_taxonomy", JSON.stringify(data.category_taxonomy));
+        changed = true;
+      }
       if (data.default_wall_thickness_cm != null && Number.isFinite(Number(data.default_wall_thickness_cm)) && Number(data.default_wall_thickness_cm) >= 0) {
         setSettingVal(this.db, "default_wall_thickness_cm", String(Number(data.default_wall_thickness_cm)));
         changed = true;
@@ -1837,6 +1841,11 @@ export class OtzarFirebaseSyncService {
       const rawLayout = getSettingVal(this.db, "book_display_layout", "");
       if (rawLayout) bookDisplayLayout = JSON.parse(rawLayout);
     } catch {}
+    let categoryTaxonomy: unknown = undefined;
+    try {
+      const rawTax = getSettingVal(this.db, "category_taxonomy", "");
+      if (rawTax) categoryTaxonomy = JSON.parse(rawTax);
+    } catch {}
     const defWallThickRaw = getSettingVal(this.db, "default_wall_thickness_cm", "2");
     const defShelfThickRaw = getSettingVal(this.db, "default_shelf_thickness_cm", "2");
     const defCabHeightRaw = getSettingVal(this.db, "default_cabinet_height_cm", "").trim();
@@ -1850,6 +1859,7 @@ export class OtzarFirebaseSyncService {
         volume_notation_rules: Array.isArray(volumeNotationRules) ? volumeNotationRules : [],
         ignored_missing_volumes: Array.isArray(ignoredMissingVolumes) ? ignoredMissingVolumes : [],
         ...(bookDisplayLayout && typeof bookDisplayLayout === "object" ? { book_display_layout: bookDisplayLayout } : {}),
+        ...(categoryTaxonomy && typeof categoryTaxonomy === "object" ? { category_taxonomy: categoryTaxonomy } : {}),
         default_wall_thickness_cm: Number.isFinite(Number(defWallThickRaw)) && Number(defWallThickRaw) >= 0 ? Number(defWallThickRaw) : 2,
         default_shelf_thickness_cm: Number.isFinite(Number(defShelfThickRaw)) && Number(defShelfThickRaw) >= 0 ? Number(defShelfThickRaw) : 2,
         default_cabinet_height_cm: defCabHeightRaw !== "" && Number(defCabHeightRaw) > 0 ? Number(defCabHeightRaw) : null,

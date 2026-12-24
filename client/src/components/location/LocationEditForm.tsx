@@ -394,6 +394,11 @@ export const LocationEditForm: React.FC<LocationEditFormProps> = ({
           labelAction={renderSyncBox("category")}
           values={categories}
           onChange={onCategoriesChange}
+          onAddTag={(tag) => {
+            const items = tagsText.split(/[,،]+/).map((x) => x.trim()).filter(Boolean);
+            if (items.includes(tag)) return;
+            onTagsTextChange([...items, tag].join(", "));
+          }}
           inputClassName="!bg-[var(--otzar-bg)] !border-[var(--otzar-border-muted)]"
         />
         <AutocompleteInput

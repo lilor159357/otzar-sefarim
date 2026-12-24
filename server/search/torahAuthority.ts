@@ -1,4 +1,6 @@
 import type { DbClient } from "../db/adapter.ts";
+import { categoryLookupKey } from "../../shared/torah/categoryTaxonomy.ts";
+import { getCategoryTaxonomy } from "../categories/categoryTaxonomyStore.ts";
 import { normalizeHebrewText } from "../db/schema.ts";
 import {
   hebrewGematriya,
@@ -393,6 +395,28 @@ export function getAuthoritySuggestions(
            ORDER BY c DESC 
            LIMIT 500`
         );
+
+  if (field === "category") {
+    const tax = getCategoryTaxonomy(db);
+    const countsByKey = new Map<string, number>();
+    for (const r of rows) {
+      const k = categoryLookupKey(r.val);
+      countsByKey.set(k, (countsByKey.get(k) || 0) + r.c);
+    }
+    const qNorm = categoryLookupKey(queryText || "");
+    const canonMatches = tax.categories
+      .filter((c) => !qNorm || categoryLookupKey(c.name).includes(qNorm))
+      .map((c) => ({
+        value: c.name,
+        count: countsByKey.get(categoryLookupKey(c.name)) || 0,
+      }));
+    const canonKeys = new Set(tax.categories.map((c) => categoryLookupKey(c.name)));
+    const otherMatches = rows
+      .filter((r) => !canonKeys.has(categoryLookupKey(r.val)) && (!qNorm || categoryLookupKey(r.val).includes(qNorm)))
+      .slice(0, Math.max(0, limitCount - canonMatches.length))
+      .map((r) => ({ value: r.val, count: r.c }));
+    return [...canonMatches, ...otherMatches].slice(0, limitCount);
+  }
 
   if (field === "author") {
     const qInfo = decomposeAuthorParentheses(queryText || "");
