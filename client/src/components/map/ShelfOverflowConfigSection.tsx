@@ -329,6 +329,7 @@ export const ShelfOverflowConfigSection: React.FC<ShelfOverflowConfigSectionProp
                 shelfNumber={selectedShelfNum}
                 overflow={previewOverflowCfg}
                 compact
+                showTargetBadge={false}
               />
             </div>
           )}

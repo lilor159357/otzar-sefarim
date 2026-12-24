@@ -53,6 +53,27 @@ export interface OverflowShelfGeometry {
   rightOverhangCm: number;
 }
 
+export interface OverflowWallRow {
+  shelfNumber: number;
+  isOverflowRow: boolean;
+  primaryHasShelf: boolean;
+  neighborHasShelf: boolean;
+  /** Uncovered portion of the neighbor's shelf on the overflow row (in normalized % coords). */
+  neighborRemainderRect: NormalizedRectPct | null;
+  neighborRemainderCm: number;
+  /** Which side of the overlapping shelf the neighbor remainder sits on. */
+  neighborRemainderSide: OverflowSide | null;
+}
+
+export interface OverflowWallRowLayout {
+  rows: OverflowWallRow[];
+  maxRows: number;
+  primaryHeader: string;
+  neighborHeader: string;
+  primaryEmptyFromRow: number | null;
+  neighborEmptyFromRow: number | null;
+}
+
 export interface OverflowWallColumns {
   primaryShelfNumbers: number[];
   neighborShelfNumbers: number[];
@@ -236,6 +257,142 @@ export function buildOverflowWallColumns(params: {
     neighborHeader: `ארון ${params.neighborCode}`,
     topAlignment: "start",
   };
+}
+
+/**
+ * Builds row-by-row aligned shelf data (Shelf 1 aligned with Shelf 1, ..., N with N).
+ * On the overflow row, computes the remaining uncovered portion of the neighbor's shelf
+ * directly beside the overlapping shelf so both share the exact same vertical row.
+ * Below the shorter cabinet's last shelf, reports `*EmptyFromRow` so callers can render
+ * quiet empty space without heavy dashed boxes.
+ */
+export function buildOverflowWallRows(params: {
+  primaryCode: string;
+  primaryShelvesCount?: number | null;
+  neighborCode: string;
+  neighborShelvesCount?: number | null;
+  overflowShelfNumber: number;
+  geometry: OverflowShelfGeometry;
+}): OverflowWallRowLayout {
+  const pCount = Math.max(1, Math.min(20, Math.round(Number(params.primaryShelvesCount) || 5)));
+  const nCount = Math.max(1, Math.min(20, Math.round(Number(params.neighborShelvesCount) || 5)));
+  const ovNum = Math.max(1, Math.round(Number(params.overflowShelfNumber) || 1));
+  const maxRows = Math.max(1, pCount, nCount, ovNum);
+
+  const g = params.geometry;
+  const P = g.primaryWidthCm;
+  const N = g.neighborWidthCm;
+  const W = g.shelfWidthCm;
+  const offset = g.offsetCm;
+  const side = g.overflowSide;
+
+  let nX0: number;
+  let nX1: number;
+  let sX0: number;
+  let sX1: number;
+
+  if (side === "right") {
+    nX0 = P;
+    nX1 = P + N;
+    sX0 = offset;
+    sX1 = offset + W;
+  } else {
+    nX0 = 0;
+    nX1 = N;
+    sX1 = P + N - offset;
+    sX0 = sX1 - W;
+  }
+
+  const leftRemStart = nX0;
+  const leftRemEnd = Math.min(nX1, sX0);
+  const leftRemLen = Math.max(0, leftRemEnd - leftRemStart);
+
+  const rightRemStart = Math.max(nX0, sX1);
+  const rightRemEnd = nX1;
+  const rightRemLen = Math.max(0, rightRemEnd - rightRemStart);
+
+  let remainderRect: NormalizedRectPct | null = null;
+  let remainderCm = 0;
+  let remainderSide: OverflowSide | null = null;
+
+  if (rightRemLen >= leftRemLen && rightRemLen >= 0.5) {
+    remainderCm = round1(rightRemLen);
+    remainderRect = toRectPct(rightRemStart, rightRemEnd, g.minXCm, g.totalSpanCm);
+    remainderSide = "right";
+  } else if (leftRemLen >= 0.5) {
+    remainderCm = round1(leftRemLen);
+    remainderRect = toRectPct(leftRemStart, leftRemEnd, g.minXCm, g.totalSpanCm);
+    remainderSide = "left";
+  }
+
+  const rows: OverflowWallRow[] = [];
+  for (let shelfNum = 1; shelfNum <= maxRows; shelfNum++) {
+    const isOverflowRow = shelfNum === ovNum;
+    const primaryHasShelf = shelfNum <= pCount || isOverflowRow;
+    const neighborHasShelf = shelfNum <= nCount;
+    rows.push({
+      shelfNumber: shelfNum,
+      isOverflowRow,
+      primaryHasShelf,
+      neighborHasShelf,
+      neighborRemainderRect: isOverflowRow && neighborHasShelf ? remainderRect : null,
+      neighborRemainderCm: isOverflowRow && neighborHasShelf ? remainderCm : 0,
+      neighborRemainderSide: isOverflowRow && neighborHasShelf && remainderRect ? remainderSide : null,
+    });
+  }
+
+  let primaryEmptyFromRow: number | null = null;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (!rows[i].primaryHasShelf) {
+      primaryEmptyFromRow = rows[i].shelfNumber;
+    } else {
+      break;
+    }
+  }
+
+  let neighborEmptyFromRow: number | null = null;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (!rows[i].neighborHasShelf) {
+      neighborEmptyFromRow = rows[i].shelfNumber;
+    } else {
+      break;
+    }
+  }
+
+  return {
+    rows,
+    maxRows,
+    primaryHeader: `ארון ${params.primaryCode}`,
+    neighborHeader: `ארון ${params.neighborCode}`,
+    primaryEmptyFromRow,
+    neighborEmptyFromRow,
+  };
+}
+
+/**
+ * Concise technical measurement caption displayed quietly below the diagram,
+ * e.g. `58 ס״מ · 51.3 מעל א, 6.7 מעל ב`.
+ */
+export function formatOverflowShelfCaption(
+  geom: OverflowShelfGeometry,
+  primaryCode: string,
+  neighborCode: string
+): string {
+  const segParts: string[] = [];
+  if (geom.primaryOverlapCm > 0) {
+    segParts.push(`${geom.primaryOverlapCm} מעל ${primaryCode}`);
+  }
+  if (geom.neighborOverlapCm > 0) {
+    segParts.push(`${geom.neighborOverlapCm} מעל ${neighborCode}`);
+  }
+  const overhang = round1(geom.leftOverhangCm + geom.rightOverhangCm);
+  if (overhang > 0) {
+    segParts.push(`בליטה חיצונית ${overhang}`);
+  }
+  if (segParts.length === 0) {
+    return `${geom.shelfWidthCm} ס״מ`;
+  }
+  return `${geom.shelfWidthCm} ס״מ · ${segParts.join(", ")}`;
 }
 
 export function formatOverflowShelfSummary(

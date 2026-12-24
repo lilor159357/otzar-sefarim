@@ -1,21 +1,23 @@
 import React from "react";
 import {
-  buildOverflowWallColumns,
+  buildOverflowWallRows,
   computeOverflowShelfGeometry,
-  formatOverflowShelfSummary,
+  formatOverflowShelfCaption,
   type OverflowShelfConfig,
 } from "../../../../shared/torah/overflowShelfGeometry.ts";
 
 interface OverflowShelfWallDiagramProps {
   primaryCode: string;
   primaryWidthCm?: number | null;
-  primaryShelvesCount: number;
+  primaryShelvesCount?: number | null;
   neighborCode: string;
   neighborWidthCm?: number | null;
-  neighborShelvesCount: number;
+  neighborShelvesCount?: number | null;
   shelfNumber: number;
   overflow: OverflowShelfConfig;
   compact?: boolean;
+  /** Shows "הספר נמצא כאן" inside the orange shelf card (true in location modals, false in editor preview). */
+  showTargetBadge?: boolean;
 }
 
 export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> = ({
@@ -28,6 +30,7 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
   shelfNumber,
   overflow,
   compact = false,
+  showTargetBadge = true,
 }) => {
   const geom = computeOverflowShelfGeometry({
     primaryWidthCm,
@@ -37,12 +40,13 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
     offsetFromPrimaryOuterCm: overflow.overflow_offset_cm,
   });
 
-  const cols = buildOverflowWallColumns({
+  const layout = buildOverflowWallRows({
     primaryCode,
     primaryShelvesCount,
     neighborCode,
     neighborShelvesCount,
     overflowShelfNumber: shelfNumber,
+    geometry: geom,
   });
 
   const primarySegInShelf =
@@ -63,164 +67,312 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
         }
       : null;
 
-  const shelfTitle = overflow.shelf_display_label
-    ? `מדף ${shelfNumber} (${overflow.shelf_display_label})`
-    : `מדף ${shelfNumber}`;
+  const isRightSide = overflow.overflow_side === "right";
+  const boundaryLeftPct = isRightSide ? geom.neighborRect.leftPct : geom.primaryRect.leftPct;
 
-  // Shared fixed row sizing ensures row-for-row top alignment between both cabinets
-  const rowHeightPx = compact ? 22 : 26;
-  const rowGapPx = 4;
-  const headerHeightPx = compact ? 18 : 22;
-  const columnPaddingPx = compact ? 12 : 16; // top + bottom padding + borders
-  const headerToListGapPx = 6;
-  const bodyHeightPx =
-    headerHeightPx +
-    headerToListGapPx +
-    cols.maxRows * rowHeightPx +
-    Math.max(0, cols.maxRows - 1) * rowGapPx +
-    columnPaddingPx;
+  const rowHeightPx = compact ? 34 : 40;
+  const rowGapPx = compact ? 6 : 8;
+  const rowStepPx = rowHeightPx + rowGapPx;
+  const rowsContainerHeightPx =
+    layout.maxRows * rowHeightPx + Math.max(0, layout.maxRows - 1) * rowGapPx;
+
+  const primaryLabelOnSolid =
+    primarySegInShelf != null && primarySegInShelf.widthPct >= 55;
+  const neighborLabelOnSoft =
+    !primaryLabelOnSolid && neighborSegInShelf != null && neighborSegInShelf.widthPct >= 55;
+
+  const targetText = compact ? "כאן" : "הספר נמצא כאן";
+  const primarySegTotalWidthPct = geom.shelfPrimarySegRect?.widthPct ?? 0;
+  const isNarrowPrimarySeg = !compact && primarySegTotalWidthPct > 0 && primarySegTotalWidthPct < 38;
+
+  const shelfTooltip = [
+    overflow.shelf_display_label
+      ? `מדף ${shelfNumber} (${overflow.shelf_display_label})`
+      : `מדף ${shelfNumber}`,
+    formatOverflowShelfCaption(geom, primaryCode, neighborCode),
+  ].join(" · ");
+
+  const captionLine = [
+    overflow.shelf_display_label || null,
+    formatOverflowShelfCaption(geom, primaryCode, neighborCode),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const renderShelfInnerText = (toneClass: string) => (
+    <div
+      dir="rtl"
+      className={`h-full w-full flex items-center justify-between gap-1.5 tabular-nums ${
+        compact ? "px-2" : isNarrowPrimarySeg ? "px-2.5" : "px-3.5"
+      } ${toneClass}`}
+    >
+      <span
+        className={`${
+          compact ? "text-[11px]" : isNarrowPrimarySeg ? "text-xs" : "text-sm"
+        } font-bold shrink-0 whitespace-nowrap`}
+      >
+        מדף {shelfNumber}
+      </span>
+      {showTargetBadge && (
+        <span
+          className={`${
+            compact ? "text-[10px]" : isNarrowPrimarySeg ? "text-[11px]" : "text-xs"
+          } font-medium opacity-95 truncate`}
+        >
+          {targetText}
+        </span>
+      )}
+    </div>
+  );
 
   return (
     <div
-      className={`rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] ${
-        compact ? "p-2.5 space-y-2" : "p-3.5 space-y-3"
+      className={`rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] flex flex-col justify-center ${
+        compact ? "p-2.5 gap-2" : "flex-1 p-3.5 gap-3"
       }`}
     >
-      {/* Top summary line with generous wrapping */}
-      <div
-        className={`${
-          compact ? "text-[10px]" : "text-[11px]"
-        } font-medium text-[var(--otzar-text-muted)] text-center leading-relaxed tabular-nums px-1`}
-      >
-        {formatOverflowShelfSummary(geom, primaryCode, neighborCode)}
-      </div>
-
       {/* Physical left-to-right frontal wall coordinate frame */}
-      <div dir="ltr" className="relative w-full space-y-1.5">
-        {/* Clean unclipped label above the proportional overlapping shelf bar */}
-        <div dir="rtl" className="flex items-center justify-center px-1">
-          <span
-            className={`inline-flex items-center gap-1 rounded-md bg-[var(--otzar-accent)] text-white font-bold shadow-xs whitespace-nowrap tabular-nums ${
-              compact ? "px-2 py-0.5 text-[10px]" : "px-2.5 py-0.5 text-[11px]"
-            }`}
-          >
-            {shelfTitle} · {geom.shelfWidthCm} ס״מ
-          </span>
-        </div>
-
-        {/* Proportional Top Overlapping Shelf Bar (rendered ONCE) */}
+      <div dir="ltr" className={`relative w-full ${compact ? "space-y-1.5" : "space-y-2"}`}>
+        {/* Subtle Cabinet Headers Row (no enclosing column borders) */}
         <div className={`relative w-full ${compact ? "h-4" : "h-5"}`}>
           <div
-            className="absolute inset-y-0 rounded-md border-2 border-[var(--otzar-accent-hover)] overflow-hidden bg-amber-100/70 dark:bg-amber-950/40"
-            style={{
-              left: `${geom.shelfRect.leftPct}%`,
-              width: `${geom.shelfRect.widthPct}%`,
-            }}
-            title={`${shelfTitle} · ${geom.shelfWidthCm} ס״מ`}
-          >
-            {primarySegInShelf && (
-              <div
-                className="absolute inset-y-0 bg-[var(--otzar-accent)]"
-                style={{
-                  left: `${primarySegInShelf.leftPct}%`,
-                  width: `${primarySegInShelf.widthPct}%`,
-                }}
-              />
-            )}
-            {neighborSegInShelf && (
-              <div
-                className="absolute inset-y-0 bg-orange-200/85 dark:bg-orange-400/35 border-l border-dashed border-orange-600"
-                style={{
-                  left: `${neighborSegInShelf.leftPct}%`,
-                  width: `${neighborSegInShelf.widthPct}%`,
-                }}
-              />
-            )}
-          </div>
-        </div>
-
-        {/* Two Cabinets Below at Proportional Real Widths, Top-Aligned (items-start) */}
-        <div className="relative w-full" style={{ height: `${bodyHeightPx}px` }}>
-          {/* Primary Cabinet Column (overflow shelf excluded from body) */}
-          <div
             dir="rtl"
-            className="absolute top-0 bottom-0 rounded-lg border-2 border-[var(--otzar-accent)]/80 bg-[var(--otzar-bg)] p-1.5 flex flex-col justify-start"
+            className="absolute inset-y-0 flex items-center justify-center"
             style={{
               left: `${geom.primaryRect.leftPct}%`,
               width: `${geom.primaryRect.widthPct}%`,
+              paddingLeft: isRightSide ? "0px" : "4px",
+              paddingRight: isRightSide ? "4px" : "0px",
             }}
           >
-            <div
+            <span
               className={`${
-                compact ? "text-[10px]" : "text-[11px]"
-              } font-bold text-[var(--otzar-accent)] text-center truncate shrink-0`}
-              style={{ height: `${headerHeightPx}px`, lineHeight: `${headerHeightPx}px` }}
+                compact ? "text-[11px]" : "text-xs"
+              } font-bold text-[var(--otzar-text)] truncate`}
             >
-              {cols.primaryHeader}
-            </div>
-            <div
-              className="flex-1 flex flex-col justify-start min-h-0"
-              style={{ marginTop: `${headerToListGapPx}px`, gap: `${rowGapPx}px` }}
-            >
-              {cols.primaryShelfNumbers.map((n) => (
-                <div
-                  key={n}
-                  className={`shrink-0 rounded border px-1.5 flex items-center justify-center ${
-                    compact ? "text-[9px]" : "text-[10px]"
-                  } bg-[var(--otzar-surface-alt)] border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)] tabular-nums`}
-                  style={{ height: `${rowHeightPx}px` }}
-                >
-                  מדף {n}
-                </div>
-              ))}
-              {cols.primaryHasEmptySpace && (
-                <div className="flex-1 min-h-[16px] rounded border border-dashed border-[var(--otzar-border-muted)]/70 bg-[var(--otzar-surface-alt)]/35 flex items-center justify-center text-[10px] text-[var(--otzar-text-muted)]/70 px-1 text-center">
-                  {cols.primaryShelfNumbers.length === 0 ? "ללא מדפים נוספים" : "ללא מדפים"}
-                </div>
-              )}
-            </div>
+              {layout.primaryHeader}
+            </span>
           </div>
-
-          {/* Neighbor Cabinet Column (gently dimmed, top-aligned) */}
           <div
             dir="rtl"
-            className="absolute top-0 bottom-0 rounded-lg border border-dashed border-[var(--otzar-text-muted)] bg-[var(--otzar-bg)]/75 opacity-80 p-1.5 flex flex-col justify-start"
+            className="absolute inset-y-0 flex items-center justify-center"
             style={{
               left: `${geom.neighborRect.leftPct}%`,
               width: `${geom.neighborRect.widthPct}%`,
+              paddingLeft: isRightSide ? "4px" : "0px",
+              paddingRight: isRightSide ? "0px" : "4px",
             }}
           >
-            <div
+            <span
               className={`${
-                compact ? "text-[10px]" : "text-[11px]"
-              } font-semibold text-[var(--otzar-text-muted)] text-center truncate shrink-0`}
-              style={{ height: `${headerHeightPx}px`, lineHeight: `${headerHeightPx}px` }}
+                compact ? "text-[11px]" : "text-xs"
+              } font-medium text-[var(--otzar-text-muted)] truncate`}
             >
-              {cols.neighborHeader}
-            </div>
-            <div
-              className="flex-1 flex flex-col justify-start min-h-0"
-              style={{ marginTop: `${headerToListGapPx}px`, gap: `${rowGapPx}px` }}
-            >
-              {cols.neighborShelfNumbers.map((n) => (
-                <div
-                  key={n}
-                  className={`shrink-0 rounded border px-1.5 flex items-center justify-center ${
-                    compact ? "text-[9px]" : "text-[10px]"
-                  } border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] text-[var(--otzar-text-muted)] tabular-nums`}
-                  style={{ height: `${rowHeightPx}px` }}
-                >
-                  מדף {n}
-                </div>
-              ))}
-              {cols.neighborHasEmptySpace && (
-                <div className="flex-1 min-h-[16px] rounded border border-dashed border-[var(--otzar-border-muted)]/70 bg-[var(--otzar-surface-alt)]/35 flex items-center justify-center text-[10px] text-[var(--otzar-text-muted)]/70 px-1 text-center">
-                  ללא מדפים
-                </div>
-              )}
-            </div>
+              {layout.neighborHeader}
+            </span>
           </div>
         </div>
+
+        {/* Row-by-row aligned shelves (Shelf 1 aligned with Shelf 1, ..., N with N) */}
+        <div className="relative w-full" style={{ height: `${rowsContainerHeightPx}px` }}>
+          {/* Quiet hairline marking the cabinet boundary behind the shelves */}
+          <div
+            aria-hidden="true"
+            className="absolute top-0 bottom-0 w-px bg-[var(--otzar-border-muted)]/75 pointer-events-none"
+            style={{ left: `${boundaryLeftPct}%` }}
+          />
+
+          {/* Quiet empty space below the shorter cabinet (no heavy dashed borders) */}
+          {layout.primaryEmptyFromRow != null && (
+            <div
+              aria-hidden="true"
+              className="absolute pointer-events-none"
+              style={{
+                left: `${geom.primaryRect.leftPct}%`,
+                width: `${geom.primaryRect.widthPct}%`,
+                top: `${(layout.primaryEmptyFromRow - 1) * rowStepPx}px`,
+                bottom: 0,
+                paddingLeft: isRightSide ? "0px" : "4px",
+                paddingRight: isRightSide ? "4px" : "0px",
+              }}
+            >
+              <div
+                dir="rtl"
+                className="h-full w-full rounded-xl bg-[var(--otzar-border-muted)]/20 dark:bg-slate-800/35 flex items-center justify-center text-[10px] text-[var(--otzar-text-muted)]/55 px-1 text-center"
+              >
+                ללא מדפים
+              </div>
+            </div>
+          )}
+
+          {layout.neighborEmptyFromRow != null && (
+            <div
+              aria-hidden="true"
+              className="absolute pointer-events-none"
+              style={{
+                left: `${geom.neighborRect.leftPct}%`,
+                width: `${geom.neighborRect.widthPct}%`,
+                top: `${(layout.neighborEmptyFromRow - 1) * rowStepPx}px`,
+                bottom: 0,
+                paddingLeft: isRightSide ? "4px" : "0px",
+                paddingRight: isRightSide ? "0px" : "4px",
+              }}
+            >
+              <div
+                dir="rtl"
+                className="h-full w-full rounded-xl bg-[var(--otzar-border-muted)]/20 dark:bg-slate-800/35 flex items-center justify-center text-[10px] text-[var(--otzar-text-muted)]/55 px-1 text-center"
+              >
+                ללא מדפים
+              </div>
+            </div>
+          )}
+
+          {/* Individual aligned rows */}
+          {layout.rows.map((row, idx) => {
+            const topPx = idx * rowStepPx;
+
+            if (row.isOverflowRow) {
+              return (
+                <React.Fragment key={`row-${row.shelfNumber}`}>
+                  {/* Overlapping shelf card rendered ONCE at true shelfRect width & position */}
+                  <div
+                    className="absolute z-10"
+                    style={{
+                      left: `${geom.shelfRect.leftPct}%`,
+                      width: `${geom.shelfRect.widthPct}%`,
+                      top: `${topPx}px`,
+                      height: `${rowHeightPx}px`,
+                    }}
+                  >
+                    <div
+                      className="h-full w-full relative rounded-xl border border-[var(--otzar-accent-hover)] overflow-hidden bg-orange-100/80 dark:bg-orange-400/25 shadow-xs"
+                      title={shelfTooltip}
+                    >
+                      {primarySegInShelf && (
+                        <div
+                          className="absolute inset-y-0 bg-[var(--otzar-accent)]"
+                          style={{
+                            left: `${primarySegInShelf.leftPct}%`,
+                            width: `${primarySegInShelf.widthPct}%`,
+                          }}
+                        >
+                          {primaryLabelOnSolid && renderShelfInnerText("text-white")}
+                        </div>
+                      )}
+                      {neighborSegInShelf && (
+                        <div
+                          className={`absolute inset-y-0 bg-orange-200/80 dark:bg-orange-400/35 ${
+                            isRightSide
+                              ? "border-l border-[var(--otzar-accent-hover)]/35"
+                              : "border-r border-[var(--otzar-accent-hover)]/35"
+                          }`}
+                          style={{
+                            left: `${neighborSegInShelf.leftPct}%`,
+                            width: `${neighborSegInShelf.widthPct}%`,
+                          }}
+                        >
+                          {neighborLabelOnSoft &&
+                            renderShelfInnerText("text-orange-950 dark:text-orange-50")}
+                        </div>
+                      )}
+                      {!primaryLabelOnSolid && !neighborLabelOnSoft && (
+                        <div className="absolute inset-0">
+                          {renderShelfInnerText("text-orange-950 dark:text-orange-50")}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Remaining uncovered segment of neighbor's shelf on the SAME row */}
+                  {row.neighborHasShelf &&
+                    row.neighborRemainderRect &&
+                    row.neighborRemainderCm > 0 && (
+                      <div
+                        className="absolute"
+                        style={{
+                          left: `${row.neighborRemainderRect.leftPct}%`,
+                          width: `${row.neighborRemainderRect.widthPct}%`,
+                          top: `${topPx}px`,
+                          height: `${rowHeightPx}px`,
+                          paddingLeft: row.neighborRemainderSide === "right" ? "6px" : "0px",
+                          paddingRight: row.neighborRemainderSide === "left" ? "6px" : "0px",
+                        }}
+                      >
+                        <div
+                          dir="rtl"
+                          className={`h-full w-full rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]/80 text-[var(--otzar-text-muted)]/85 flex items-center justify-center tabular-nums ${
+                            compact ? "px-1.5 text-[11px]" : "px-3 text-sm"
+                          }`}
+                          title={`מדף ${row.shelfNumber} בארון ${neighborCode} (${row.neighborRemainderCm} ס״מ פנויים)`}
+                        >
+                          <span className="truncate">מדף {row.shelfNumber}</span>
+                        </div>
+                      </div>
+                    )}
+                </React.Fragment>
+              );
+            }
+
+            return (
+              <React.Fragment key={`row-${row.shelfNumber}`}>
+                {row.primaryHasShelf && (
+                  <div
+                    className="absolute"
+                    style={{
+                      left: `${geom.primaryRect.leftPct}%`,
+                      width: `${geom.primaryRect.widthPct}%`,
+                      top: `${topPx}px`,
+                      height: `${rowHeightPx}px`,
+                      paddingLeft: isRightSide ? "0px" : "4px",
+                      paddingRight: isRightSide ? "4px" : "0px",
+                    }}
+                  >
+                    <div
+                      dir="rtl"
+                      className={`h-full w-full rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text-muted)] flex items-center justify-between tabular-nums ${
+                        compact ? "px-2 text-[11px]" : "px-3.5 text-sm"
+                      }`}
+                    >
+                      <span className="truncate">מדף {row.shelfNumber}</span>
+                    </div>
+                  </div>
+                )}
+
+                {row.neighborHasShelf && (
+                  <div
+                    className="absolute"
+                    style={{
+                      left: `${geom.neighborRect.leftPct}%`,
+                      width: `${geom.neighborRect.widthPct}%`,
+                      top: `${topPx}px`,
+                      height: `${rowHeightPx}px`,
+                      paddingLeft: isRightSide ? "4px" : "0px",
+                      paddingRight: isRightSide ? "0px" : "4px",
+                    }}
+                  >
+                    <div
+                      dir="rtl"
+                      className={`h-full w-full rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]/75 text-[var(--otzar-text-muted)]/80 flex items-center justify-between tabular-nums ${
+                        compact ? "px-2 text-[11px]" : "px-3.5 text-sm"
+                      }`}
+                    >
+                      <span className="truncate">מדף {row.shelfNumber}</span>
+                    </div>
+                  </div>
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Calm subtle technical measurement caption below the diagram */}
+      <div
+        className={`${
+          compact ? "text-[10px]" : "text-[11px]"
+        } text-[var(--otzar-text-muted)] text-center leading-relaxed tabular-nums px-1`}
+      >
+        {captionLine}
       </div>
     </div>
   );

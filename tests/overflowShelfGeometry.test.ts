@@ -3,9 +3,11 @@ import test from "node:test";
 import { openDatabase } from "../server/db/adapter.ts";
 import {
   buildOverflowWallColumns,
+  buildOverflowWallRows,
   computeOverflowShelfGeometry,
   DEFAULT_OVERFLOW_CABINET_WIDTH_CM,
   formatOverflowLocationHeader,
+  formatOverflowShelfCaption,
   formatOverflowShelfSummary,
   normalizeOverflowConfig,
 } from "../shared/torah/overflowShelfGeometry.ts";
@@ -221,4 +223,116 @@ test("buildOverflowWallColumns orders shelves ascending 1->N, avoids duplicating
   assert.deepEqual(single.primaryShelfNumbers, []);
   assert.deepEqual(single.neighborShelfNumbers, [1, 2, 3]);
   assert.equal(single.primaryHasEmptySpace, true);
+});
+
+test("buildOverflowWallRows aligns shelves row-by-row and computes neighbor shelf 1 remainder", () => {
+  // Right-side overhang: 80cm primary, 80cm neighbor, 58cm shelf (51.3 over primary, 6.7 over neighbor)
+  const gRight = computeOverflowShelfGeometry({
+    primaryWidthCm: 80,
+    neighborWidthCm: 80,
+    overflowSide: "right",
+    shelfWidthCm: 58,
+    offsetFromPrimaryOuterCm: 28.7,
+  });
+  assert.equal(gRight.primaryOverlapCm, 51.3);
+  assert.equal(gRight.neighborOverlapCm, 6.7);
+  assert.equal(
+    formatOverflowShelfCaption(gRight, "א", "ב"),
+    "58 ס״מ · 51.3 מעל א, 6.7 מעל ב"
+  );
+
+  const rightRows = buildOverflowWallRows({
+    primaryCode: "א",
+    primaryShelvesCount: 5,
+    neighborCode: "ב",
+    neighborShelvesCount: 8,
+    overflowShelfNumber: 1,
+    geometry: gRight,
+  });
+  assert.equal(rightRows.maxRows, 8);
+  assert.equal(rightRows.rows.length, 8);
+  assert.equal(rightRows.primaryHeader, "ארון א");
+  assert.equal(rightRows.neighborHeader, "ארון ב");
+  assert.equal(rightRows.primaryEmptyFromRow, 6);
+  assert.equal(rightRows.neighborEmptyFromRow, null);
+
+  // Row 1 aligns overflow shelf 1 with remaining 73.3cm of neighbor's shelf 1
+  const r1 = rightRows.rows[0];
+  assert.equal(r1.shelfNumber, 1);
+  assert.equal(r1.isOverflowRow, true);
+  assert.equal(r1.primaryHasShelf, true);
+  assert.equal(r1.neighborHasShelf, true);
+  assert.equal(r1.neighborRemainderCm, 73.3);
+  assert.equal(r1.neighborRemainderSide, "right");
+  assert.ok(r1.neighborRemainderRect);
+  assert.ok(Math.abs(r1.neighborRemainderRect.leftPct - (86.7 / 160) * 100) < 0.05);
+  assert.ok(Math.abs(r1.neighborRemainderRect.widthPct - (73.3 / 160) * 100) < 0.05);
+
+  // Rows 2..5 align 2..5 across from 2..5; rows 6..8 only exist on neighbor
+  assert.equal(rightRows.rows[1].shelfNumber, 2);
+  assert.equal(rightRows.rows[1].isOverflowRow, false);
+  assert.equal(rightRows.rows[1].primaryHasShelf, true);
+  assert.equal(rightRows.rows[1].neighborHasShelf, true);
+  assert.equal(rightRows.rows[4].primaryHasShelf, true);
+  assert.equal(rightRows.rows[5].primaryHasShelf, false);
+  assert.equal(rightRows.rows[5].neighborHasShelf, true);
+
+  // Left-side overhang mirrors cleanly
+  const gLeft = computeOverflowShelfGeometry({
+    primaryWidthCm: 80,
+    neighborWidthCm: 80,
+    overflowSide: "left",
+    shelfWidthCm: 58,
+    offsetFromPrimaryOuterCm: 28.7,
+  });
+  const leftRows = buildOverflowWallRows({
+    primaryCode: "א",
+    primaryShelvesCount: 8,
+    neighborCode: "ב",
+    neighborShelvesCount: 4,
+    overflowShelfNumber: 1,
+    geometry: gLeft,
+  });
+  assert.equal(leftRows.rows[0].neighborRemainderCm, 73.3);
+  assert.equal(leftRows.rows[0].neighborRemainderSide, "left");
+  assert.ok(leftRows.rows[0].neighborRemainderRect);
+  assert.equal(leftRows.rows[0].neighborRemainderRect.leftPct, 0);
+  assert.equal(leftRows.primaryEmptyFromRow, null);
+  assert.equal(leftRows.neighborEmptyFromRow, 5);
+
+  // Full coverage of neighbor shelf leaves no remainder card
+  const gFull = computeOverflowShelfGeometry({
+    primaryWidthCm: 100,
+    neighborWidthCm: 60,
+    overflowSide: "right",
+    shelfWidthCm: 160,
+    offsetFromPrimaryOuterCm: 0,
+  });
+  const fullRows = buildOverflowWallRows({
+    primaryCode: "א",
+    primaryShelvesCount: 5,
+    neighborCode: "ב",
+    neighborShelvesCount: 5,
+    overflowShelfNumber: 1,
+    geometry: gFull,
+  });
+  assert.equal(fullRows.rows[0].neighborRemainderRect, null);
+  assert.equal(fullRows.rows[0].neighborRemainderCm, 0);
+
+  // Top-addition shelf (row 6 above 5/5 cabinets) has no neighbor shelf on row 6
+  const topRows = buildOverflowWallRows({
+    primaryCode: "א",
+    primaryShelvesCount: 5,
+    neighborCode: "ב",
+    neighborShelvesCount: 5,
+    overflowShelfNumber: 6,
+    geometry: gRight,
+  });
+  assert.equal(topRows.maxRows, 6);
+  assert.equal(topRows.rows[5].isOverflowRow, true);
+  assert.equal(topRows.rows[5].primaryHasShelf, true);
+  assert.equal(topRows.rows[5].neighborHasShelf, false);
+  assert.equal(topRows.rows[5].neighborRemainderRect, null);
+  assert.equal(topRows.neighborEmptyFromRow, 6);
+  assert.equal(topRows.primaryEmptyFromRow, null);
 });

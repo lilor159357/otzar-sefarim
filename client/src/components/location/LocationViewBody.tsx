@@ -154,7 +154,7 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
           <div className="flex items-center gap-1.5 text-sm font-semibold">
             <Layers className="w-4 h-4 text-[var(--otzar-accent)]" />
             {hasOverflowView && cabinet && neighborCabinet
-              ? `תרשים מדף חופף (ארון ${cabinet.code} / ${neighborCabinet.code})`
+              ? `תרשים מדפים בארון ${cabinet.code} (גולש מעל ${neighborCabinet.code})`
               : `תרשים מדפים בארון ${cabinet?.code || "—"} (מלמעלה למטה)`}
           </div>
           {hasOverflowView && cabinet && neighborCabinet && overflowCfg && book.shelf_number != null ? (
