@@ -454,14 +454,21 @@ export const LabelsModule: React.FC<LabelsModuleProps> = ({ books, cabinets = []
                     ))}
                   </select>
                   <select
-                    value={filterShelf}
+                    value={filterCabinet === "all" || filterCabinet === "__unassigned__" ? "all" : filterShelf}
+                    disabled={filterCabinet === "all" || filterCabinet === "__unassigned__" || shelfOptions.length === 0}
                     onChange={(e) => setFilterShelf(e.target.value)}
-                    className="px-2 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]"
+                    className="px-2 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    <option value="all">כל המדפים</option>
-                    {shelfOptions.map((n) => (
-                      <option key={n} value={String(n)}>מדף {n}</option>
-                    ))}
+                    <option value="all">
+                      {filterCabinet === "all" || filterCabinet === "__unassigned__"
+                        ? "בחר ארון קודם"
+                        : "כל המדפים"}
+                    </option>
+                    {filterCabinet !== "all" &&
+                      filterCabinet !== "__unassigned__" &&
+                      shelfOptions.map((n) => (
+                        <option key={n} value={String(n)}>מדף {n}</option>
+                      ))}
                   </select>
                   <select
                     value={filterSet}

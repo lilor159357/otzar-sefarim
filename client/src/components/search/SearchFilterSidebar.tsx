@@ -153,21 +153,22 @@ export const SearchFilterSidebar: React.FC<SearchFilterSidebarProps> = ({
         <div className="relative">
           <select
             aria-label="בחירת מדף"
-            value={shelfFilter}
-            disabled={cabinetFilter === "unassigned" || facets.shelfOptions.length === 0}
+            value={activeCabinet ? shelfFilter : "all"}
+            disabled={!activeCabinet || facets.shelfOptions.length === 0}
             onChange={(e) => onShelfFilterChange(e.target.value)}
             className="w-full appearance-none pr-2.5 pl-7 py-1.5 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-right tabular-nums cursor-pointer focus:outline-none focus:border-[var(--otzar-accent)] disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <option value="all">
               {activeCabinet
                 ? t("search.filterAllShelves", { code: activeCabinet.code })
-                : t("search.filterAllShelvesGeneric")}
+                : "בחר ארון קודם"}
             </option>
-            {facets.shelfOptions.map((sh) => (
-              <option key={sh.value} value={sh.value}>
-                {sh.label} ({sh.count})
-              </option>
-            ))}
+            {activeCabinet &&
+              facets.shelfOptions.map((sh) => (
+                <option key={sh.value} value={sh.value}>
+                  {sh.label} ({sh.count})
+                </option>
+              ))}
           </select>
           <ChevronDown className="w-3.5 h-3.5 text-[var(--otzar-text-muted)] pointer-events-none absolute left-2 top-1/2 -translate-y-1/2" />
         </div>

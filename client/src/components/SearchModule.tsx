@@ -133,6 +133,12 @@ export const SearchModule: React.FC<SearchModuleProps> = ({
   const [shelfFilter, setShelfFilter] = useState<string>("all");
 
   useEffect(() => {
+    if ((cabinetFilter === "all" || cabinetFilter === "unassigned") && shelfFilter !== "all") {
+      setShelfFilter("all");
+    }
+  }, [cabinetFilter, shelfFilter]);
+
+  useEffect(() => {
     if (
       cabinetFilter !== "all" &&
       cabinetFilter !== "unassigned" &&
