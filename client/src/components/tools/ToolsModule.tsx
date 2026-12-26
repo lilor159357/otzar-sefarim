@@ -19,6 +19,7 @@ interface ToolsModuleProps {
   cabinets?: CabinetRow[];
   smartCsvFilteredBarcodes: string[] | null;
   smartCsvFocusNonce: number;
+  catalogBookRevision?: number;
   onOpenBookByBarcode: (barcode: string, edit?: boolean) => void;
   onCatalogUpdated: () => Promise<void>;
   onOpenLabelsForShelf?: (cabinetCode?: string, shelfNumber?: number) => void;
@@ -28,6 +29,7 @@ export const ToolsModule: React.FC<ToolsModuleProps> = ({
   cabinets = [],
   smartCsvFilteredBarcodes,
   smartCsvFocusNonce,
+  catalogBookRevision = 0,
   onOpenBookByBarcode,
   onCatalogUpdated,
   onOpenLabelsForShelf,
@@ -62,7 +64,11 @@ export const ToolsModule: React.FC<ToolsModuleProps> = ({
           focusNonce={smartCsvFocusNonce}
           onCatalogUpdated={onCatalogUpdated}
         />
-        <CategoryTaxonomyPanel onCatalogUpdated={onCatalogUpdated} />
+        <CategoryTaxonomyPanel
+          onCatalogUpdated={onCatalogUpdated}
+          onOpenBookByBarcode={onOpenBookByBarcode}
+          catalogBookRevision={catalogBookRevision}
+        />
         <NormalizationCenterPanel onCatalogUpdated={onCatalogUpdated} />
       </Suspense>
     </div>

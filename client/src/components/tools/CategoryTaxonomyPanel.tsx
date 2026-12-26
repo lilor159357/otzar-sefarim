@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
+  Eye,
   GitMerge,
   Loader2,
   Pencil,
@@ -29,11 +30,16 @@ import {
 
 interface CategoryTaxonomyPanelProps {
   onCatalogUpdated: () => Promise<void>;
+  onOpenBookByBarcode?: (barcode: string, edit?: boolean) => void;
+  catalogBookRevision?: number;
 }
 
 interface CleanupDiffRow {
   barcode: string;
   title: string;
+  author?: string;
+  setName?: string;
+  subSeries?: string;
   beforeCategory: string;
   beforeCategories: string[];
   afterCategory: string;
@@ -80,6 +86,8 @@ type PanelTab = "editor" | "cleanup" | "legacy";
 
 export const CategoryTaxonomyPanel: React.FC<CategoryTaxonomyPanelProps> = ({
   onCatalogUpdated,
+  onOpenBookByBarcode,
+  catalogBookRevision = 0,
 }) => {
   const { taxonomy: serverTaxonomy, counts, refresh } = useCategoryTaxonomy();
   const [activeTab, setActiveTab] = useState<PanelTab>("editor");
@@ -118,6 +126,7 @@ export const CategoryTaxonomyPanel: React.FC<CategoryTaxonomyPanelProps> = ({
   const [barcodeOverrides, setBarcodeOverrides] = useState<
     Record<string, { categories: string[]; extraTags?: string[] }>
   >({});
+  const lastCatalogRevisionRef = useRef(catalogBookRevision);
 
   // Legacy emuna/musar state
   const [legacyMode, setLegacyMode] = useState<"auto" | "emuna" | "musar" | "both">("auto");
@@ -359,6 +368,26 @@ export const CategoryTaxonomyPanel: React.FC<CategoryTaxonomyPanelProps> = ({
     }
   };
 
+  const refreshCleanupPreviewSilently = useCallback(async () => {
+    try {
+      const res = await fetch("/api/categories/cleanup/preview");
+      if (!res.ok) return;
+      const data = await res.json();
+      setCleanupPreview(data);
+      void refresh();
+    } catch {
+      // Keep current preview intact on transient refresh error
+    }
+  }, [refresh]);
+
+  useEffect(() => {
+    if (catalogBookRevision === lastCatalogRevisionRef.current) return;
+    lastCatalogRevisionRef.current = catalogBookRevision;
+    if (cleanupPreview) {
+      void refreshCleanupPreviewSilently();
+    }
+  }, [catalogBookRevision, cleanupPreview, refreshCleanupPreviewSilently]);
+
   const handleApplyCleanup = async () => {
     clearFeedback();
     setBusy(true);
@@ -434,6 +463,9 @@ export const CategoryTaxonomyPanel: React.FC<CategoryTaxonomyPanelProps> = ({
       (r) =>
         r.title.toLowerCase().includes(q) ||
         r.barcode.toLowerCase().includes(q) ||
+        (r.author || "").toLowerCase().includes(q) ||
+        (r.setName || "").toLowerCase().includes(q) ||
+        (r.subSeries || "").toLowerCase().includes(q) ||
         r.beforeCategories.some((c) => c.toLowerCase().includes(q)) ||
         r.afterCategories.some((c) => c.toLowerCase().includes(q))
     );
@@ -961,10 +993,62 @@ export const CategoryTaxonomyPanel: React.FC<CategoryTaxonomyPanelProps> = ({
                       return (
                         <tr key={row.barcode} className="align-top">
                           <td className="p-2">
-                            <div className="font-semibold">{row.title}</div>
-                            <div className="text-[10px] text-[var(--otzar-text-muted)] tabular-nums">
-                              {row.barcode}
-                            </div>
+                            {(() => {
+                              const setSub = [row.setName, row.subSeries]
+                                .map((v) => String(v || "").trim())
+                                .filter(Boolean)
+                                .filter((v, idx, arr) => arr.indexOf(v) === idx)
+                                .join(" / ");
+                              const metaLine = [String(row.author || "").trim(), setSub]
+                                .filter(Boolean)
+                                .join(" · ");
+                              return (
+                                <div className="space-y-0.5">
+                                  {onOpenBookByBarcode ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenBookByBarcode(row.barcode, false)}
+                                      title="פתח פרטי ספר"
+                                      className="font-semibold text-right text-[var(--otzar-text)] hover:text-[var(--otzar-accent)] hover:underline cursor-pointer transition-colors"
+                                    >
+                                      {row.title}
+                                    </button>
+                                  ) : (
+                                    <div className="font-semibold">{row.title}</div>
+                                  )}
+                                  {metaLine && (
+                                    <div className="text-[10px] text-[var(--otzar-text-muted)] leading-snug">
+                                      {metaLine}
+                                    </div>
+                                  )}
+                                  <div className="flex items-center gap-2 text-[10px] text-[var(--otzar-text-muted)]">
+                                    {onOpenBookByBarcode ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenBookByBarcode(row.barcode, false)}
+                                        title="פתח פרטי ספר"
+                                        className="tabular-nums hover:text-[var(--otzar-accent)] hover:underline cursor-pointer"
+                                      >
+                                        {row.barcode}
+                                      </button>
+                                    ) : (
+                                      <span className="tabular-nums">{row.barcode}</span>
+                                    )}
+                                    {onOpenBookByBarcode && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenBookByBarcode(row.barcode, false)}
+                                        title="פתח פרטי ספר"
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] text-[var(--otzar-text)] hover:border-[var(--otzar-accent)] hover:text-[var(--otzar-accent)] cursor-pointer transition-colors"
+                                      >
+                                        <Eye className="w-3 h-3" />
+                                        <span>פתח</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="p-2 text-[var(--otzar-text-muted)]">
                             {row.beforeCategories.join(" / ") || row.beforeCategory || "—"}

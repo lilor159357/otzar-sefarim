@@ -31,6 +31,8 @@ interface ActiveBookRow {
   titles_json: string | null;
   author: string | null;
   authors_json: string | null;
+  set_name?: string | null;
+  sub_series?: string | null;
   publisher: string | null;
   category: string | null;
   categories_json: string | null;
@@ -43,6 +45,9 @@ interface ActiveBookRow {
 export interface CategoryCleanupBookDiff {
   barcode: string;
   title: string;
+  author: string;
+  setName: string;
+  subSeries: string;
   beforeCategory: string;
   beforeCategories: string[];
   afterCategory: string;
@@ -215,7 +220,7 @@ export function buildCategoryCleanupPlan(
 ): CategoryCleanupPreview {
   const config = configOverride ? sanitizeCategoryTaxonomy(configOverride) : getCategoryTaxonomy(db);
   const books = db.all<ActiveBookRow>(
-    `SELECT barcode, title, titles_json, author, authors_json, publisher, category, categories_json, volume, tags, notes, sync_id
+    `SELECT barcode, title, titles_json, author, authors_json, set_name, sub_series, publisher, category, categories_json, volume, tags, notes, sync_id
      FROM books
      WHERE deleted_at IS NULL OR deleted_at = ''
      ORDER BY title ASC, barcode ASC`
@@ -241,9 +246,17 @@ export function buildCategoryCleanupPlan(
       config
     );
 
+    const authorDisplay =
+      resolveBookAuthors({
+        author: bk.author || "",
+        authors_json: bk.authors_json || "[]",
+      }).join(", ") || String(bk.author || "").trim();
     const diff: CategoryCleanupBookDiff = {
       barcode: bk.barcode,
       title: String(bk.title || ""),
+      author: authorDisplay,
+      setName: String(bk.set_name || "").trim(),
+      subSeries: String(bk.sub_series || "").trim(),
       beforeCategory: res.beforeCategory,
       beforeCategories: res.beforeCategories,
       afterCategory: res.primaryCategory,

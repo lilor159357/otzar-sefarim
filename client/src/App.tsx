@@ -128,6 +128,7 @@ export default function App() {
   const [recentUpdate, setRecentUpdate] = useState<RecentUpdateInfo | null>(null);
   const [smartCsvFilteredBarcodes, setSmartCsvFilteredBarcodes] = useState<string[] | null>(null);
   const [smartCsvFocusNonce, setSmartCsvFocusNonce] = useState(0);
+  const [catalogBookRevision, setCatalogBookRevision] = useState(0);
   const loadAllReqIdRef = React.useRef(0);
   const loadAllAbortRef = React.useRef<AbortController | null>(null);
   const searchDebounceRef = React.useRef<number | null>(null);
@@ -814,6 +815,7 @@ export default function App() {
               smartCsvFilteredBarcodes={smartCsvFilteredBarcodes}
               smartCsvFocusNonce={smartCsvFocusNonce}
               onOpenBookByBarcode={(bc, edit) => void handleOpenBookByBarcode(bc, Boolean(edit))}
+              catalogBookRevision={catalogBookRevision}
               onCatalogUpdated={() => loadAll(searchQuery, statusFilter, categoryFilter, semanticMode)}
               onOpenLabelsForShelf={(cabinetCode, shelfNumber) => {
                 setLabelsInitialFilter({ cabinetCode, shelfNumber, nonce: Date.now() });
@@ -947,6 +949,7 @@ export default function App() {
             onSelectBarcode={(bc, edit) => void handleOpenBookByBarcode(bc, Boolean(edit))}
             onBookUpdated={async () => {
               await loadAll(searchQuery, statusFilter, categoryFilter, semanticMode);
+              setCatalogBookRevision((n) => n + 1);
             }}
             onClose={() => setQuickEditBook(null)}
           />

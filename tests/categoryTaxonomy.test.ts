@@ -145,6 +145,8 @@ test("category cleanup dry-run, backup apply, rename and merge-delete guards", a
         titles_json TEXT,
         author TEXT,
         authors_json TEXT,
+        set_name TEXT,
+        sub_series TEXT,
         publisher TEXT,
         category TEXT,
         categories_json TEXT,
@@ -160,9 +162,12 @@ test("category cleanup dry-run, backup apply, rename and merge-delete guards", a
     `);
 
     db.run(
-      `INSERT INTO books (barcode, title, category, categories_json, tags, sync_id) VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO books (barcode, title, author, set_name, sub_series, category, categories_json, tags, sync_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       "B-1",
       "שו״ת לדוגמה",
+      "הרב ישראל ישראלי",
+      "אגרות דוגמה",
+      "אורח חיים",
       'שו"ת והלכה',
       JSON.stringify(['שו"ת והלכה']),
       "פוסקים",
@@ -181,6 +186,10 @@ test("category cleanup dry-run, backup apply, rename and merge-delete guards", a
     const preview = buildCategoryCleanupPlan(db);
     assert.equal(preview.totalBooks, 2);
     assert.equal(preview.changedBooks, 2);
+    const b1Diff = preview.diffs.find((d) => d.barcode === "B-1");
+    assert.equal(b1Diff?.author, "הרב ישראל ישראלי");
+    assert.equal(b1Diff?.setName, "אגרות דוגמה");
+    assert.equal(b1Diff?.subSeries, "אורח חיים");
 
     // Dry-run MUST NOT modify books
     const b1Before = db.get<{ category: string }>("SELECT category FROM books WHERE barcode = ?", "B-1");
