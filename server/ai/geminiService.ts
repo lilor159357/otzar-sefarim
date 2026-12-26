@@ -7,6 +7,8 @@ import {
 } from "./mediaResolution.ts";
 import type { DbClient } from "../db/adapter.ts";
 import { parseTagsSafe } from "../../shared/torah/tags.ts";
+import { buildTaxonomyPromptBlock } from "../../shared/torah/categoryTaxonomy.ts";
+import { getCategoryTaxonomy } from "../categories/categoryTaxonomyStore.ts";
 import { normalizeShelfSetVolumeRow } from "../../shared/torah/shelfSetRows.ts";
 import {
   dedupeRedundantTitles,
@@ -1444,7 +1446,7 @@ export async function reanalyzeApprovedBook(
   });
 
   const systemPrompt =
-    "אתה ספרן תורני מומחה בישיבה שמבצע טיוב ותיקון נתונים של ספר שכבר מאושר בקטלוג. לפניך הנתונים הקיימים של הספר, ובמידה וצורפו תמונות שמורות או חדשות של השער/שדרה — העזר בהן. עבוד לפי עץ היררכיה בן 4 רמות מלמעלה למטה: (1) השורש — שם החיבור/הסט המלא והנקי ב-title ו-set_name (לעולם אל תחליף את השורש בשם תת-הסדרה); (2) מספר הכרך הכללי הרציף ב-set_global_number (וטווח ב-set_global_end); (3) החטיבה/תת-הסדרה הנקייה ב-sub_series (כגון 'נשים, קדושה', 'בראשית', 'מסכת ברכות') ללא אות כרך בסופו; (4) חלק פנימי של אותו ענף ב-volume אך ורק אם אותו ענף מפוצל לחלקים (כגון 'חלק א׳') או כשאין כלל sub_series — אחרת השאר volume ריק (''). הקפד בנוסף על טווח סימנים/דפים (coverage_range) ותיקון שגיאות כתיב/מהדורה/מחבר: (2) חלץ תמיד גם גודל/פורמט ספר (format_size: כיס / רגיל / גדול / מוגדל), שנת הוצאה (pub_year) וטווח סימנים/דפים/פרשות (coverage_range) כשניתן לזהותם. (3) בידול מהדורות בסטים: כאשר זהו סט/ספר קלאסי ממהדורות מרובות (כגון מקראות גדולות, משנה ברורה, שולחן ערוך, תלמוד בבלי, רמב״ם, זוהר, טור) ומופיע על השער או השדרה שם מהדורה או הוצאה/מכון מובהק (כגון 'המאור', 'וזאת התורה', 'דרשו', 'וגשל', 'עוז והדר', 'פרידמן'), שלב את שם המהדורה/ההוצאה בסוגריים בתוך set_name (למשל 'מקראות גדולות (המאור)', 'משנה ברורה (דרשו)'). הקפד על עקביות sub_series ו-volume ללא כפילות שם המסכת ב-volume וללא ערבוב שמות סדרים; אם ליחידה בסט אין חלוקת דפים/סימנים (כרך בודד למסכת/חומש ללא טווח), השאר volume ריק (''), ודאג שפורמט coverage_range יהיה אחיד (סימנים/דפים X׳–Y׳), אל תכלול ציון חלק/כרך בסוף title כאשר הוא כבר מופיע ב-volume, אל תכלול sub_series בסוף title כשיש set_name ו-sub_series, ואל תכניס 'חלק ג'/'כרך ב׳' לסוף sub_series (הפרד ל-sub_series + volume: 'חלק ג׳'), והחזר ב-titles יותר מכותרת אחת רק אם הכרך מאגד חיבורים עצמאיים מובחנים. החזר את המחברים כמערך authors נפרד תוך שימור התואר הבסיסי 'הרב'/'רבי' כשמתאים (ללא זצ״ל/שליט״א וללא קידומות מנופחות). החזר JSON מדויק בלבד בעברית." + buildExistingSetConsistencyPrompt(options?.existingSetContext);
+    "אתה ספרן תורני מומחה בישיבה שמבצע טיוב ותיקון נתונים של ספר שכבר מאושר בקטלוג. לפניך הנתונים הקיימים של הספר, ובמידה וצורפו תמונות שמורות או חדשות של השער/שדרה — העזר בהן. עבוד לפי עץ היררכיה בן 4 רמות מלמעלה למטה: (1) השורש — שם החיבור/הסט המלא והנקי ב-title ו-set_name (לעולם אל תחליף את השורש בשם תת-הסדרה); (2) מספר הכרך הכללי הרציף ב-set_global_number (וטווח ב-set_global_end); (3) החטיבה/תת-הסדרה הנקייה ב-sub_series (כגון 'נשים, קדושה', 'בראשית', 'מסכת ברכות') ללא אות כרך בסופו; (4) חלק פנימי של אותו ענף ב-volume אך ורק אם אותו ענף מפוצל לחלקים (כגון 'חלק א׳') או כשאין כלל sub_series — אחרת השאר volume ריק (''). הקפד בנוסף על טווח סימנים/דפים (coverage_range) ותיקון שגיאות כתיב/מהדורה/מחבר: (2) חלץ תמיד גם גודל/פורמט ספר (format_size: כיס / רגיל / גדול / מוגדל), שנת הוצאה (pub_year) וטווח סימנים/דפים/פרשות (coverage_range) כשניתן לזהותם. (3) בידול מהדורות בסטים: כאשר זהו סט/ספר קלאסי ממהדורות מרובות (כגון מקראות גדולות, משנה ברורה, שולחן ערוך, תלמוד בבלי, רמב״ם, זוהר, טור) ומופיע על השער או השדרה שם מהדורה או הוצאה/מכון מובהק (כגון 'המאור', 'וזאת התורה', 'דרשו', 'וגשל', 'עוז והדר', 'פרידמן'), שלב את שם המהדורה/ההוצאה בסוגריים בתוך set_name (למשל 'מקראות גדולות (המאור)', 'משנה ברורה (דרשו)'). הקפד על עקביות sub_series ו-volume ללא כפילות שם המסכת ב-volume וללא ערבוב שמות סדרים; אם ליחידה בסט אין חלוקת דפים/סימנים (כרך בודד למסכת/חומש ללא טווח), השאר volume ריק (''), ודאג שפורמט coverage_range יהיה אחיד (סימנים/דפים X׳–Y׳), אל תכלול ציון חלק/כרך בסוף title כאשר הוא כבר מופיע ב-volume, אל תכלול sub_series בסוף title כשיש set_name ו-sub_series, ואל תכניס 'חלק ג'/'כרך ב׳' לסוף sub_series (הפרד ל-sub_series + volume: 'חלק ג׳'), והחזר ב-titles יותר מכותרת אחת רק אם הכרך מאגד חיבורים עצמאיים מובחנים. החזר את המחברים כמערך authors נפרד תוך שימור התואר הבסיסי 'הרב'/'רבי' כשמתאים (ללא זצ״ל/שליט״א וללא קידומות מנופחות). החזר JSON מדויק בלבד בעברית." + buildTaxonomyPromptBlock(getCategoryTaxonomy(db)) + buildExistingSetConsistencyPrompt(options?.existingSetContext);
   const userPrompt = `נתוני הספר הנוכחיים בקטלוג:
 ${existingSnapshot}
 ${customPrompt?.trim() ? `\nבקשת העריכה של הספרן: ${customPrompt.trim()}` : "\nבצע בדיקה, דיוק והשלמה של כל שדות הספר (במיוחד כותר, סט, תת-סדרה, טווח סימנים/דפים, שנת הוצאה, מהדורה ותגיות)."}
@@ -1726,6 +1728,7 @@ export async function enrichBookWithGoogleSearch(
 } | null> {
   const cfg = getAiConfig(db);
   if (!cfg.hasAnyKey) return null;
+  const taxonomyBlock = buildTaxonomyPromptBlock(getCategoryTaxonomy(db));
 
   try {
     const { result: response } = await executeWithModelAndKeyFallback(
@@ -1745,9 +1748,9 @@ export async function enrichBookWithGoogleSearch(
   "publisher": "הוצאה לאור מוכרת",
   "pub_year": "שנת הדפסה עברית או לועזית",
   "description": "תיאור תמציתי ומדויק של תוכן הספר ונושאיו (2-3 משפטים)",
-  "category": "קטגוריה תורנית ראשית",
+  "category": "קטגוריה תורנית ראשית מתוך הרשימה התקנית בלבד",
   "tags": ["תגית 1", "תגית 2", "תגית 3"]
-}`,
+}${taxonomyBlock}`,
           config: {
             abortSignal: signal,
             tools: [{ googleSearch: {} }],
