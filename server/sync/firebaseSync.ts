@@ -1751,7 +1751,22 @@ export class OtzarFirebaseSyncService {
     const shouldApply =
       (!localMetaUpdated && !localDirty) ||
       Boolean(remoteUpdated && (!localMetaUpdated || remoteUpdated > localMetaUpdated));
-    if (!shouldApply) return false;
+    if (!shouldApply) {
+      // Safe backfill: if remoteUpdated <= localMetaUpdated (e.g. PC synced metadata before
+      // category_taxonomy handling existed), fill ONLY a missing local category_taxonomy
+      // when local metadata is clean (dirty = 0). Never overwrite existing or dirty local data.
+      const remoteTax = data.category_taxonomy;
+      const hasValidRemoteTax =
+        Boolean(remoteTax && typeof remoteTax === "object" && !Array.isArray(remoteTax)) &&
+        Array.isArray((remoteTax as Record<string, unknown>).categories) &&
+        ((remoteTax as Record<string, unknown>).categories as unknown[]).length > 0;
+      const localTaxRaw = getSettingVal(this.db, "category_taxonomy", "").trim();
+      if (!localDirty && !localTaxRaw && hasValidRemoteTax) {
+        setSettingVal(this.db, "category_taxonomy", JSON.stringify(remoteTax));
+        return true;
+      }
+      return false;
+    }
 
     let changed = false;
     this.db.transaction(() => {
