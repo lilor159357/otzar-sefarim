@@ -682,7 +682,6 @@ function isSingleSubSeriesVolumeRedundantWithGlobalPrefix(
   if (!Number.isFinite(n) || n <= 0) return false;
   const gn = Math.round(n);
   if (book.set_global_end != null && Number(book.set_global_end) > gn) return false;
-  if (String(book.coverage_range || "").trim()) return false;
 
   const volIdx = extractPartOrVolumeIndex(volTrim);
   if (volIdx == null || volIdx !== gn) return false;
@@ -700,7 +699,6 @@ function isSingleSubSeriesVolumeRedundantWithGlobalPrefix(
     for (const s of sameSetBooks) {
       const sSub = normalizeCanonInput(String(s.sub_series || "")) || String(s.sub_series || "").trim();
       if (sSub !== normTargetSub) continue;
-      if (String(s.coverage_range || "").trim()) return false;
       const sv = String(s.volume || "").trim();
       if (sv) {
         distinctVolLabels.add(normalizeCanonInput(sv) || sv);
