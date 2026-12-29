@@ -30,6 +30,7 @@ import { SuspiciousCharsBanner } from "../SuspiciousCharsBanner.tsx";
 import { SearchableSelect } from "../SearchableSelect.tsx";
 import { selectApprovableShelfSetRows } from "../../../../shared/torah/shelfSetRows.ts";
 import { joinTagsDisplay, parseTagsSafe } from "../../../../shared/torah/tags.ts";
+import { buildPreviewSameSetBooks } from "../../../../shared/torah/bookDisplayLayout.ts";
 
 interface AiReviewQueueTabProps {
   reviewNotice: string | null;
@@ -274,12 +275,6 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
     return [...base, ...rowFindings];
   }, [activeReviewItem, revTitles, revTitle, revSetName, revSubSeries, revAuthors, revVolume, revPublisher, revNotes, revVolumes]);
 
-  const sameSetExistingBooks = React.useMemo(() => {
-    const sn = revSetName.trim();
-    if (!sn || !Array.isArray(books)) return undefined;
-    return books.filter((b) => String(b.set_name || "").trim() === sn);
-  }, [books, revSetName]);
-
   const singleBookPreview = React.useMemo(() => {
     if (!activeReviewItem || activeReviewItem.is_shelf_set) return null;
     const effectiveTitles = normalizeTitlesList(
@@ -292,29 +287,34 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
     const parsedGn = revSetGlobalNumber.trim()
       ? parseGlobalNumberRangeInput(revSetGlobalNumber)
       : null;
+    const draftBook = {
+      title: effectiveTitle,
+      titles: effectiveTitles,
+      set_name: revSetName.trim(),
+      sub_series: revSubSeries.trim() || undefined,
+      volume: revVolume.trim(),
+      set_global_number: parsedGn ? parsedGn.start : null,
+      set_global_end: parsedGn ? parsedGn.end : null,
+      coverage_range: revCoverageRange.trim() || undefined,
+      category: revCategories[0] || "",
+      categories: revCategories,
+      edition: revEdition.trim(),
+      pub_year: revPubYear.trim(),
+      thickness_mm: revThicknessMm.trim() ? Number(revThicknessMm) : null,
+    };
+    const sameSetForPreview = buildPreviewSameSetBooks(books, draftBook, {
+      excludeBarcode: activeReviewItem.source_book_barcode,
+    });
     const parts = formatBookDisplayParts(
-      {
-        title: effectiveTitle,
-        titles: effectiveTitles,
-        set_name: revSetName.trim(),
-        sub_series: revSubSeries.trim() || undefined,
-        volume: revVolume.trim(),
-        set_global_number: parsedGn ? parsedGn.start : null,
-        set_global_end: parsedGn ? parsedGn.end : null,
-        coverage_range: revCoverageRange.trim() || undefined,
-        category: revCategories[0] || "",
-        categories: revCategories,
-        edition: revEdition.trim(),
-        pub_year: revPubYear.trim(),
-        thickness_mm: revThicknessMm.trim() ? Number(revThicknessMm) : null,
-      },
-      sameSetExistingBooks,
+      draftBook,
+      sameSetForPreview,
       bookDisplayLayout,
       { mode: "desktop" }
     );
     return { effectiveTitle, extraTitles: effectiveTitles.slice(1), parts };
   }, [
     activeReviewItem,
+    books,
     revTitles,
     revTitle,
     revSetName,
@@ -326,7 +326,6 @@ export const AiReviewQueueTab: React.FC<AiReviewQueueTabProps> = ({
     revEdition,
     revPubYear,
     revThicknessMm,
-    sameSetExistingBooks,
     bookDisplayLayout,
   ]);
 

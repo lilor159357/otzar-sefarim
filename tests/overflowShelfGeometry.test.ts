@@ -336,3 +336,150 @@ test("buildOverflowWallRows aligns shelves row-by-row and computes neighbor shel
   assert.equal(topRows.neighborEmptyFromRow, 6);
   assert.equal(topRows.primaryEmptyFromRow, null);
 });
+
+test("chained overlapping shelves A -> B -> C (incoming, collision, flush snap, mirror, facing)", async () => {
+  const {
+    findIncomingShelfOverlaps,
+    findIncomingShelfNumbers,
+    evaluateOutgoingShelfAgainstIncoming,
+    mapIncomingOverlapRectToWallPct,
+    formatOverflowOffsetFieldLabel,
+  } = await import("../shared/torah/overflowShelfGeometry.ts");
+
+  // Right-to-left chain: cabA (51.3) -> cabB (51) -> cabC (51)
+  const cabA = { id: 1, sync_id: "cab-a", code: "א", width_cm: 51.3, shelves_count: 5 };
+  const cabB = { id: 2, sync_id: "cab-b", code: "ב", width_cm: 51, shelves_count: 8 };
+  const cabC = { id: 3, sync_id: "cab-c", code: "ג", width_cm: 51, shelves_count: 5 };
+  const cabinets = [cabA, cabB, cabC];
+  const shelves = [
+    {
+      cabinet_id: 1,
+      cabinet_sync_id: "cab-a",
+      shelf_number: 1,
+      overflow_cabinet_sync_id: "cab-b",
+      overflow_side: "left",
+      overflow_width_cm: 58,
+      overflow_offset_cm: 0,
+    },
+    // Deleted row should be ignored
+    {
+      cabinet_id: 3,
+      cabinet_sync_id: "cab-c",
+      shelf_number: 1,
+      overflow_cabinet_sync_id: "cab-b",
+      overflow_side: "right",
+      overflow_width_cm: 60,
+      overflow_offset_cm: 0,
+      deleted_at: "2026-01-01T00:00:00Z",
+    },
+  ];
+
+  const incomingNums = findIncomingShelfNumbers({ targetCabinet: cabB, cabinets, cabinetShelves: shelves });
+  assert.deepEqual(incomingNums, [1]);
+  assert.deepEqual(findIncomingShelfOverlaps({ targetCabinet: cabB, shelfNumber: 2, cabinets, cabinetShelves: shelves }), []);
+
+  const incomingB1 = findIncomingShelfOverlaps({ targetCabinet: cabB, shelfNumber: 1, cabinets, cabinetShelves: shelves });
+  assert.equal(incomingB1.length, 1);
+  assert.equal(incomingB1[0].sourceCabinetCode, "א");
+  assert.equal(incomingB1[0].occupiedSideOnPrimary, "right");
+  assert.equal(incomingB1[0].intrusionCm, 6.7);
+  assert.equal(incomingB1[0].edgeSnapOffsetCm, 6.7);
+
+  // B -> C at offset 0 collides by 6.7 cm
+  const bOutColliding = {
+    overflow_cabinet_sync_id: "cab-c",
+    overflow_side: "left" as const,
+    overflow_width_cm: 51,
+    overflow_offset_cm: 0,
+    shelf_display_label: null,
+  };
+  const evalCollide = evaluateOutgoingShelfAgainstIncoming({
+    targetWidthCm: cabB.width_cm,
+    outgoing: bOutColliding,
+    incomingOverlaps: incomingB1,
+  });
+  assert.equal(evalCollide.hasCollision, true);
+  assert.equal(evalCollide.collisions.length, 1);
+  assert.equal(evalCollide.collisions[0].kind, "chain");
+  assert.equal(evalCollide.collisions[0].overlapCm, 6.7);
+  assert.equal(evalCollide.suggestedSnapOffsetCm, 6.7);
+
+  // B -> C snapped flush at offset 6.7 has NO collision
+  const bOutSnapped = { ...bOutColliding, overflow_offset_cm: 6.7 };
+  const evalSnapped = evaluateOutgoingShelfAgainstIncoming({
+    targetWidthCm: cabB.width_cm,
+    outgoing: bOutSnapped,
+    incomingOverlaps: incomingB1,
+  });
+  assert.equal(evalSnapped.hasCollision, false);
+  assert.equal(evalSnapped.collisions.length, 0);
+  assert.equal(evalSnapped.suggestedSnapOffsetCm, 6.7);
+
+  // Map incoming rect onto B->C wall geometry (C on left [0,51], B on right [51,102])
+  const geomBC = computeOverflowShelfGeometry({
+    primaryWidthCm: cabB.width_cm,
+    neighborWidthCm: cabC.width_cm,
+    overflowSide: "left",
+    shelfWidthCm: bOutSnapped.overflow_width_cm,
+    offsetFromPrimaryOuterCm: bOutSnapped.overflow_offset_cm,
+  });
+  const incRect = mapIncomingOverlapRectToWallPct(incomingB1[0], geomBC);
+  assert.ok(incRect.widthPct > 5 && incRect.widthPct < 10);
+  assert.ok(Math.abs(incRect.leftPct + incRect.widthPct - 100) < 0.05);
+
+  // Unambiguous offset field labels
+  assert.equal(formatOverflowOffsetFieldLabel("ב", "left"), "מרחק מהקצה הימני של ארון ב (ס״מ)");
+  assert.equal(formatOverflowOffsetFieldLabel("ב", "right"), "מרחק מהקצה השמאלי של ארון ב (ס״מ)");
+
+  // Facing-each-other collision: A -> B (left) AND B -> A (right) on shelf 1
+  const evalFacing = evaluateOutgoingShelfAgainstIncoming({
+    targetWidthCm: cabB.width_cm,
+    outgoing: {
+      overflow_cabinet_sync_id: "cab-a",
+      overflow_side: "right",
+      overflow_width_cm: 55,
+      overflow_offset_cm: 0,
+      shelf_display_label: null,
+    },
+    incomingOverlaps: incomingB1,
+  });
+  assert.equal(evalFacing.hasCollision, true);
+  assert.equal(evalFacing.collisions[0].kind, "facing_each_other");
+  assert.equal(evalFacing.suggestedSnapOffsetCm, null);
+
+  // Left-to-right chain mirror: cabL (50) -> cabM (50) -> cabR (50)
+  const cabL = { id: 10, sync_id: "cab-l", code: "L", width_cm: 50, shelves_count: 5 };
+  const cabM = { id: 11, sync_id: "cab-m", code: "M", width_cm: 50, shelves_count: 5 };
+  const cabR = { id: 12, sync_id: "cab-r", code: "R", width_cm: 50, shelves_count: 5 };
+  const incM1 = findIncomingShelfOverlaps({
+    targetCabinet: cabM,
+    shelfNumber: 1,
+    cabinets: [cabL, cabM, cabR],
+    cabinetShelves: [{
+      cabinet_id: 10,
+      cabinet_sync_id: "cab-l",
+      shelf_number: 1,
+      overflow_cabinet_sync_id: "cab-m",
+      overflow_side: "right",
+      overflow_width_cm: 60,
+      overflow_offset_cm: 0,
+    }],
+  });
+  assert.equal(incM1.length, 1);
+  assert.equal(incM1[0].occupiedSideOnPrimary, "left");
+  assert.equal(incM1[0].intrusionCm, 10);
+  assert.equal(incM1[0].edgeSnapOffsetCm, 10);
+  const evalMCollide = evaluateOutgoingShelfAgainstIncoming({
+    targetWidthCm: 50,
+    outgoing: { overflow_cabinet_sync_id: "cab-r", overflow_side: "right", overflow_width_cm: 50, overflow_offset_cm: 0, shelf_display_label: null },
+    incomingOverlaps: incM1,
+  });
+  assert.equal(evalMCollide.hasCollision, true);
+  assert.equal(evalMCollide.collisions[0].overlapCm, 10);
+  const evalMSnapped = evaluateOutgoingShelfAgainstIncoming({
+    targetWidthCm: 50,
+    outgoing: { overflow_cabinet_sync_id: "cab-r", overflow_side: "right", overflow_width_cm: 50, overflow_offset_cm: 10, shelf_display_label: null },
+    incomingOverlaps: incM1,
+  });
+  assert.equal(evalMSnapped.hasCollision, false);
+});

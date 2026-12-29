@@ -887,3 +887,41 @@ export function formatBookDisplayParts(
     source: "auto",
   };
 }
+
+/**
+ * Builds the `sameSetBooks` array for pre-approval AI review previews so that
+ * `formatBookDisplayParts` evaluates redundancy identically to `SearchResultsTable`
+ * and `LocationModal` (including the draft book itself and excluding the replaced
+ * record during re-analysis). Returns `undefined` when `set_name` is empty.
+ */
+export interface PreviewSameSetEntry {
+  barcode?: string;
+  set_name?: string;
+  sub_series?: string;
+  volume?: string;
+  coverage_range?: string;
+  title?: string;
+  set_global_number?: number | null;
+  set_global_end?: number | null;
+}
+
+export function buildPreviewSameSetBooks<
+  T extends PreviewSameSetEntry,
+  D extends PreviewSameSetEntry,
+>(
+  existingBooks: readonly T[] | undefined,
+  draftBook: D,
+  options?: { excludeBarcode?: string | null }
+): Array<T | D> | undefined {
+  const sn = String(draftBook.set_name || "").trim();
+  if (!sn) return undefined;
+  const exclude = String(options?.excludeBarcode || "").trim();
+  const siblings = Array.isArray(existingBooks)
+    ? existingBooks.filter(
+        (b) =>
+          String(b.set_name || "").trim() === sn &&
+          (!exclude || String(b.barcode || "").trim() !== exclude)
+      )
+    : [];
+  return [...siblings, draftBook];
+}

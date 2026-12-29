@@ -3,6 +3,8 @@ import {
   buildOverflowWallRows,
   computeOverflowShelfGeometry,
   formatOverflowShelfCaption,
+  mapIncomingOverlapRectToWallPct,
+  type IncomingShelfOverlap,
   type OverflowShelfConfig,
 } from "../../../../shared/torah/overflowShelfGeometry.ts";
 
@@ -20,6 +22,10 @@ interface OverflowShelfWallDiagramProps {
   showTargetBadge?: boolean;
   /** Shows technical cm breakdown below the diagram (enabled in admin map editor preview only). */
   showDimensionsCaption?: boolean;
+  /** Optional incoming overlaps from other cabinets intruding into the primary cabinet on this shelf. */
+  incomingOverlaps?: readonly IncomingShelfOverlap[];
+  /** Source cabinet sync_ids whose incoming shelf collides with this outgoing shelf (editor preview). */
+  collidingSourceSyncIds?: readonly string[];
 }
 
 export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> = ({
@@ -34,6 +40,8 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
   compact = false,
   showTargetBadge = true,
   showDimensionsCaption = false,
+  incomingOverlaps = [],
+  collidingSourceSyncIds = [],
 }) => {
   const geom = computeOverflowShelfGeometry({
     primaryWidthCm,
@@ -188,8 +196,53 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
             const topPx = idx * rowStepPx;
 
             if (row.isOverflowRow) {
+              const visibleIncoming = incomingOverlaps.filter((inc) => inc.intrusionCm > 0);
               return (
                 <React.Fragment key={`row-${row.shelfNumber}`}>
+                  {/* Incoming neighbor shelf edge(s) occupying the opposite side of the primary cabinet */}
+                  {visibleIncoming.map((inc) => {
+                    const incRect = mapIncomingOverlapRectToWallPct(inc, geom);
+                    if (incRect.widthPct <= 0) return null;
+                    const isColliding = collidingSourceSyncIds.includes(inc.sourceCabinetSyncId);
+                    const incTitle = showDimensionsCaption
+                      ? `מדף ${inc.sourceShelfNumber} מארון ${inc.sourceCabinetCode} (${inc.intrusionCm} ס״מ חדירה)`
+                      : `מדף ${inc.sourceShelfNumber} מארון ${inc.sourceCabinetCode}`;
+                    const showShortCode = incRect.widthPct >= 10;
+                    const showFullLabel = incRect.widthPct >= 20;
+                    return (
+                      <div
+                        key={`inc-${inc.sourceCabinetSyncId}-${inc.sourceShelfNumber}`}
+                        className={isColliding ? "absolute z-20 pointer-events-auto" : "absolute z-[5]"}
+                        style={{
+                          left: `${incRect.leftPct}%`,
+                          width: `${incRect.widthPct}%`,
+                          top: `${topPx}px`,
+                          height: `${rowHeightPx}px`,
+                          paddingLeft: !isColliding && inc.occupiedSideOnPrimary === "right" ? "3px" : "0px",
+                          paddingRight: !isColliding && inc.occupiedSideOnPrimary === "left" ? "3px" : "0px",
+                        }}
+                      >
+                        <div
+                          dir="rtl"
+                          className={
+                            isColliding
+                              ? "h-full w-full rounded-xl border border-dashed border-red-500 bg-red-500/20 text-red-800 dark:text-red-200 flex items-center justify-center px-1 text-[10px] font-semibold"
+                              : `h-full w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-200/85 dark:bg-slate-700/70 text-slate-600 dark:text-slate-200 flex items-center justify-center ${
+                                  compact ? "px-1 text-[10px]" : "px-1.5 text-[11px]"
+                                } font-medium`
+                          }
+                          title={incTitle}
+                        >
+                          {showFullLabel ? (
+                            <span className="truncate">ארון {inc.sourceCabinetCode}</span>
+                          ) : showShortCode ? (
+                            <span className="truncate">{inc.sourceCabinetCode}</span>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+
                   {/* Solid unified orange shelf card spanning exact shelfRect (including neighbor overhang) */}
                   <div
                     className="absolute z-10"

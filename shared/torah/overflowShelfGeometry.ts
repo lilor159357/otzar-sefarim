@@ -435,3 +435,269 @@ export function formatOverflowLocationHeader(params: {
   }
   return `${cabPart}  |  ${shelfPart}`;
 }
+
+export interface ShelfLikeForOverlap extends OverflowShelfFields {
+  cabinet_id?: number | null;
+  cabinet_sync_id?: string | null;
+  shelf_number: number;
+  deleted_at?: string | null;
+}
+
+export interface CabinetLikeForOverlap {
+  id?: number | null;
+  sync_id?: string | null;
+  code: string;
+  width_cm?: number | null;
+  shelves_count?: number | null;
+}
+
+export interface IncomingShelfOverlap {
+  sourceCabinetSyncId: string;
+  sourceCabinetCode: string;
+  sourceCabinetWidthCm: number;
+  sourceShelfNumber: number;
+  sourceOverflowSide: OverflowSide;
+  sourceShelfWidthCm: number;
+  sourceOffsetCm: number;
+  sourceShelfDisplayLabel: string | null;
+  occupiedSideOnPrimary: OverflowSide;
+  sourceShelfStartInTargetCm: number;
+  sourceShelfEndInTargetCm: number;
+  occupiedStartOnPrimaryCm: number;
+  occupiedEndOnPrimaryCm: number;
+  intrusionCm: number;
+  edgeSnapOffsetCm: number;
+}
+
+export interface ShelfOverflowCollision {
+  incoming: IncomingShelfOverlap;
+  overlapCm: number;
+  kind: "facing_each_other" | "chain";
+}
+
+export interface ShelfOutgoingEvaluation {
+  hasCollision: boolean;
+  collisions: ShelfOverflowCollision[];
+  suggestedSnapOffsetCm: number | null;
+  snapSource: IncomingShelfOverlap | null;
+}
+
+const COLLISION_EPSILON_CM = 0.05;
+
+function resolveCabinetByShelfRow(
+  shelf: ShelfLikeForOverlap,
+  cabinets: readonly CabinetLikeForOverlap[]
+): CabinetLikeForOverlap | null {
+  const sid = String(shelf.cabinet_sync_id || "").trim();
+  if (sid) {
+    const bySid = cabinets.find((c) => String(c.sync_id || "").trim() === sid);
+    if (bySid) return bySid;
+  }
+  if (shelf.cabinet_id != null) {
+    const byId = cabinets.find((c) => c.id != null && c.id === shelf.cabinet_id);
+    if (byId) return byId;
+  }
+  return null;
+}
+
+/**
+ * Finds all shelves from OTHER cabinets that overflow onto `targetCabinet` at `shelfNumber`,
+ * computed in `targetCabinet`s local left-to-right cm frame `[0, targetWidthCm]`.
+ * Returns entries even when `intrusionCm === 0` so facing-each-other configs remain visible to collision checks.
+ */
+export function findIncomingShelfOverlaps(params: {
+  targetCabinet: CabinetLikeForOverlap | null | undefined;
+  shelfNumber: number | null | undefined;
+  cabinets: readonly CabinetLikeForOverlap[];
+  cabinetShelves: readonly ShelfLikeForOverlap[];
+}): IncomingShelfOverlap[] {
+  const target = params.targetCabinet;
+  const targetSid = String(target?.sync_id || "").trim();
+  const shelfNum = params.shelfNumber != null ? Math.round(Number(params.shelfNumber)) : NaN;
+  if (!target || !targetSid || !Number.isFinite(shelfNum) || shelfNum <= 0) {
+    return [];
+  }
+
+  const P = safeCabinetWidthCm(target.width_cm);
+  const results: IncomingShelfOverlap[] = [];
+
+  for (const row of params.cabinetShelves) {
+    if (!row || row.deleted_at) continue;
+    if (Math.round(Number(row.shelf_number)) !== shelfNum) continue;
+    const cfg = normalizeOverflowConfig(row);
+    if (!cfg || cfg.overflow_cabinet_sync_id !== targetSid) continue;
+
+    const sourceCab = resolveCabinetByShelfRow(row, params.cabinets);
+    const sourceSid = String(sourceCab?.sync_id || "").trim();
+    if (!sourceCab || !sourceSid || sourceSid === targetSid) continue;
+
+    const W_A = safeCabinetWidthCm(sourceCab.width_cm);
+    let occupiedSideOnPrimary: OverflowSide;
+    let rawStart: number;
+    let rawEnd: number;
+
+    if (cfg.overflow_side === "right") {
+      // Source sits to the LEFT of target ([-W_A, 0]) and extends right into target.
+      occupiedSideOnPrimary = "left";
+      rawStart = round1(cfg.overflow_offset_cm - W_A);
+      rawEnd = round1(cfg.overflow_offset_cm + cfg.overflow_width_cm - W_A);
+    } else {
+      // Source sits to the RIGHT of target ([P, P + W_A]) and extends left into target.
+      occupiedSideOnPrimary = "right";
+      rawEnd = round1(P + W_A - cfg.overflow_offset_cm);
+      rawStart = round1(rawEnd - cfg.overflow_width_cm);
+    }
+
+    const clampedStart = round1(Math.max(0, Math.min(P, rawStart)));
+    const clampedEnd = round1(Math.max(clampedStart, Math.min(P, rawEnd)));
+    const intrusionCm = round1(Math.max(0, clampedEnd - clampedStart));
+    const edgeSnapOffsetCm =
+      occupiedSideOnPrimary === "left"
+        ? round1(Math.max(0, clampedEnd))
+        : round1(Math.max(0, P - clampedStart));
+
+    results.push({
+      sourceCabinetSyncId: sourceSid,
+      sourceCabinetCode: sourceCab.code,
+      sourceCabinetWidthCm: W_A,
+      sourceShelfNumber: shelfNum,
+      sourceOverflowSide: cfg.overflow_side,
+      sourceShelfWidthCm: cfg.overflow_width_cm,
+      sourceOffsetCm: cfg.overflow_offset_cm,
+      sourceShelfDisplayLabel: cfg.shelf_display_label,
+      occupiedSideOnPrimary,
+      sourceShelfStartInTargetCm: rawStart,
+      sourceShelfEndInTargetCm: rawEnd,
+      occupiedStartOnPrimaryCm: clampedStart,
+      occupiedEndOnPrimaryCm: clampedEnd,
+      intrusionCm,
+      edgeSnapOffsetCm,
+    });
+  }
+
+  return results.sort((a, b) => {
+    if (a.occupiedSideOnPrimary !== b.occupiedSideOnPrimary) {
+      return a.occupiedSideOnPrimary === "left" ? -1 : 1;
+    }
+    return a.sourceCabinetCode.localeCompare(b.sourceCabinetCode, "he");
+  });
+}
+
+/**
+ * Lists sorted unique shelf numbers where `targetCabinet` receives an incoming overflow from another cabinet.
+ */
+export function findIncomingShelfNumbers(params: {
+  targetCabinet: CabinetLikeForOverlap | null | undefined;
+  cabinets: readonly CabinetLikeForOverlap[];
+  cabinetShelves: readonly ShelfLikeForOverlap[];
+}): number[] {
+  const targetSid = String(params.targetCabinet?.sync_id || "").trim();
+  if (!targetSid) return [];
+  const nums = new Set<number>();
+  for (const row of params.cabinetShelves) {
+    if (!row || row.deleted_at) continue;
+    const cfg = normalizeOverflowConfig(row);
+    if (!cfg || cfg.overflow_cabinet_sync_id !== targetSid) continue;
+    const sourceCab = resolveCabinetByShelfRow(row, params.cabinets);
+    if (!sourceCab || !sourceCab.sync_id || sourceCab.sync_id === targetSid) continue;
+    const n = Math.round(Number(row.shelf_number));
+    if (Number.isFinite(n) && n > 0) nums.add(n);
+  }
+  return Array.from(nums).sort((a, b) => a - b);
+}
+
+/**
+ * Evaluates a cabinets outgoing overflow shelf against incoming overlaps on the same shelf number.
+ * Detects both chain collisions (A -> B -> C) and facing-each-other collisions (A -> B and B -> A).
+ */
+export function evaluateOutgoingShelfAgainstIncoming(params: {
+  targetWidthCm?: number | null;
+  outgoing: OverflowShelfConfig | null | undefined;
+  incomingOverlaps: readonly IncomingShelfOverlap[];
+}): ShelfOutgoingEvaluation {
+  const outgoing = params.outgoing;
+  const incomingList = params.incomingOverlaps;
+  if (!outgoing || incomingList.length === 0) {
+    return {
+      hasCollision: false,
+      collisions: [],
+      suggestedSnapOffsetCm: null,
+      snapSource: null,
+    };
+  }
+
+  const P = safeCabinetWidthCm(params.targetWidthCm);
+  const b0 =
+    outgoing.overflow_side === "right"
+      ? round1(outgoing.overflow_offset_cm)
+      : round1(P - outgoing.overflow_offset_cm - outgoing.overflow_width_cm);
+  const b1 =
+    outgoing.overflow_side === "right"
+      ? round1(outgoing.overflow_offset_cm + outgoing.overflow_width_cm)
+      : round1(P - outgoing.overflow_offset_cm);
+
+  const collisions: ShelfOverflowCollision[] = [];
+  let suggestedSnapOffsetCm: number | null = null;
+  let snapSource: IncomingShelfOverlap | null = null;
+
+  for (const inc of incomingList) {
+    const kind: "facing_each_other" | "chain" =
+      outgoing.overflow_cabinet_sync_id === inc.sourceCabinetSyncId
+        ? "facing_each_other"
+        : "chain";
+
+    const overlapCm = round1(
+      Math.max(0, Math.min(b1, inc.sourceShelfEndInTargetCm) - Math.max(b0, inc.sourceShelfStartInTargetCm))
+    );
+    if (overlapCm > COLLISION_EPSILON_CM) {
+      collisions.push({ incoming: inc, overlapCm, kind });
+    }
+
+    if (
+      kind === "chain" &&
+      inc.occupiedSideOnPrimary !== outgoing.overflow_side &&
+      inc.intrusionCm > 0
+    ) {
+      if (suggestedSnapOffsetCm == null || inc.edgeSnapOffsetCm > suggestedSnapOffsetCm) {
+        suggestedSnapOffsetCm = inc.edgeSnapOffsetCm;
+        snapSource = inc;
+      }
+    }
+  }
+
+  return {
+    hasCollision: collisions.length > 0,
+    collisions,
+    suggestedSnapOffsetCm,
+    snapSource,
+  };
+}
+
+/**
+ * Projects an incoming overlap strip (in primary cabinets local [0, P] space) onto
+ * the normalized [0, 100]% coordinate frame of an `OverflowShelfWallDiagram`.
+ */
+export function mapIncomingOverlapRectToWallPct(
+  incoming: IncomingShelfOverlap,
+  geometry: OverflowShelfGeometry
+): NormalizedRectPct {
+  const pOriginX = geometry.overflowSide === "right" ? 0 : geometry.neighborWidthCm;
+  return toRectPct(
+    pOriginX + incoming.occupiedStartOnPrimaryCm,
+    pOriginX + incoming.occupiedEndOnPrimaryCm,
+    geometry.minXCm,
+    geometry.totalSpanCm
+  );
+}
+
+/**
+ * Unambiguous Hebrew label for the overflow offset input, matching `computeOverflowShelfGeometry`.
+ */
+export function formatOverflowOffsetFieldLabel(
+  primaryCode: string,
+  overflowSide: OverflowSide
+): string {
+  return overflowSide === "left"
+    ? `מרחק מהקצה הימני של ארון ${primaryCode} (ס״מ)`
+    : `מרחק מהקצה השמאלי של ארון ${primaryCode} (ס״מ)`;
+}

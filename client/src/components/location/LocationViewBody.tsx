@@ -10,6 +10,7 @@ import type {
   VolumeNotationRule,
 } from "../../types.ts";
 import {
+  findIncomingShelfOverlaps,
   formatOverflowLocationHeader,
   normalizeOverflowConfig,
 } from "../../../../shared/torah/overflowShelfGeometry.ts";
@@ -93,6 +94,15 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
     ? cabinets.find((c) => c.sync_id === overflowCfg.overflow_cabinet_sync_id) ?? null
     : null;
   const hasOverflowView = Boolean(cabinet && overflowCfg && neighborCabinet && book.shelf_number != null);
+  const incomingForTargetShelf =
+    cabinet && book.shelf_number != null
+      ? findIncomingShelfOverlaps({
+          targetCabinet: cabinet,
+          shelfNumber: book.shelf_number,
+          cabinets,
+          cabinetShelves,
+        })
+      : [];
 
   return (
     <>
@@ -167,6 +177,7 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
               neighborShelvesCount={neighborCabinet.shelves_count || 5}
               shelfNumber={book.shelf_number}
               overflow={overflowCfg}
+              incomingOverlaps={incomingForTargetShelf}
             />
           ) : (
             <div className="flex-1 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3 flex flex-col justify-center gap-2">
@@ -177,17 +188,59 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
               ) : (
                 shelves.map((shelfNum) => {
                   const isTarget = book.shelf_number === shelfNum;
+                  const rowIncoming = findIncomingShelfOverlaps({
+                    targetCabinet: cabinet,
+                    shelfNumber: shelfNum,
+                    cabinets,
+                    cabinetShelves,
+                  }).filter((inc) => inc.intrusionCm > 0);
+                  if (rowIncoming.length === 0) {
+                    return (
+                      <div
+                        key={shelfNum}
+                        className={`px-3.5 py-2.5 rounded-lg border flex items-center justify-between text-sm tabular-nums transition-colors ${
+                          isTarget
+                            ? "bg-[var(--otzar-accent)] border-[var(--otzar-accent-hover)] text-white font-bold"
+                            : "bg-[var(--otzar-bg)] border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)]"
+                        }`}
+                      >
+                        <span>מדף {shelfNum}</span>
+                        {isTarget && <span className="text-xs">הספר נמצא כאן</span>}
+                      </div>
+                    );
+                  }
+                  const cabW = cabinet.width_cm && cabinet.width_cm > 0 ? cabinet.width_cm : 120;
+                  const leftInc = rowIncoming.filter((inc) => inc.occupiedSideOnPrimary === "left");
+                  const rightInc = rowIncoming.filter((inc) => inc.occupiedSideOnPrimary === "right");
+                  const renderEdge = (inc: typeof rowIncoming[number]) => {
+                    const pct = Math.min(45, Math.max(8, (inc.intrusionCm / cabW) * 100));
+                    return (
+                      <div
+                        key={`edge-${inc.sourceCabinetSyncId}-${shelfNum}`}
+                        dir="rtl"
+                        style={{ width: `${pct}%` }}
+                        title={`מדף ${inc.sourceShelfNumber} מארון ${inc.sourceCabinetCode}`}
+                        className="rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-200/85 dark:bg-slate-700/70 text-slate-600 dark:text-slate-200 flex items-center justify-center px-1 text-[10px] font-medium shrink-0 overflow-hidden"
+                      >
+                        {pct >= 12 ? <span className="truncate">{inc.sourceCabinetCode}</span> : null}
+                      </div>
+                    );
+                  };
                   return (
-                    <div
-                      key={shelfNum}
-                      className={`px-3.5 py-2.5 rounded-lg border flex items-center justify-between text-sm tabular-nums transition-colors ${
-                        isTarget
-                          ? "bg-[var(--otzar-accent)] border-[var(--otzar-accent-hover)] text-white font-bold"
-                          : "bg-[var(--otzar-bg)] border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)]"
-                      }`}
-                    >
-                      <span>מדף {shelfNum}</span>
-                      {isTarget && <span className="text-xs">הספר נמצא כאן</span>}
+                    <div key={shelfNum} dir="ltr" className="flex items-stretch gap-1">
+                      {leftInc.map(renderEdge)}
+                      <div
+                        dir="rtl"
+                        className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-lg border flex items-center justify-between gap-2 text-sm tabular-nums transition-colors ${
+                          isTarget
+                            ? "bg-[var(--otzar-accent)] border-[var(--otzar-accent-hover)] text-white font-bold"
+                            : "bg-[var(--otzar-bg)] border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)]"
+                        }`}
+                      >
+                        <span className="truncate">מדף {shelfNum}</span>
+                        {isTarget && <span className="text-xs shrink-0">הספר נמצא כאן</span>}
+                      </div>
+                      {rightInc.map(renderEdge)}
                     </div>
                   );
                 })
