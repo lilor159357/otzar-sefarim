@@ -10,9 +10,11 @@ import type {
   VolumeNotationRule,
 } from "../../types.ts";
 import {
+  computeShelfIncomingCoverage,
   findIncomingShelfOverlaps,
   formatOverflowLocationHeader,
   normalizeOverflowConfig,
+  resolveCompactShelfTargetLayout,
 } from "../../../../shared/torah/overflowShelfGeometry.ts";
 import { OverflowShelfWallDiagram } from "./OverflowShelfWallDiagram.tsx";
 import type { BookDisplayLayoutConfig } from "../../lib/torahUtils.ts";
@@ -198,49 +200,151 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
                     return (
                       <div
                         key={shelfNum}
-                        className={`px-3.5 py-2.5 rounded-lg border flex items-center justify-between text-sm tabular-nums transition-colors ${
+                        className={`h-[42px] px-3.5 rounded-lg border flex items-center justify-between gap-2 text-sm tabular-nums transition-colors ${
                           isTarget
                             ? "bg-[var(--otzar-accent)] border-[var(--otzar-accent-hover)] text-white font-bold"
                             : "bg-[var(--otzar-bg)] border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)]"
                         }`}
                       >
-                        <span>מדף {shelfNum}</span>
-                        {isTarget && <span className="text-xs">הספר נמצא כאן</span>}
+                        <span className="shrink-0 whitespace-nowrap">מדף {shelfNum}</span>
+                        {isTarget && <span className="text-xs whitespace-nowrap">הספר נמצא כאן</span>}
                       </div>
                     );
                   }
                   const cabW = cabinet.width_cm && cabinet.width_cm > 0 ? cabinet.width_cm : 120;
-                  const leftInc = rowIncoming.filter((inc) => inc.occupiedSideOnPrimary === "left");
-                  const rightInc = rowIncoming.filter((inc) => inc.occupiedSideOnPrimary === "right");
-                  const renderEdge = (inc: typeof rowIncoming[number]) => {
-                    const pct = Math.min(45, Math.max(8, (inc.intrusionCm / cabW) * 100));
+                  const coverage = computeShelfIncomingCoverage(cabW, rowIncoming);
+                  const renderNeighborSeg = (
+                    seg: typeof coverage.segments[number],
+                    style: React.CSSProperties,
+                    useFlex = false
+                  ) => {
+                    const widthPct = seg.rect.widthPct;
+                    const showFull = widthPct >= 30;
+                    const showShort = widthPct >= 10;
                     return (
                       <div
-                        key={`edge-${inc.sourceCabinetSyncId}-${shelfNum}`}
+                        key={`edge-${seg.incoming.sourceCabinetSyncId}-${shelfNum}`}
                         dir="rtl"
-                        style={{ width: `${pct}%` }}
-                        title={`מדף ${inc.sourceShelfNumber} מארון ${inc.sourceCabinetCode}`}
-                        className="rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-200/85 dark:bg-slate-700/70 text-slate-600 dark:text-slate-200 flex items-center justify-center px-1 text-[10px] font-medium shrink-0 overflow-hidden"
+                        style={style}
+                        title={`מדף ${seg.incoming.sourceShelfNumber} מארון ${seg.incoming.sourceCabinetCode}`}
+                        className={`${
+                          useFlex ? "min-w-0 h-full" : "absolute inset-y-0 px-[1px]"
+                        }`}
                       >
-                        {pct >= 12 ? <span className="truncate">{inc.sourceCabinetCode}</span> : null}
+                        <div className="h-full w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-200/85 dark:bg-slate-700/70 text-slate-600 dark:text-slate-200 flex items-center justify-center px-1 text-[11px] font-medium overflow-hidden">
+                          {showFull ? (
+                            <span className="whitespace-nowrap truncate">ארון {seg.incoming.sourceCabinetCode}</span>
+                          ) : showShort ? (
+                            <span className="whitespace-nowrap">{seg.incoming.sourceCabinetCode}</span>
+                          ) : null}
+                        </div>
                       </div>
                     );
                   };
-                  return (
-                    <div key={shelfNum} dir="ltr" className="flex items-stretch gap-1">
-                      {leftInc.map(renderEdge)}
+
+                  // Fully covered by neighbors with NO book assigned to this shelf:
+                  // show neighbor strips ONLY (visual, no verbose text).
+                  if (coverage.isFullyCovered && !isTarget) {
+                    return (
+                      <div key={shelfNum} dir="ltr" className="relative h-[42px] w-full">
+                        {coverage.segments.map((seg) =>
+                          renderNeighborSeg(seg, {
+                            left: `${seg.rect.leftPct}%`,
+                            width: `${seg.rect.widthPct}%`,
+                          })
+                        )}
+                      </div>
+                    );
+                  }
+
+                  // Fully covered by neighbors BUT the target book is assigned here:
+                  // keep target book clearly visible with full-width orange bar.
+                  if (coverage.isFullyCovered && isTarget) {
+                    return (
                       <div
-                        dir="rtl"
-                        className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-lg border flex items-center justify-between gap-2 text-sm tabular-nums transition-colors ${
-                          isTarget
-                            ? "bg-[var(--otzar-accent)] border-[var(--otzar-accent-hover)] text-white font-bold"
-                            : "bg-[var(--otzar-bg)] border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)]"
+                        key={shelfNum}
+                        className="h-[42px] px-3.5 rounded-lg border bg-[var(--otzar-accent)] border-[var(--otzar-accent-hover)] text-white font-bold flex items-center justify-between gap-2 text-sm tabular-nums"
+                      >
+                        <span className="shrink-0 whitespace-nowrap">מדף {shelfNum}</span>
+                        <span className="text-xs whitespace-nowrap">הספר נמצא כאן</span>
+                      </div>
+                    );
+                  }
+
+                  const freeGap = coverage.freeGapRect ?? { leftPct: 0, widthPct: 100 };
+                  const targetLayout = resolveCompactShelfTargetLayout(freeGap.widthPct, false);
+                  const isStacked = isTarget && targetLayout.mode !== "inline";
+                  const useFlexFallback = isTarget && freeGap.widthPct < 26;
+
+                  const ownShelfInner = (
+                    <div
+                      dir="rtl"
+                      className={`h-full w-full rounded-lg border tabular-nums transition-colors ${
+                        isTarget
+                          ? "bg-[var(--otzar-accent)] border-[var(--otzar-accent-hover)] text-white font-bold"
+                          : "bg-[var(--otzar-bg)] border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)]"
+                      } ${
+                        isStacked
+                          ? "flex flex-col items-center justify-center leading-tight px-1.5 py-0.5"
+                          : `flex items-center ${isTarget ? "justify-between gap-2 px-3" : "justify-between px-2.5"}`
+                      }`}
+                    >
+                      <span
+                        className={`shrink-0 whitespace-nowrap ${
+                          isStacked ? "text-[11px]" : freeGap.widthPct < 28 ? "text-xs" : "text-sm"
                         }`}
                       >
-                        <span className="truncate">מדף {shelfNum}</span>
-                        {isTarget && <span className="text-xs shrink-0">הספר נמצא כאן</span>}
+                        {!isTarget && freeGap.widthPct < 16 ? shelfNum : `מדף ${shelfNum}`}
+                      </span>
+                      {isTarget && (
+                        <span
+                          className={`whitespace-nowrap font-medium opacity-95 ${
+                            targetLayout.mode === "stacked-tight"
+                              ? "text-[9px]"
+                              : targetLayout.mode === "stacked-medium"
+                              ? "text-[10px]"
+                              : "text-xs"
+                          }`}
+                        >
+                          {targetLayout.targetLabel}
+                        </span>
+                      )}
+                    </div>
+                  );
+
+                  if (useFlexFallback) {
+                    const leftSegs = coverage.segments.filter((s) => s.rect.leftPct < freeGap.leftPct);
+                    const rightSegs = coverage.segments.filter((s) => s.rect.leftPct >= freeGap.leftPct);
+                    return (
+                      <div key={shelfNum} dir="ltr" className="h-[42px] w-full flex items-stretch gap-1">
+                        {leftSegs.map((seg) =>
+                          renderNeighborSeg(seg, { flexGrow: seg.rect.widthPct, flexBasis: 0 }, true)
+                        )}
+                        <div className="shrink-0 min-w-[58px] h-full">{ownShelfInner}</div>
+                        {rightSegs.map((seg) =>
+                          renderNeighborSeg(seg, { flexGrow: seg.rect.widthPct, flexBasis: 0 }, true)
+                        )}
                       </div>
-                      {rightInc.map(renderEdge)}
+                    );
+                  }
+
+                  return (
+                    <div key={shelfNum} dir="ltr" className="relative h-[42px] w-full">
+                      {coverage.segments.map((seg) =>
+                        renderNeighborSeg(seg, {
+                          left: `${seg.rect.leftPct}%`,
+                          width: `${seg.rect.widthPct}%`,
+                        })
+                      )}
+                      <div
+                        className="absolute inset-y-0 px-[1px] z-[5]"
+                        style={{
+                          left: `${freeGap.leftPct}%`,
+                          width: `${freeGap.widthPct}%`,
+                        }}
+                      >
+                        {ownShelfInner}
+                      </div>
                     </div>
                   );
                 })

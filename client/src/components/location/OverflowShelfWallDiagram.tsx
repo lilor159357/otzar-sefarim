@@ -4,6 +4,7 @@ import {
   computeOverflowShelfGeometry,
   formatOverflowShelfCaption,
   mapIncomingOverlapRectToWallPct,
+  resolveCompactShelfTargetLayout,
   type IncomingShelfOverlap,
   type OverflowShelfConfig,
 } from "../../../../shared/torah/overflowShelfGeometry.ts";
@@ -63,13 +64,14 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
   const isRightSide = overflow.overflow_side === "right";
   const boundaryLeftPct = isRightSide ? geom.neighborRect.leftPct : geom.primaryRect.leftPct;
 
-  const rowHeightPx = compact ? 34 : 40;
+  const rowHeightPx = compact ? 38 : 42;
   const rowGapPx = compact ? 6 : 8;
   const rowStepPx = rowHeightPx + rowGapPx;
   const rowsContainerHeightPx =
     layout.maxRows * rowHeightPx + Math.max(0, layout.maxRows - 1) * rowGapPx;
 
-  const targetText = compact ? "כאן" : "הספר נמצא כאן";
+  const targetLayout = resolveCompactShelfTargetLayout(geom.shelfRect.widthPct, compact);
+  const isStackedTarget = showTargetBadge && targetLayout.mode !== "inline";
   const isNarrowShelf = !compact && geom.shelfRect.widthPct < 38;
 
   const baseShelfLabel = overflow.shelf_display_label
@@ -255,14 +257,26 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
                   >
                     <div
                       dir="rtl"
-                      className={`h-full w-full rounded-xl border border-[var(--otzar-accent-hover)] bg-[var(--otzar-accent)] text-white flex items-center justify-between gap-1.5 tabular-nums shadow-xs ${
-                        compact ? "px-2" : isNarrowShelf ? "px-2.5" : "px-3.5"
+                      className={`h-full w-full rounded-xl border border-[var(--otzar-accent-hover)] bg-[var(--otzar-accent)] text-white tabular-nums shadow-xs ${
+                        isStackedTarget
+                          ? "flex flex-col items-center justify-center leading-tight px-1.5 py-0.5"
+                          : `flex items-center justify-between gap-1.5 ${
+                              compact ? "px-2" : isNarrowShelf ? "px-2.5" : "px-3.5"
+                            }`
                       }`}
                       title={shelfTooltip}
                     >
                       <span
                         className={`${
-                          compact ? "text-[11px]" : isNarrowShelf ? "text-xs" : "text-sm"
+                          isStackedTarget
+                            ? compact
+                              ? "text-[10.5px]"
+                              : "text-xs"
+                            : compact
+                            ? "text-[11px]"
+                            : isNarrowShelf
+                            ? "text-xs"
+                            : "text-sm"
                         } font-bold shrink-0 whitespace-nowrap`}
                       >
                         מדף {shelfNumber}
@@ -270,10 +284,18 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
                       {showTargetBadge && (
                         <span
                           className={`${
-                            compact ? "text-[10px]" : isNarrowShelf ? "text-[11px]" : "text-xs"
-                          } font-medium opacity-95 truncate`}
+                            isStackedTarget
+                              ? compact
+                                ? "text-[9px]"
+                                : "text-[10px]"
+                              : compact
+                              ? "text-[10px]"
+                              : isNarrowShelf
+                              ? "text-[11px]"
+                              : "text-xs"
+                          } font-medium opacity-95 whitespace-nowrap`}
                         >
-                          {targetText}
+                          {targetLayout.targetLabel}
                         </span>
                       )}
                     </div>
@@ -305,7 +327,11 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
                               : `מדף ${row.shelfNumber} בארון ${neighborCode}`
                           }
                         >
-                          <span className="truncate">מדף {row.shelfNumber}</span>
+                          <span className="shrink-0 whitespace-nowrap">
+                            {row.neighborRemainderRect.widthPct < 14
+                              ? row.shelfNumber
+                              : `מדף ${row.shelfNumber}`}
+                          </span>
                         </div>
                       </div>
                     )}

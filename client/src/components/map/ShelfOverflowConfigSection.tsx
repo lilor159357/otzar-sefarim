@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronUp, Layers, Trash2 } from "lucide-react";
-import type { CabinetRow, UnifiedShelfRow } from "../../types.ts";
+import type { CabinetRow, ShelvingCabinetReport, UnifiedShelfRow } from "../../types.ts";
 import {
+  computeShelfIncomingCoverage,
   evaluateOutgoingShelfAgainstIncoming,
   findIncomingShelfNumbers,
   findIncomingShelfOverlaps,
@@ -15,6 +16,7 @@ interface ShelfOverflowConfigSectionProps {
   selectedCab: CabinetRow;
   draftCabinets: CabinetRow[];
   cabinetShelves?: UnifiedShelfRow[];
+  cabinetReport?: ShelvingCabinetReport | null;
   onRefreshCabinetShelves?: () => Promise<void>;
 }
 
@@ -22,6 +24,7 @@ export const ShelfOverflowConfigSection: React.FC<ShelfOverflowConfigSectionProp
   selectedCab,
   draftCabinets,
   cabinetShelves = [],
+  cabinetReport = null,
   onRefreshCabinetShelves,
 }) => {
   const existingForCab = useMemo(
@@ -124,6 +127,27 @@ export const ShelfOverflowConfigSection: React.FC<ShelfOverflowConfigSectionProp
     () => incomingOverlaps.filter((inc) => inc.intrusionCm > 0),
     [incomingOverlaps]
   );
+
+  const coveredShelvesWithBooks = useMemo(() => {
+    if (!cabinetReport || incomingShelfNumbers.length === 0) return [];
+    const out: Array<{ shelfNumber: number; booksCount: number }> = [];
+    for (const shNum of incomingShelfNumbers) {
+      if (configuredShelfNumbers.includes(shNum)) continue;
+      const booksCount = cabinetReport.shelves.find((s) => s.shelfNumber === shNum)?.booksCount ?? 0;
+      if (booksCount <= 0) continue;
+      const inc = findIncomingShelfOverlaps({
+        targetCabinet: selectedCab,
+        shelfNumber: shNum,
+        cabinets: draftCabinets,
+        cabinetShelves,
+      });
+      const cov = computeShelfIncomingCoverage(selectedCab.width_cm, inc);
+      if (cov.isFullyCovered) {
+        out.push({ shelfNumber: shNum, booksCount });
+      }
+    }
+    return out;
+  }, [cabinetReport, incomingShelfNumbers, configuredShelfNumbers, selectedCab, draftCabinets, cabinetShelves]);
 
   useEffect(() => {
     if (activeOverflow) {
@@ -299,6 +323,9 @@ export const ShelfOverflowConfigSection: React.FC<ShelfOverflowConfigSectionProp
               ({configuredShelfNumbers.length > 0 ? configuredShelfNumbers.length : `נכנס: ${incomingShelfNumbers.length}`})
             </span>
           )}
+          {coveredShelvesWithBooks.length > 0 && (
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" aria-label="קיימים ספרים על מדף מכוסה" />
+          )}
         </span>
         {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
       </button>
@@ -394,6 +421,19 @@ export const ShelfOverflowConfigSection: React.FC<ShelfOverflowConfigSectionProp
             </label>
           </div>
 
+          {coveredShelvesWithBooks.length > 0 && (
+            <div className="p-2 rounded-lg border border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 text-[11px] space-y-0.5">
+              {coveredShelvesWithBooks.map((item) => (
+                <div key={`cov-warn-${item.shelfNumber}`} className="flex items-center gap-1.5 font-semibold tabular-nums">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    מדף {item.shelfNumber} מכוסה לגמרי ע״י שכנים אך עדיין משויכים אליו {item.booksCount} ספרים.
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
           {incomingOverlaps.length > 0 && (
             <div className="p-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-100/80 dark:bg-slate-800/60 space-y-1.5 text-[11px] text-slate-700 dark:text-slate-200">
               <div className="font-semibold">גלישה נכנסת למדף {selectedShelfNum} מארון שכן:</div>
@@ -465,36 +505,49 @@ export const ShelfOverflowConfigSection: React.FC<ShelfOverflowConfigSectionProp
             </div>
           ) : visibleIncomingOverlaps.length > 0 ? (() => {
             const cabW = selectedCab.width_cm && selectedCab.width_cm > 0 ? selectedCab.width_cm : 120;
-            const leftInc = visibleIncomingOverlaps.filter((inc) => inc.occupiedSideOnPrimary === "left");
-            const rightInc = visibleIncomingOverlaps.filter((inc) => inc.occupiedSideOnPrimary === "right");
-            const renderEdge = (inc: typeof visibleIncomingOverlaps[number]) => {
-              const pct = Math.min(45, Math.max(8, (inc.intrusionCm / cabW) * 100));
-              return (
-                <div
-                  key={`ed-inc-${inc.sourceCabinetSyncId}`}
-                  dir="rtl"
-                  style={{ width: `${pct}%` }}
-                  title={`מדף ${inc.sourceShelfNumber} מארון ${inc.sourceCabinetCode} (${inc.intrusionCm} ס״מ)`}
-                  className="rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-200/85 dark:bg-slate-700/70 text-slate-700 dark:text-slate-200 flex items-center justify-center px-1 text-[10px] font-medium shrink-0 overflow-hidden"
-                >
-                  {pct >= 14 ? <span className="truncate">{inc.sourceCabinetCode}</span> : null}
-                </div>
-              );
-            };
+            const coverage = computeShelfIncomingCoverage(cabW, visibleIncomingOverlaps);
             return (
               <div className="space-y-1">
                 <div className="text-[10px] text-[var(--otzar-text-muted)] text-center">
                   מצב נוכחי במדף {selectedShelfNum} בארון {selectedCab.code}
                 </div>
-                <div dir="ltr" className="p-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] flex items-stretch gap-1 h-[38px]">
-                  {leftInc.map(renderEdge)}
-                  <div
-                    dir="rtl"
-                    className="flex-1 min-w-0 rounded-lg border border-[var(--otzar-accent-hover)] bg-[var(--otzar-accent)]/15 text-[var(--otzar-text)] flex items-center justify-center px-2 text-[11px] font-semibold truncate"
-                  >
-                    פנוי בארון {selectedCab.code}
+                <div dir="ltr" className="p-2 rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
+                  <div className="relative h-[30px] w-full">
+                    {coverage.segments.map((seg) => (
+                      <div
+                        key={`ed-inc-${seg.incoming.sourceCabinetSyncId}`}
+                        dir="rtl"
+                        style={{
+                          left: `${seg.rect.leftPct}%`,
+                          width: `${seg.rect.widthPct}%`,
+                        }}
+                        title={`מדף ${seg.incoming.sourceShelfNumber} מארון ${seg.incoming.sourceCabinetCode} (${seg.incoming.intrusionCm} ס״מ)`}
+                        className="absolute inset-y-0 px-[1px]"
+                      >
+                        <div className="h-full w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-200/85 dark:bg-slate-700/70 text-slate-700 dark:text-slate-200 flex items-center justify-center px-1 text-[10px] font-medium overflow-hidden">
+                          {seg.rect.widthPct >= 12 ? (
+                            <span className="whitespace-nowrap truncate">{seg.incoming.sourceCabinetCode}</span>
+                          ) : null}
+                        </div>
+                      </div>
+                    ))}
+                    {!coverage.isFullyCovered && coverage.freeGapRect && (
+                      <div
+                        dir="rtl"
+                        style={{
+                          left: `${coverage.freeGapRect.leftPct}%`,
+                          width: `${coverage.freeGapRect.widthPct}%`,
+                        }}
+                        className="absolute inset-y-0 px-[1px]"
+                      >
+                        <div className="h-full w-full rounded-lg border border-[var(--otzar-accent-hover)] bg-[var(--otzar-accent)]/15 text-[var(--otzar-text)] flex items-center justify-center px-1 text-[11px] font-semibold overflow-hidden">
+                          <span className="whitespace-nowrap truncate">
+                            {coverage.freeGapRect.widthPct >= 42 ? `פנוי בארון ${selectedCab.code}` : "פנוי"}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  {rightInc.map(renderEdge)}
                 </div>
               </div>
             );

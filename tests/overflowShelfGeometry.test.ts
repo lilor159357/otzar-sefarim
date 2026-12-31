@@ -9,7 +9,11 @@ import {
   formatOverflowLocationHeader,
   formatOverflowShelfCaption,
   formatOverflowShelfSummary,
+  computeShelfIncomingCoverage,
+  findIncomingShelfNumbers,
+  findIncomingShelfOverlaps,
   normalizeOverflowConfig,
+  resolveCompactShelfTargetLayout,
 } from "../shared/torah/overflowShelfGeometry.ts";
 import { runCabinetShelfOverflowMigration } from "../server/db/schema.ts";
 
@@ -339,10 +343,8 @@ test("buildOverflowWallRows aligns shelves row-by-row and computes neighbor shel
 
 test("chained overlapping shelves A -> B -> C (incoming, collision, flush snap, mirror, facing)", async () => {
   const {
-    findIncomingShelfOverlaps,
-    findIncomingShelfNumbers,
     evaluateOutgoingShelfAgainstIncoming,
-    mapIncomingOverlapRectToWallPct,
+    computeShelfIncomingCoverage,  mapIncomingOverlapRectToWallPct,
     formatOverflowOffsetFieldLabel,
   } = await import("../shared/torah/overflowShelfGeometry.ts");
 
@@ -482,4 +484,219 @@ test("chained overlapping shelves A -> B -> C (incoming, collision, flush snap, 
     incomingOverlaps: incM1,
   });
   assert.equal(evalMSnapped.hasCollision, false);
+});
+
+test("overflowShelfGeometry detects incoming overlaps from BOTH sides (partial and full automatic coverage)", () => {
+  const cabLeft = { id: 20, sync_id: "cab-left", code: "שמאל", width_cm: 50, shelves_count: 5 };
+  const cabMid = { id: 21, sync_id: "cab-mid", code: "אמצע", width_cm: 50, shelves_count: 5 };
+  const cabRight = { id: 22, sync_id: "cab-right", code: "ימין", width_cm: 50, shelves_count: 5 };
+  const cabs = [cabLeft, cabMid, cabRight];
+
+  // Partial coverage from both sides: left intrudes 15cm, right intrudes 20cm -> 15cm gap in middle
+  const partialShelves = [
+    {
+      cabinet_id: 20,
+      cabinet_sync_id: "cab-left",
+      shelf_number: 1,
+      overflow_cabinet_sync_id: "cab-mid",
+      overflow_side: "right" as const,
+      overflow_width_cm: 65,
+      overflow_offset_cm: 0,
+    },
+    {
+      cabinet_id: 22,
+      cabinet_sync_id: "cab-right",
+      shelf_number: 1,
+      overflow_cabinet_sync_id: "cab-mid",
+      overflow_side: "left" as const,
+      overflow_width_cm: 70,
+      overflow_offset_cm: 0,
+    },
+  ];
+  const incPartial = findIncomingShelfOverlaps({
+    targetCabinet: cabMid,
+    shelfNumber: 1,
+    cabinets: cabs,
+    cabinetShelves: partialShelves,
+  });
+  assert.equal(incPartial.length, 2);
+  assert.equal(incPartial[0].sourceCabinetSyncId, "cab-left");
+  assert.equal(incPartial[0].occupiedSideOnPrimary, "left");
+  assert.equal(incPartial[0].intrusionCm, 15);
+  assert.equal(incPartial[1].sourceCabinetSyncId, "cab-right");
+  assert.equal(incPartial[1].occupiedSideOnPrimary, "right");
+  assert.equal(incPartial[1].intrusionCm, 20);
+
+  const covPartial = computeShelfIncomingCoverage(cabMid.width_cm, incPartial);
+  assert.equal(covPartial.isFullyCovered, false);
+  assert.equal(covPartial.coveredCm, 35);
+  assert.equal(covPartial.uncoveredCm, 15);
+  assert.ok(covPartial.freeGapRect);
+  assert.equal(covPartial.freeGapStartCm, 15);
+  assert.equal(covPartial.freeGapEndCm, 30);
+  assert.equal(covPartial.segments.length, 2);
+
+  // Full automatic coverage from both sides: left intrudes 22cm, right intrudes 28cm -> 50cm fully covered
+  const fullShelves = [
+    { ...partialShelves[0], overflow_width_cm: 72 },
+    { ...partialShelves[1], overflow_width_cm: 78 },
+  ];
+  const incFull = findIncomingShelfOverlaps({
+    targetCabinet: cabMid,
+    shelfNumber: 1,
+    cabinets: cabs,
+    cabinetShelves: fullShelves,
+  });
+  const covFull = computeShelfIncomingCoverage(cabMid.width_cm, incFull);
+  assert.equal(covFull.isFullyCovered, true);
+  assert.equal(covFull.coveredCm, 50);
+  assert.equal(covFull.uncoveredCm, 0);
+  assert.equal(covFull.freeGapRect, null);
+  assert.equal(covFull.segments.length, 2);
+
+  // Non-overlapping full coverage fills [0, 100]% cleanly
+  const totalPct = covFull.segments.reduce((sum, s) => sum + s.rect.widthPct, 0);
+  assert.ok(Math.abs(totalPct - 100) < 0.05);
+});
+
+test("overflowShelfGeometry propagates extra-wide shelf past one neighbor in the wall chain (left & right)", () => {
+  const cab1 = { id: 30, sync_id: "c1", code: "C1", width_cm: 50, shelves_count: 5 };
+  const cab2 = { id: 31, sync_id: "c2", code: "C2", width_cm: 50, shelves_count: 5 };
+  const cab3 = { id: 32, sync_id: "c3", code: "C3", width_cm: 50, shelves_count: 5 };
+  const cabs = [cab1, cab2, cab3];
+
+  // Right-to-left extra-wide shelf on C1 (width 120cm): crosses all 50cm of C2 and intrudes 20cm into C3
+  const rtlShelves = [
+    {
+      cabinet_id: 30,
+      cabinet_sync_id: "c1",
+      shelf_number: 1,
+      overflow_cabinet_sync_id: "c2",
+      overflow_side: "left" as const,
+      overflow_width_cm: 120,
+      overflow_offset_cm: 0,
+    },
+    {
+      cabinet_id: 31,
+      cabinet_sync_id: "c2",
+      shelf_number: 1,
+      overflow_cabinet_sync_id: "c3",
+      overflow_side: "left" as const,
+      overflow_width_cm: 60,
+      overflow_offset_cm: 0,
+    },
+  ];
+  const incC2 = findIncomingShelfOverlaps({
+    targetCabinet: cab2,
+    shelfNumber: 1,
+    cabinets: cabs,
+    cabinetShelves: rtlShelves,
+  });
+  assert.equal(incC2.length, 1);
+  assert.equal(incC2[0].intrusionCm, 50);
+  assert.equal(incC2[0].hops, 1);
+
+  const incC3 = findIncomingShelfOverlaps({
+    targetCabinet: cab3,
+    shelfNumber: 1,
+    cabinets: cabs,
+    cabinetShelves: rtlShelves,
+  });
+  assert.equal(incC3.length, 2);
+  const fromC1 = incC3.find((x) => x.sourceCabinetSyncId === "c1");
+  const fromC2 = incC3.find((x) => x.sourceCabinetSyncId === "c2");
+  assert.ok(fromC1);
+  assert.ok(fromC2);
+  assert.equal(fromC1.hops, 2);
+  assert.equal(fromC1.occupiedSideOnPrimary, "right");
+  assert.equal(fromC1.intrusionCm, 20);
+  assert.equal(fromC1.occupiedStartOnPrimaryCm, 30);
+  assert.equal(fromC1.occupiedEndOnPrimaryCm, 50);
+  assert.equal(fromC2.hops, 1);
+  assert.equal(fromC2.intrusionCm, 10);
+
+  // findIncomingShelfNumbers detects multi-hop target even when C3 has no direct link from C1
+  assert.deepEqual(
+    findIncomingShelfNumbers({ targetCabinet: cab3, cabinets: cabs, cabinetShelves: rtlShelves }),
+    [1]
+  );
+
+  // Left-to-right mirror: C3 (width 115cm) crosses all 50cm of C2 and intrudes 15cm into C1
+  const ltrShelves = [
+    {
+      cabinet_id: 32,
+      cabinet_sync_id: "c3",
+      shelf_number: 1,
+      overflow_cabinet_sync_id: "c2",
+      overflow_side: "right" as const,
+      overflow_width_cm: 115,
+      overflow_offset_cm: 0,
+    },
+    {
+      cabinet_id: 31,
+      cabinet_sync_id: "c2",
+      shelf_number: 1,
+      overflow_cabinet_sync_id: "c1",
+      overflow_side: "right" as const,
+      overflow_width_cm: 50,
+      overflow_offset_cm: 0,
+    },
+  ];
+  const incC1 = findIncomingShelfOverlaps({
+    targetCabinet: cab1,
+    shelfNumber: 1,
+    cabinets: cabs,
+    cabinetShelves: ltrShelves,
+  });
+  const fromC3 = incC1.find((x) => x.sourceCabinetSyncId === "c3");
+  assert.ok(fromC3);
+  assert.equal(fromC3.hops, 2);
+  assert.equal(fromC3.occupiedSideOnPrimary, "left");
+  assert.equal(fromC3.intrusionCm, 15);
+  assert.equal(fromC3.occupiedStartOnPrimaryCm, 0);
+  assert.equal(fromC3.occupiedEndOnPrimaryCm, 15);
+});
+
+test("overflowShelfGeometry keeps rows 2..N aligned and switches narrow target badges cleanly", () => {
+  const geom = computeOverflowShelfGeometry({
+    primaryWidthCm: 51,
+    neighborWidthCm: 51,
+    overflowSide: "left",
+    shelfWidthCm: 58,
+    offsetFromPrimaryOuterCm: 0,
+  });
+  const layout = buildOverflowWallRows({
+    primaryCode: "P",
+    primaryShelvesCount: 5,
+    neighborCode: "N",
+    neighborShelvesCount: 8,
+    overflowShelfNumber: 1,
+    geometry: geom,
+  });
+  assert.equal(layout.maxRows, 8);
+  assert.equal(layout.rows[0].shelfNumber, 1);
+  assert.equal(layout.rows[0].isOverflowRow, true);
+  // Rows 2..5 stay aligned with both cabinets present
+  for (let s = 2; s <= 5; s++) {
+    const r = layout.rows[s - 1];
+    assert.equal(r.shelfNumber, s);
+    assert.equal(r.isOverflowRow, false);
+    assert.equal(r.primaryHasShelf, true);
+    assert.equal(r.neighborHasShelf, true);
+  }
+  // Rows 6..8 remain neighbor-only while keeping shelf numbers aligned
+  for (let s = 6; s <= 8; s++) {
+    const r = layout.rows[s - 1];
+    assert.equal(r.shelfNumber, s);
+    assert.equal(r.primaryHasShelf, false);
+    assert.equal(r.neighborHasShelf, true);
+  }
+
+  // Non-truncating compact target shelf badge thresholds (desktop & mobile)
+  assert.deepEqual(resolveCompactShelfTargetLayout(80, false), { mode: "inline", targetLabel: "הספר נמצא כאן" });
+  assert.deepEqual(resolveCompactShelfTargetLayout(45, false), { mode: "stacked-medium", targetLabel: "הספר כאן" });
+  assert.deepEqual(resolveCompactShelfTargetLayout(27, false), { mode: "stacked-tight", targetLabel: "כאן" });
+  assert.deepEqual(resolveCompactShelfTargetLayout(75, true), { mode: "inline", targetLabel: "כאן" });
+  assert.deepEqual(resolveCompactShelfTargetLayout(42, true), { mode: "stacked-medium", targetLabel: "הספר כאן" });
+  assert.deepEqual(resolveCompactShelfTargetLayout(25, true), { mode: "stacked-tight", targetLabel: "כאן" });
 });

@@ -754,6 +754,7 @@ export const CabinetInspectorPanel: React.FC<CabinetInspectorPanelProps> = React
               selectedCab={selectedCab}
               draftCabinets={draftCabinets}
               cabinetShelves={cabinetShelves}
+              cabinetReport={shelvingReport?.cabinets.find((c) => c.id === selectedCab.id) ?? null}
               onRefreshCabinetShelves={onRefreshCabinetShelves}
             />
 
