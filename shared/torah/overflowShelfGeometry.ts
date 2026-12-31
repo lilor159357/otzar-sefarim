@@ -1181,3 +1181,34 @@ export function formatOverflowOffsetFieldLabel(
     ? `מרחק מהקצה הימני של ארון ${primaryCode} (ס״מ)`
     : `מרחק מהקצה השמאלי של ארון ${primaryCode} (ס״מ)`;
 }
+
+/**
+ * Proportionally stretches incoming neighbor strips across 100% of a neighbor-only row width,
+ * preserving the exact mathematical ratio of their `intrusionCm` values (reader views only).
+ * Used when a cabinet has no independent top shelf on row 1 so wood-divider gaps do not appear.
+ */
+export function computeProportionalNeighborRowSegments(
+  incomingOverlaps: readonly IncomingShelfOverlap[]
+): IncomingCoverageSegment[] {
+  const visible = incomingOverlaps
+    .filter((inc) => inc.intrusionCm > COLLISION_EPSILON_CM)
+    .slice()
+    .sort((a, b) => a.occupiedStartOnPrimaryCm - b.occupiedStartOnPrimaryCm);
+  if (visible.length === 0) return [];
+  const totalIntrusion = visible.reduce((sum, inc) => sum + inc.intrusionCm, 0);
+  if (totalIntrusion <= 0) return [];
+
+  let cursorPct = 0;
+  return visible.map((inc, idx) => {
+    const isLast = idx === visible.length - 1;
+    const widthPct = isLast
+      ? round3(Math.max(0, 100 - cursorPct))
+      : round3((inc.intrusionCm / totalIntrusion) * 100);
+    const leftPct = round3(cursorPct);
+    cursorPct = leftPct + widthPct;
+    return {
+      incoming: inc,
+      rect: { leftPct, widthPct },
+    };
+  });
+}

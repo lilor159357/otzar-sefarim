@@ -11,6 +11,7 @@ import type {
 } from "../../types.ts";
 import {
   buildShiftedShelfVisualRows,
+  computeProportionalNeighborRowSegments,
   detectTopRowNeighborOnlyShift,
   findIncomingShelfOverlaps,
   formatOverflowLocationHeader,
@@ -246,16 +247,18 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
                     );
                   };
 
-                  // Neighbor-only top row: NO own "מדף 1" of this cabinet — only gray neighbor strips
-                  // (and clean neutral empty gap in between if their sum < 100%).
+                  // Neighbor-only top row (reader view): NO own "מדף 1" — stretch neighbor strips
+                  // proportionally across 100% width with clean gap-2 (no wood-divider empty gap).
                   if (vRow.isNeighborOnlyTopRow || shelfNum == null) {
+                    const propSegs = computeProportionalNeighborRowSegments(vRow.incomingOverlaps);
                     return (
-                      <div key={`vr-${vRow.visualRow}`} dir="ltr" className="relative h-[42px] w-full">
-                        {coverage.segments.map((seg) =>
-                          renderNeighborSeg(seg, {
-                            left: `${seg.rect.leftPct}%`,
-                            width: `${seg.rect.widthPct}%`,
-                          })
+                      <div key={`vr-${vRow.visualRow}`} dir="ltr" className="flex items-stretch gap-2 h-[42px] w-full">
+                        {propSegs.map((seg) =>
+                          renderNeighborSeg(
+                            seg,
+                            { flexGrow: seg.incoming.intrusionCm, flexBasis: 0 },
+                            true
+                          )
                         )}
                       </div>
                     );

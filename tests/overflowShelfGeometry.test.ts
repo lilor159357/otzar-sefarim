@@ -12,6 +12,7 @@ import {
   formatOverflowLocationHeader,
   formatOverflowShelfCaption,
   formatOverflowShelfSummary,
+  computeProportionalNeighborRowSegments,
   computeShelfIncomingCoverage,
   findIncomingShelfNumbers,
   findIncomingShelfOverlaps,
@@ -838,4 +839,52 @@ test("detectTopRowNeighborOnlyShift & buildShiftedShelfVisualRows shift B down 1
     }).shouldShiftDown,
     true
   );
+});
+
+test("computeProportionalNeighborRowSegments stretches neighbors to 100% preserving ratio", () => {
+  assert.deepEqual(computeProportionalNeighborRowSegments([]), []);
+
+  const segs = computeProportionalNeighborRowSegments([
+    {
+      sourceCabinetSyncId: "cab-a",
+      sourceCabinetCode: "A",
+      sourceCabinetName: "Cabinet A",
+      sourceShelfNumber: 1,
+      targetShelfNumber: 1,
+      occupiedSideOnPrimary: "right",
+      occupiedStartOnPrimaryCm: 30.5,
+      occupiedEndOnPrimaryCm: 51,
+      intrusionCm: 20.5,
+      primaryWidthCm: 51,
+    },
+    {
+      sourceCabinetSyncId: "cab-c",
+      sourceCabinetCode: "C",
+      sourceCabinetName: "Cabinet C",
+      sourceShelfNumber: 1,
+      targetShelfNumber: 1,
+      occupiedSideOnPrimary: "left",
+      occupiedStartOnPrimaryCm: 0,
+      occupiedEndOnPrimaryCm: 17,
+      intrusionCm: 17,
+      primaryWidthCm: 51,
+    },
+  ]);
+
+  assert.equal(segs.length, 2);
+  // Sorted left-to-right by occupiedStartOnPrimaryCm
+  assert.equal(segs[0].incoming.sourceCabinetCode, "C");
+  assert.equal(segs[1].incoming.sourceCabinetCode, "A");
+
+  // Contiguous from 0% and sums exactly to 100%
+  assert.equal(segs[0].rect.leftPct, 0);
+  assert.ok(Math.abs(segs[1].rect.leftPct - segs[0].rect.widthPct) < 0.002);
+  assert.ok(Math.abs(segs[0].rect.widthPct + segs[1].rect.widthPct - 100) < 0.002);
+
+  // Preserves exact mathematical ratio 17 : 20.5
+  const expectedRatio = 17 / 20.5;
+  const actualRatio = segs[0].rect.widthPct / segs[1].rect.widthPct;
+  assert.ok(Math.abs(actualRatio - expectedRatio) < 0.001);
+  assert.ok(Math.abs(segs[0].rect.widthPct - (17 / 37.5) * 100) < 0.01);
+  assert.ok(Math.abs(segs[1].rect.widthPct - (20.5 / 37.5) * 100) < 0.01);
 });

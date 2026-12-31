@@ -309,47 +309,96 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
                     </div>
                   </div>
 
-                  {/* When neighbor lacks its own top shelf, show other neighbor(s) intruding on row 1 */}
-                  {neighborShiftDown &&
-                    neighborTopRowIncoming
-                      .filter((inc) => inc.intrusionCm > 0)
-                      .map((inc) => {
-                        const nIncRect = mapNeighborIncomingOverlapRectToWallPct(inc, geom);
-                        if (nIncRect.widthPct <= 0) return null;
-                        const incTitle = showDimensionsCaption
-                          ? `מדף ${inc.sourceShelfNumber} מארון ${inc.sourceCabinetCode} (${inc.intrusionCm} ס״מ חדירה)`
-                          : `מדף ${inc.sourceShelfNumber} מארון ${inc.sourceCabinetCode}`;
-                        const showFull = nIncRect.widthPct >= 20;
-                        const showShort = nIncRect.widthPct >= 10;
+                  {/* When neighbor lacks its own top shelf, show other neighbor(s) intruding on row 1.
+                      In reader view (!showDimensionsCaption), stretch cleanly to the edge of the orange shelf card
+                      so wood-divider gaps do not appear. Admin editor preview keeps exact cm geometry. */}
+                  {neighborShiftDown && (() => {
+                    const visNeighborTop = neighborTopRowIncoming.filter((inc) => inc.intrusionCm > 0);
+                    if (visNeighborTop.length === 0) return null;
+                    if (!showDimensionsCaption) {
+                      const shelfRightPct = geom.shelfRect.leftPct + geom.shelfRect.widthPct;
+                      const nLeft = geom.neighborRect.leftPct;
+                      const nRight = geom.neighborRect.leftPct + geom.neighborRect.widthPct;
+                      const spanLeftPct = isRightSide ? shelfRightPct : nLeft;
+                      const spanRightPct = isRightSide ? nRight : geom.shelfRect.leftPct;
+                      const spanWidthPct = Math.max(0, spanRightPct - spanLeftPct);
+                      if (spanWidthPct > 0.5) {
                         return (
                           <div
-                            key={`n-inc-${inc.sourceCabinetSyncId}-${inc.sourceShelfNumber}`}
-                            className="absolute z-[5]"
+                            dir="ltr"
+                            className="absolute z-[5] flex items-stretch gap-2"
                             style={{
-                              left: `${nIncRect.leftPct}%`,
-                              width: `${nIncRect.widthPct}%`,
+                              left: `${spanLeftPct}%`,
+                              width: `${spanWidthPct}%`,
                               top: `${topPx}px`,
                               height: `${rowHeightPx}px`,
-                              paddingLeft: inc.occupiedSideOnPrimary === "right" ? "3px" : "0px",
-                              paddingRight: inc.occupiedSideOnPrimary === "left" ? "3px" : "0px",
+                              paddingLeft: isRightSide ? "8px" : "0px",
+                              paddingRight: isRightSide ? "0px" : "8px",
                             }}
                           >
-                            <div
-                              dir="rtl"
-                              className={`h-full w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-200/85 dark:bg-slate-700/70 text-slate-600 dark:text-slate-200 flex items-center justify-center ${
-                                compact ? "px-1 text-[10px]" : "px-1.5 text-[11px]"
-                              } font-medium`}
-                              title={incTitle}
-                            >
-                              {showFull ? (
-                                <span className="truncate">ארון {inc.sourceCabinetCode}</span>
-                              ) : showShort ? (
-                                <span className="truncate">{inc.sourceCabinetCode}</span>
-                              ) : null}
-                            </div>
+                            {visNeighborTop.map((inc) => {
+                              const showFull = spanWidthPct >= 20;
+                              const showShort = spanWidthPct >= 10;
+                              return (
+                                <div
+                                  key={`n-inc-${inc.sourceCabinetSyncId}-${inc.sourceShelfNumber}`}
+                                  dir="rtl"
+                                  style={{ flexGrow: inc.intrusionCm, flexBasis: 0 }}
+                                  className={`min-w-0 h-full rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-200/85 dark:bg-slate-700/70 text-slate-600 dark:text-slate-200 flex items-center justify-center ${
+                                    compact ? "px-1 text-[10px]" : "px-1.5 text-[11px]"
+                                  } font-medium`}
+                                  title={`מדף ${inc.sourceShelfNumber} מארון ${inc.sourceCabinetCode}`}
+                                >
+                                  {showFull ? (
+                                    <span className="whitespace-nowrap truncate">ארון {inc.sourceCabinetCode}</span>
+                                  ) : showShort ? (
+                                    <span className="whitespace-nowrap truncate">{inc.sourceCabinetCode}</span>
+                                  ) : null}
+                                </div>
+                              );
+                            })}
                           </div>
                         );
-                      })}
+                      }
+                    }
+                    return visNeighborTop.map((inc) => {
+                      const nIncRect = mapNeighborIncomingOverlapRectToWallPct(inc, geom);
+                      if (nIncRect.widthPct <= 0) return null;
+                      const incTitle = showDimensionsCaption
+                        ? `מדף ${inc.sourceShelfNumber} מארון ${inc.sourceCabinetCode} (${inc.intrusionCm} ס״מ חדירה)`
+                        : `מדף ${inc.sourceShelfNumber} מארון ${inc.sourceCabinetCode}`;
+                      const showFull = nIncRect.widthPct >= 20;
+                      const showShort = nIncRect.widthPct >= 10;
+                      return (
+                        <div
+                          key={`n-inc-${inc.sourceCabinetSyncId}-${inc.sourceShelfNumber}`}
+                          className="absolute z-[5]"
+                          style={{
+                            left: `${nIncRect.leftPct}%`,
+                            width: `${nIncRect.widthPct}%`,
+                            top: `${topPx}px`,
+                            height: `${rowHeightPx}px`,
+                            paddingLeft: inc.occupiedSideOnPrimary === "right" ? "3px" : "0px",
+                            paddingRight: inc.occupiedSideOnPrimary === "left" ? "3px" : "0px",
+                          }}
+                        >
+                          <div
+                            dir="rtl"
+                            className={`h-full w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-200/85 dark:bg-slate-700/70 text-slate-600 dark:text-slate-200 flex items-center justify-center ${
+                              compact ? "px-1 text-[10px]" : "px-1.5 text-[11px]"
+                            } font-medium`}
+                            title={incTitle}
+                          >
+                            {showFull ? (
+                              <span className="truncate">ארון {inc.sourceCabinetCode}</span>
+                            ) : showShort ? (
+                              <span className="truncate">{inc.sourceCabinetCode}</span>
+                            ) : null}
+                          </div>
+                        </div>
+                      );
+                    });
+                  })()}
 
                   {/* Remaining uncovered segment of neighbor's shelf on the SAME row */}
                   {row.neighborHasShelf &&
