@@ -4,6 +4,7 @@ import {
   computeOverflowShelfGeometry,
   formatOverflowShelfCaption,
   mapIncomingOverlapRectToWallPct,
+  mapNeighborIncomingOverlapRectToWallPct,
   resolveCompactShelfTargetLayout,
   type IncomingShelfOverlap,
   type OverflowShelfConfig,
@@ -27,6 +28,10 @@ interface OverflowShelfWallDiagramProps {
   incomingOverlaps?: readonly IncomingShelfOverlap[];
   /** Source cabinet sync_ids whose incoming shelf collides with this outgoing shelf (editor preview). */
   collidingSourceSyncIds?: readonly string[];
+  /** When true, the neighbor cabinet lacks an independent top shelf and shifts its shelves 1..N down onto rows 2..N+1. */
+  neighborShiftDown?: boolean;
+  /** Other neighbor incoming overlaps (excluding primary) rendered on row 1 inside the neighbor column when neighborShiftDown is true. */
+  neighborTopRowIncoming?: readonly IncomingShelfOverlap[];
 }
 
 export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> = ({
@@ -43,6 +48,8 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
   showDimensionsCaption = false,
   incomingOverlaps = [],
   collidingSourceSyncIds = [],
+  neighborShiftDown = false,
+  neighborTopRowIncoming = [],
 }) => {
   const geom = computeOverflowShelfGeometry({
     primaryWidthCm,
@@ -59,6 +66,7 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
     neighborShelvesCount,
     overflowShelfNumber: shelfNumber,
     geometry: geom,
+    neighborShiftDown,
   });
 
   const isRightSide = overflow.overflow_side === "right";
@@ -301,6 +309,48 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
                     </div>
                   </div>
 
+                  {/* When neighbor lacks its own top shelf, show other neighbor(s) intruding on row 1 */}
+                  {neighborShiftDown &&
+                    neighborTopRowIncoming
+                      .filter((inc) => inc.intrusionCm > 0)
+                      .map((inc) => {
+                        const nIncRect = mapNeighborIncomingOverlapRectToWallPct(inc, geom);
+                        if (nIncRect.widthPct <= 0) return null;
+                        const incTitle = showDimensionsCaption
+                          ? `מדף ${inc.sourceShelfNumber} מארון ${inc.sourceCabinetCode} (${inc.intrusionCm} ס״מ חדירה)`
+                          : `מדף ${inc.sourceShelfNumber} מארון ${inc.sourceCabinetCode}`;
+                        const showFull = nIncRect.widthPct >= 20;
+                        const showShort = nIncRect.widthPct >= 10;
+                        return (
+                          <div
+                            key={`n-inc-${inc.sourceCabinetSyncId}-${inc.sourceShelfNumber}`}
+                            className="absolute z-[5]"
+                            style={{
+                              left: `${nIncRect.leftPct}%`,
+                              width: `${nIncRect.widthPct}%`,
+                              top: `${topPx}px`,
+                              height: `${rowHeightPx}px`,
+                              paddingLeft: inc.occupiedSideOnPrimary === "right" ? "3px" : "0px",
+                              paddingRight: inc.occupiedSideOnPrimary === "left" ? "3px" : "0px",
+                            }}
+                          >
+                            <div
+                              dir="rtl"
+                              className={`h-full w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-200/85 dark:bg-slate-700/70 text-slate-600 dark:text-slate-200 flex items-center justify-center ${
+                                compact ? "px-1 text-[10px]" : "px-1.5 text-[11px]"
+                              } font-medium`}
+                              title={incTitle}
+                            >
+                              {showFull ? (
+                                <span className="truncate">ארון {inc.sourceCabinetCode}</span>
+                              ) : showShort ? (
+                                <span className="truncate">{inc.sourceCabinetCode}</span>
+                              ) : null}
+                            </div>
+                          </div>
+                        );
+                      })}
+
                   {/* Remaining uncovered segment of neighbor's shelf on the SAME row */}
                   {row.neighborHasShelf &&
                     row.neighborRemainderRect &&
@@ -382,7 +432,9 @@ export const OverflowShelfWallDiagram: React.FC<OverflowShelfWallDiagramProps> =
                         compact ? "px-2 text-[11px]" : "px-3.5 text-sm"
                       }`}
                     >
-                      <span className="truncate">מדף {row.shelfNumber}</span>
+                      <span className="whitespace-nowrap truncate">
+                        מדף {row.neighborShelfLabelNumber ?? row.shelfNumber}
+                      </span>
                     </div>
                   </div>
                 )}

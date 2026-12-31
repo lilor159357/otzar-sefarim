@@ -58,6 +58,8 @@ export interface OverflowWallRow {
   isOverflowRow: boolean;
   primaryHasShelf: boolean;
   neighborHasShelf: boolean;
+  /** Real shelf number displayed in the neighbor column on this row (shifted by -1 when neighbor lacks its own top shelf). */
+  neighborShelfLabelNumber?: number | null;
   /** Uncovered portion of the neighbor's shelf on the overflow row (in normalized % coords). */
   neighborRemainderRect: NormalizedRectPct | null;
   neighborRemainderCm: number;
@@ -273,11 +275,14 @@ export function buildOverflowWallRows(params: {
   neighborShelvesCount?: number | null;
   overflowShelfNumber: number;
   geometry: OverflowShelfGeometry;
+  /** When true, the neighbor cabinet has no independent top shelf (row 1 is occupied by neighbor overflows), so its shelves 1..N shift down 1 row (rows 2..N+1). */
+  neighborShiftDown?: boolean;
 }): OverflowWallRowLayout {
   const pCount = Math.max(1, Math.min(20, Math.round(Number(params.primaryShelvesCount) || 5)));
   const nCount = Math.max(1, Math.min(20, Math.round(Number(params.neighborShelvesCount) || 5)));
   const ovNum = Math.max(1, Math.round(Number(params.overflowShelfNumber) || 1));
-  const maxRows = Math.max(1, pCount, nCount, ovNum);
+  const nShift = params.neighborShiftDown ? 1 : 0;
+  const maxRows = Math.max(1, pCount, nCount + nShift, ovNum);
 
   const g = params.geometry;
   const P = g.primaryWidthCm;
@@ -329,12 +334,14 @@ export function buildOverflowWallRows(params: {
   for (let shelfNum = 1; shelfNum <= maxRows; shelfNum++) {
     const isOverflowRow = shelfNum === ovNum;
     const primaryHasShelf = shelfNum <= pCount || isOverflowRow;
-    const neighborHasShelf = shelfNum <= nCount;
+    const neighborHasShelf = nShift ? shelfNum >= 2 && shelfNum <= nCount + 1 : shelfNum <= nCount;
+    const neighborShelfLabelNumber = neighborHasShelf ? shelfNum - nShift : null;
     rows.push({
       shelfNumber: shelfNum,
       isOverflowRow,
       primaryHasShelf,
       neighborHasShelf,
+      neighborShelfLabelNumber,
       neighborRemainderRect: isOverflowRow && neighborHasShelf ? remainderRect : null,
       neighborRemainderCm: isOverflowRow && neighborHasShelf ? remainderCm : 0,
       neighborRemainderSide: isOverflowRow && neighborHasShelf && remainderRect ? remainderSide : null,
@@ -961,6 +968,206 @@ export function mapIncomingOverlapRectToWallPct(
     geometry.minXCm,
     geometry.totalSpanCm
   );
+}
+
+/**
+ * Projects an incoming overlap strip (in the neighbor cabinet's local [0, N] space) onto
+ * the normalized [0, 100]% coordinate frame of an `OverflowShelfWallDiagram`.
+ */
+export function mapNeighborIncomingOverlapRectToWallPct(
+  incoming: IncomingShelfOverlap,
+  geometry: OverflowShelfGeometry
+): NormalizedRectPct {
+  const nOriginX = geometry.overflowSide === "right" ? geometry.primaryWidthCm : 0;
+  return toRectPct(
+    nOriginX + incoming.occupiedStartOnPrimaryCm,
+    nOriginX + incoming.occupiedEndOnPrimaryCm,
+    geometry.minXCm,
+    geometry.totalSpanCm
+  );
+}
+
+export interface TopRowNeighborOnlyShift {
+  /** True when shelf 1 has no outgoing overflow of its own and receives top-shelf overflows from both sides OR full coverage. */
+  shouldShiftDown: boolean;
+  /** Row offset (1 when shifted down so real shelf 1 sits on row 2, 0 otherwise). */
+  rowOffset: 0 | 1;
+  /** Total visual rows required to render the cabinet (shelves_count + rowOffset). */
+  visualRowCount: number;
+  /** Visible incoming neighbor overlaps occupying physical row 1 (empty when not shifted). */
+  topRowIncoming: IncomingShelfOverlap[];
+  /** Coverage geometry of physical row 1 (null when not shifted). */
+  topRowCoverage: ShelfIncomingCoverage | null;
+}
+
+export interface ShelfVisualRow {
+  /** 1-based physical row index on the wall (1 = top row). */
+  visualRow: number;
+  /** True for the neighbor-only top row when the cabinet lacks an independent top shelf. */
+  isNeighborOnlyTopRow: boolean;
+  /** Real cabinet shelf number rendered on this row (1..N), or null for the neighbor-only top row. */
+  shelfNumber: number | null;
+  /** Visible incoming neighbor overlaps aligned to this physical row. */
+  incomingOverlaps: IncomingShelfOverlap[];
+  /** Coverage geometry for this physical row. */
+  coverage: ShelfIncomingCoverage;
+}
+
+/**
+ * Detects whether `targetCabinet` lacks an independent top shelf on row 1:
+ * - No outgoing overflow configured on shelf_number = 1, AND
+ * - Incoming overlaps on shelf_number = 1 arrive from BOTH left and right sides, OR cover its full width.
+ * Leaves cabinets with their own outgoing overflow or single-side partial overlap untouched.
+ */
+export function detectTopRowNeighborOnlyShift(params: {
+  targetCabinet: CabinetLikeForOverlap | null | undefined;
+  cabinets: readonly CabinetLikeForOverlap[];
+  cabinetShelves: readonly ShelfLikeForOverlap[];
+  shelvesCountOverride?: number | null;
+}): TopRowNeighborOnlyShift {
+  const target = params.targetCabinet;
+  const targetSid = String(target?.sync_id || "").trim();
+  const baseCount = Math.max(
+    1,
+    Math.min(20, Math.round(Number(params.shelvesCountOverride ?? target?.shelves_count) || 5))
+  );
+  if (!target || !targetSid) {
+    return {
+      shouldShiftDown: false,
+      rowOffset: 0,
+      visualRowCount: baseCount,
+      topRowIncoming: [],
+      topRowCoverage: null,
+    };
+  }
+
+  const shelf1Row = params.cabinetShelves.find(
+    (s) =>
+      s &&
+      !s.deleted_at &&
+      Math.round(Number(s.shelf_number)) === 1 &&
+      ((targetSid && String(s.cabinet_sync_id || "").trim() === targetSid) ||
+        (target.id != null && s.cabinet_id === target.id))
+  );
+  if (normalizeOverflowConfig(shelf1Row)) {
+    return {
+      shouldShiftDown: false,
+      rowOffset: 0,
+      visualRowCount: baseCount,
+      topRowIncoming: [],
+      topRowCoverage: null,
+    };
+  }
+
+  const topRowIncoming = findIncomingShelfOverlaps({
+    targetCabinet: target,
+    shelfNumber: 1,
+    cabinets: params.cabinets,
+    cabinetShelves: params.cabinetShelves,
+  }).filter((inc) => inc.intrusionCm > COLLISION_EPSILON_CM);
+
+  if (topRowIncoming.length === 0) {
+    return {
+      shouldShiftDown: false,
+      rowOffset: 0,
+      visualRowCount: baseCount,
+      topRowIncoming: [],
+      topRowCoverage: null,
+    };
+  }
+
+  const topRowCoverage = computeShelfIncomingCoverage(target.width_cm, topRowIncoming);
+  const hasLeft = topRowIncoming.some((inc) => inc.occupiedSideOnPrimary === "left");
+  const hasRight = topRowIncoming.some((inc) => inc.occupiedSideOnPrimary === "right");
+  const shouldShiftDown = (hasLeft && hasRight) || topRowCoverage.isFullyCovered;
+
+  if (!shouldShiftDown) {
+    return {
+      shouldShiftDown: false,
+      rowOffset: 0,
+      visualRowCount: baseCount,
+      topRowIncoming: [],
+      topRowCoverage: null,
+    };
+  }
+
+  return {
+    shouldShiftDown: true,
+    rowOffset: 1,
+    visualRowCount: baseCount + 1,
+    topRowIncoming,
+    topRowCoverage,
+  };
+}
+
+/**
+ * Builds the top-to-bottom visual shelf rows for a cabinet diagram:
+ * - Normal cabinets render rows 1..N directly.
+ * - When `detectTopRowNeighborOnlyShift` triggers, row 1 is neighbor-only (no "מדף 1" label)
+ *   and real shelves 1..N render shifted down on physical rows 2..N+1.
+ */
+export function buildShiftedShelfVisualRows(params: {
+  targetCabinet: CabinetLikeForOverlap | null | undefined;
+  cabinets: readonly CabinetLikeForOverlap[];
+  cabinetShelves: readonly ShelfLikeForOverlap[];
+  shelvesCountOverride?: number | null;
+}): ShelfVisualRow[] {
+  const target = params.targetCabinet;
+  const baseCount = Math.max(
+    1,
+    Math.min(20, Math.round(Number(params.shelvesCountOverride ?? target?.shelves_count) || 5))
+  );
+  const shift = detectTopRowNeighborOnlyShift({
+    targetCabinet: target,
+    cabinets: params.cabinets,
+    cabinetShelves: params.cabinetShelves,
+    shelvesCountOverride: baseCount,
+  });
+
+  const rows: ShelfVisualRow[] = [];
+  if (shift.shouldShiftDown && shift.topRowCoverage) {
+    rows.push({
+      visualRow: 1,
+      isNeighborOnlyTopRow: true,
+      shelfNumber: null,
+      incomingOverlaps: shift.topRowIncoming,
+      coverage: shift.topRowCoverage,
+    });
+    for (let realShelf = 1; realShelf <= baseCount; realShelf++) {
+      const visualRow = realShelf + 1;
+      const incoming = findIncomingShelfOverlaps({
+        targetCabinet: target,
+        shelfNumber: visualRow,
+        cabinets: params.cabinets,
+        cabinetShelves: params.cabinetShelves,
+      }).filter((inc) => inc.intrusionCm > COLLISION_EPSILON_CM);
+      rows.push({
+        visualRow,
+        isNeighborOnlyTopRow: false,
+        shelfNumber: realShelf,
+        incomingOverlaps: incoming,
+        coverage: computeShelfIncomingCoverage(target?.width_cm, incoming),
+      });
+    }
+    return rows;
+  }
+
+  for (let realShelf = 1; realShelf <= baseCount; realShelf++) {
+    const incoming = findIncomingShelfOverlaps({
+      targetCabinet: target,
+      shelfNumber: realShelf,
+      cabinets: params.cabinets,
+      cabinetShelves: params.cabinetShelves,
+    }).filter((inc) => inc.intrusionCm > COLLISION_EPSILON_CM);
+    rows.push({
+      visualRow: realShelf,
+      isNeighborOnlyTopRow: false,
+      shelfNumber: realShelf,
+      incomingOverlaps: incoming,
+      coverage: computeShelfIncomingCoverage(target?.width_cm, incoming),
+    });
+  }
+  return rows;
 }
 
 /**

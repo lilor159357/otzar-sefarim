@@ -10,7 +10,8 @@ import type {
   VolumeNotationRule,
 } from "../../types.ts";
 import {
-  computeShelfIncomingCoverage,
+  buildShiftedShelfVisualRows,
+  detectTopRowNeighborOnlyShift,
   findIncomingShelfOverlaps,
   formatOverflowLocationHeader,
   normalizeOverflowConfig,
@@ -105,6 +106,29 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
           cabinetShelves,
         })
       : [];
+  const neighborTopShift =
+    hasOverflowView && neighborCabinet
+      ? detectTopRowNeighborOnlyShift({
+          targetCabinet: neighborCabinet,
+          cabinets,
+          cabinetShelves,
+          shelvesCountOverride: neighborCabinet.shelves_count || 5,
+        })
+      : null;
+  const neighborTopRowIncomingExclPrimary =
+    neighborTopShift?.shouldShiftDown && cabinet
+      ? neighborTopShift.topRowIncoming.filter(
+          (inc) => inc.sourceCabinetSyncId !== cabinet.sync_id
+        )
+      : [];
+  const visualShelfRows = cabinet
+    ? buildShiftedShelfVisualRows({
+        targetCabinet: cabinet,
+        cabinets,
+        cabinetShelves,
+        shelvesCountOverride: shelves.length || cabinet.shelves_count || 5,
+      })
+    : [];
 
   return (
     <>
@@ -180,6 +204,8 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
               shelfNumber={book.shelf_number}
               overflow={overflowCfg}
               incomingOverlaps={incomingForTargetShelf}
+              neighborShiftDown={Boolean(neighborTopShift?.shouldShiftDown)}
+              neighborTopRowIncoming={neighborTopRowIncomingExclPrimary}
             />
           ) : (
             <div className="flex-1 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3 flex flex-col justify-center gap-2">
@@ -188,31 +214,9 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
                   לא הוגדר ארון לספר זה
                 </div>
               ) : (
-                shelves.map((shelfNum) => {
-                  const isTarget = book.shelf_number === shelfNum;
-                  const rowIncoming = findIncomingShelfOverlaps({
-                    targetCabinet: cabinet,
-                    shelfNumber: shelfNum,
-                    cabinets,
-                    cabinetShelves,
-                  }).filter((inc) => inc.intrusionCm > 0);
-                  if (rowIncoming.length === 0) {
-                    return (
-                      <div
-                        key={shelfNum}
-                        className={`h-[42px] px-3.5 rounded-lg border flex items-center justify-between gap-2 text-sm tabular-nums transition-colors ${
-                          isTarget
-                            ? "bg-[var(--otzar-accent)] border-[var(--otzar-accent-hover)] text-white font-bold"
-                            : "bg-[var(--otzar-bg)] border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)]"
-                        }`}
-                      >
-                        <span className="shrink-0 whitespace-nowrap">מדף {shelfNum}</span>
-                        {isTarget && <span className="text-xs whitespace-nowrap">הספר נמצא כאן</span>}
-                      </div>
-                    );
-                  }
-                  const cabW = cabinet.width_cm && cabinet.width_cm > 0 ? cabinet.width_cm : 120;
-                  const coverage = computeShelfIncomingCoverage(cabW, rowIncoming);
+                visualShelfRows.map((vRow) => {
+                  const shelfNum = vRow.shelfNumber;
+                  const coverage = vRow.coverage;
                   const renderNeighborSeg = (
                     seg: typeof coverage.segments[number],
                     style: React.CSSProperties,
@@ -223,7 +227,7 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
                     const showShort = widthPct >= 10;
                     return (
                       <div
-                        key={`edge-${seg.incoming.sourceCabinetSyncId}-${shelfNum}`}
+                        key={`edge-${seg.incoming.sourceCabinetSyncId}-vr${vRow.visualRow}`}
                         dir="rtl"
                         style={style}
                         title={`מדף ${seg.incoming.sourceShelfNumber} מארון ${seg.incoming.sourceCabinetCode}`}
@@ -242,11 +246,43 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
                     );
                   };
 
+                  // Neighbor-only top row: NO own "מדף 1" of this cabinet — only gray neighbor strips
+                  // (and clean neutral empty gap in between if their sum < 100%).
+                  if (vRow.isNeighborOnlyTopRow || shelfNum == null) {
+                    return (
+                      <div key={`vr-${vRow.visualRow}`} dir="ltr" className="relative h-[42px] w-full">
+                        {coverage.segments.map((seg) =>
+                          renderNeighborSeg(seg, {
+                            left: `${seg.rect.leftPct}%`,
+                            width: `${seg.rect.widthPct}%`,
+                          })
+                        )}
+                      </div>
+                    );
+                  }
+
+                  const isTarget = book.shelf_number === shelfNum;
+                  if (vRow.incomingOverlaps.length === 0) {
+                    return (
+                      <div
+                        key={`vr-${vRow.visualRow}`}
+                        className={`h-[42px] px-3.5 rounded-lg border flex items-center justify-between gap-2 text-sm tabular-nums transition-colors ${
+                          isTarget
+                            ? "bg-[var(--otzar-accent)] border-[var(--otzar-accent-hover)] text-white font-bold"
+                            : "bg-[var(--otzar-bg)] border-[var(--otzar-border-muted)] text-[var(--otzar-text-muted)]"
+                        }`}
+                      >
+                        <span className="shrink-0 whitespace-nowrap">מדף {shelfNum}</span>
+                        {isTarget && <span className="text-xs whitespace-nowrap">הספר נמצא כאן</span>}
+                      </div>
+                    );
+                  }
+
                   // Fully covered by neighbors with NO book assigned to this shelf:
                   // show neighbor strips ONLY (visual, no verbose text).
                   if (coverage.isFullyCovered && !isTarget) {
                     return (
-                      <div key={shelfNum} dir="ltr" className="relative h-[42px] w-full">
+                      <div key={`vr-${vRow.visualRow}`} dir="ltr" className="relative h-[42px] w-full">
                         {coverage.segments.map((seg) =>
                           renderNeighborSeg(seg, {
                             left: `${seg.rect.leftPct}%`,
@@ -262,7 +298,7 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
                   if (coverage.isFullyCovered && isTarget) {
                     return (
                       <div
-                        key={shelfNum}
+                        key={`vr-${vRow.visualRow}`}
                         className="h-[42px] px-3.5 rounded-lg border bg-[var(--otzar-accent)] border-[var(--otzar-accent-hover)] text-white font-bold flex items-center justify-between gap-2 text-sm tabular-nums"
                       >
                         <span className="shrink-0 whitespace-nowrap">מדף {shelfNum}</span>
@@ -316,7 +352,7 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
                     const leftSegs = coverage.segments.filter((s) => s.rect.leftPct < freeGap.leftPct);
                     const rightSegs = coverage.segments.filter((s) => s.rect.leftPct >= freeGap.leftPct);
                     return (
-                      <div key={shelfNum} dir="ltr" className="h-[42px] w-full flex items-stretch gap-1">
+                      <div key={`vr-${vRow.visualRow}`} dir="ltr" className="h-[42px] w-full flex items-stretch gap-1">
                         {leftSegs.map((seg) =>
                           renderNeighborSeg(seg, { flexGrow: seg.rect.widthPct, flexBasis: 0 }, true)
                         )}
@@ -329,7 +365,7 @@ export const LocationViewBody: React.FC<LocationViewBodyProps> = ({
                   }
 
                   return (
-                    <div key={shelfNum} dir="ltr" className="relative h-[42px] w-full">
+                    <div key={`vr-${vRow.visualRow}`} dir="ltr" className="relative h-[42px] w-full">
                       {coverage.segments.map((seg) =>
                         renderNeighborSeg(seg, {
                           left: `${seg.rect.leftPct}%`,

@@ -4,6 +4,9 @@ import { openDatabase } from "../server/db/adapter.ts";
 import {
   buildOverflowWallColumns,
   buildOverflowWallRows,
+  buildShiftedShelfVisualRows,
+  detectTopRowNeighborOnlyShift,
+  mapNeighborIncomingOverlapRectToWallPct,
   computeOverflowShelfGeometry,
   DEFAULT_OVERFLOW_CABINET_WIDTH_CM,
   formatOverflowLocationHeader,
@@ -699,4 +702,140 @@ test("overflowShelfGeometry keeps rows 2..N aligned and switches narrow target b
   assert.deepEqual(resolveCompactShelfTargetLayout(75, true), { mode: "inline", targetLabel: "כאן" });
   assert.deepEqual(resolveCompactShelfTargetLayout(42, true), { mode: "stacked-medium", targetLabel: "הספר כאן" });
   assert.deepEqual(resolveCompactShelfTargetLayout(25, true), { mode: "stacked-tight", targetLabel: "כאן" });
+});
+
+test("detectTopRowNeighborOnlyShift & buildShiftedShelfVisualRows shift B down 1 row when lacking own top shelf", () => {
+  const cabA = { id: 40, sync_id: "cab-a-shift", code: "A", width_cm: 51, shelves_count: 8 };
+  const cabB = { id: 41, sync_id: "cab-b-shift", code: "B", width_cm: 51, shelves_count: 7 };
+  const cabC = { id: 42, sync_id: "cab-c-shift", code: "C", width_cm: 51, shelves_count: 7 };
+  const cabs = [cabA, cabB, cabC];
+
+  // A (right) intrudes 20.5cm from right; C (left) intrudes 17cm from left; 13.5cm neutral gap in middle (< 100%)
+  const shelves = [
+    {
+      cabinet_id: 40,
+      cabinet_sync_id: "cab-a-shift",
+      shelf_number: 1,
+      overflow_cabinet_sync_id: "cab-b-shift",
+      overflow_side: "left" as const,
+      overflow_width_cm: 57.8,
+      overflow_offset_cm: 13.7,
+    },
+    {
+      cabinet_id: 42,
+      cabinet_sync_id: "cab-c-shift",
+      shelf_number: 1,
+      overflow_cabinet_sync_id: "cab-b-shift",
+      overflow_side: "right" as const,
+      overflow_width_cm: 58,
+      overflow_offset_cm: 10,
+    },
+  ];
+
+  const shiftB = detectTopRowNeighborOnlyShift({
+    targetCabinet: cabB,
+    cabinets: cabs,
+    cabinetShelves: shelves,
+  });
+  assert.equal(shiftB.shouldShiftDown, true);
+  assert.equal(shiftB.rowOffset, 1);
+  assert.equal(shiftB.visualRowCount, 8);
+  assert.equal(shiftB.topRowIncoming.length, 2);
+  assert.ok(shiftB.topRowCoverage);
+  assert.equal(shiftB.topRowCoverage.isFullyCovered, false);
+  assert.equal(shiftB.topRowCoverage.uncoveredCm, 13.5);
+
+  const vRows = buildShiftedShelfVisualRows({
+    targetCabinet: cabB,
+    cabinets: cabs,
+    cabinetShelves: shelves,
+  });
+  assert.equal(vRows.length, 8);
+  // Row 1 is neighbor-only: ONLY A & C gray strips, NO own shelf 1 label
+  assert.equal(vRows[0].visualRow, 1);
+  assert.equal(vRows[0].isNeighborOnlyTopRow, true);
+  assert.equal(vRows[0].shelfNumber, null);
+  assert.equal(vRows[0].coverage.segments.length, 2);
+  // Rows 2..8 show B's real shelves 1..7 aligned with neighbors' shelves 2..8
+  for (let s = 1; s <= 7; s++) {
+    assert.equal(vRows[s].visualRow, s + 1);
+    assert.equal(vRows[s].isNeighborOnlyTopRow, false);
+    assert.equal(vRows[s].shelfNumber, s);
+  }
+
+  // Overflow wall diagram with neighborShiftDown aligns B's shelf 1..7 to rows 2..8
+  const geomAB = computeOverflowShelfGeometry({
+    primaryWidthCm: cabA.width_cm,
+    neighborWidthCm: cabB.width_cm,
+    overflowSide: "left",
+    shelfWidthCm: 57.8,
+    offsetFromPrimaryOuterCm: 13.7,
+  });
+  const wallLayout = buildOverflowWallRows({
+    primaryCode: "A",
+    primaryShelvesCount: 8,
+    neighborCode: "B",
+    neighborShelvesCount: 7,
+    overflowShelfNumber: 1,
+    geometry: geomAB,
+    neighborShiftDown: true,
+  });
+  assert.equal(wallLayout.maxRows, 8);
+  assert.equal(wallLayout.rows[0].isOverflowRow, true);
+  assert.equal(wallLayout.rows[0].neighborHasShelf, false);
+  assert.equal(wallLayout.rows[0].neighborShelfLabelNumber, null);
+  assert.equal(wallLayout.rows[0].neighborRemainderRect, null);
+  for (let r = 2; r <= 8; r++) {
+    const row = wallLayout.rows[r - 1];
+    assert.equal(row.shelfNumber, r);
+    assert.equal(row.primaryHasShelf, true);
+    assert.equal(row.neighborHasShelf, true);
+    assert.equal(row.neighborShelfLabelNumber, r - 1);
+  }
+  assert.equal(wallLayout.neighborEmptyFromRow, null);
+
+  // Neighbor-only incoming map onto wall diagram keeps C on the left side of B
+  const incFromC = shiftB.topRowIncoming.filter((x) => x.sourceCabinetSyncId === "cab-c-shift");
+  assert.equal(incFromC.length, 1);
+  const cWallRect = mapNeighborIncomingOverlapRectToWallPct(incFromC[0], geomAB);
+  assert.ok(cWallRect.leftPct < 0.05);
+  assert.ok(cWallRect.widthPct > 10 && cWallRect.widthPct < 25);
+
+  // Unaffected cabinets:
+  // 1. A (has its own outgoing overflow) is NOT shifted
+  assert.equal(
+    detectTopRowNeighborOnlyShift({ targetCabinet: cabA, cabinets: cabs, cabinetShelves: shelves }).shouldShiftDown,
+    false
+  );
+  // 2. B with outgoing overflow added is NOT shifted
+  const shelvesWithBOut = [
+    ...shelves,
+    {
+      cabinet_id: 41,
+      cabinet_sync_id: "cab-b-shift",
+      shelf_number: 1,
+      overflow_cabinet_sync_id: "cab-c-shift",
+      overflow_side: "left" as const,
+      overflow_width_cm: 50,
+      overflow_offset_cm: 20.5,
+    },
+  ];
+  assert.equal(
+    detectTopRowNeighborOnlyShift({ targetCabinet: cabB, cabinets: cabs, cabinetShelves: shelvesWithBOut }).shouldShiftDown,
+    false
+  );
+  // 3. Single-side partial overlap (only A intruding 20.5cm) is NOT shifted
+  assert.equal(
+    detectTopRowNeighborOnlyShift({ targetCabinet: cabB, cabinets: cabs, cabinetShelves: [shelves[0]] }).shouldShiftDown,
+    false
+  );
+  // 4. Single-side full coverage (100% covered) with no outgoing overflow IS shifted
+  assert.equal(
+    detectTopRowNeighborOnlyShift({
+      targetCabinet: cabB,
+      cabinets: cabs,
+      cabinetShelves: [{ ...shelves[0], overflow_width_cm: 102, overflow_offset_cm: 0 }],
+    }).shouldShiftDown,
+    true
+  );
 });

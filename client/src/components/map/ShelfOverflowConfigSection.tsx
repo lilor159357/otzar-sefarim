@@ -3,6 +3,7 @@ import { AlertTriangle, ChevronDown, ChevronUp, Layers, Trash2 } from "lucide-re
 import type { CabinetRow, ShelvingCabinetReport, UnifiedShelfRow } from "../../types.ts";
 import {
   computeShelfIncomingCoverage,
+  detectTopRowNeighborOnlyShift,
   evaluateOutgoingShelfAgainstIncoming,
   findIncomingShelfNumbers,
   findIncomingShelfOverlaps,
@@ -128,6 +129,17 @@ export const ShelfOverflowConfigSection: React.FC<ShelfOverflowConfigSectionProp
     [incomingOverlaps]
   );
 
+  const selectedCabTopShift = useMemo(
+    () =>
+      detectTopRowNeighborOnlyShift({
+        targetCabinet: selectedCab,
+        cabinets: draftCabinets,
+        cabinetShelves,
+        shelvesCountOverride: selectedCab.shelves_count || 5,
+      }),
+    [selectedCab, draftCabinets, cabinetShelves]
+  );
+
   const coveredShelvesWithBooks = useMemo(() => {
     if (!cabinetReport || incomingShelfNumbers.length === 0) return [];
     const out: Array<{ shelfNumber: number; booksCount: number }> = [];
@@ -178,6 +190,29 @@ export const ShelfOverflowConfigSection: React.FC<ShelfOverflowConfigSectionProp
   const selectedNeighbor = useMemo(
     () => neighborCandidates.find((c) => c.sync_id === neighborSyncId) ?? null,
     [neighborCandidates, neighborSyncId]
+  );
+
+  const selectedNeighborTopShift = useMemo(
+    () =>
+      selectedNeighbor
+        ? detectTopRowNeighborOnlyShift({
+            targetCabinet: selectedNeighbor,
+            cabinets: draftCabinets,
+            cabinetShelves,
+            shelvesCountOverride: selectedNeighbor.shelves_count || 5,
+          })
+        : null,
+    [selectedNeighbor, draftCabinets, cabinetShelves]
+  );
+
+  const selectedNeighborTopRowIncomingExclPrimary = useMemo(
+    () =>
+      selectedNeighborTopShift?.shouldShiftDown
+        ? selectedNeighborTopShift.topRowIncoming.filter(
+            (inc) => inc.sourceCabinetSyncId !== selectedCab.sync_id
+          )
+        : [],
+    [selectedNeighborTopShift, selectedCab.sync_id]
   );
 
   const previewOverflowCfg = useMemo(() => {
@@ -498,6 +533,8 @@ export const ShelfOverflowConfigSection: React.FC<ShelfOverflowConfigSectionProp
                 overflow={previewOverflowCfg}
                 incomingOverlaps={incomingOverlaps}
                 collidingSourceSyncIds={collidingSourceSyncIds}
+                neighborShiftDown={Boolean(selectedNeighborTopShift?.shouldShiftDown)}
+                neighborTopRowIncoming={selectedNeighborTopRowIncomingExclPrimary}
                 compact
                 showTargetBadge={false}
                 showDimensionsCaption
@@ -531,7 +568,9 @@ export const ShelfOverflowConfigSection: React.FC<ShelfOverflowConfigSectionProp
                         </div>
                       </div>
                     ))}
-                    {!coverage.isFullyCovered && coverage.freeGapRect && (
+                    {!coverage.isFullyCovered &&
+                      !(selectedShelfNum === 1 && selectedCabTopShift.shouldShiftDown) &&
+                      coverage.freeGapRect && (
                       <div
                         dir="rtl"
                         style={{
